@@ -1,0 +1,541 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  # Verified fixed pseudo-version of golang.org/x/perf/cmd/benchstat
+  # (commit cfbd823f7301350e073dd80fc5355ccea36d18fb, 2025-11-12, module go 1.24.0
+  # compatible with this repo's go.mod Go 1.26.12). Never resolve a floating latest version,
+  # and never add it to go.mod; nightly.yml runs it via `go run pkg@version`.
+  BENCHSTAT_VERSION: v0.0.0-20251112180420-cfbd823f7301
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          # 需要完整历史/PR base 提交，才能基于提交范围做 git diff --check 与 releasecheck。
+          fetch-depth: 0
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Check gofmt
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then
+            echo "Files need gofmt:"
+            echo "$unformatted"
+            exit 1
+          fi
+
+      - name: Verify modules
+        run: |
+          set -euo pipefail
+          go mod verify
+          go mod tidy
+          git diff --exit-code -- go.mod go.sum
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Check lockgraph baseline
+        run: go run scripts/lockgraph/main.go -check -baseline docs/design/lock_graph.json
+
+      - name: Run releasecheck (docs/contracts/static gates)
+        env:
+          RELEASECHECK_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: go run scripts/releasecheck/main.go -base "$RELEASECHECK_BASE"
+
+      # 干净 checkout 上 `git diff --check` 没有工作区 diff，必须检查提交范围：
+      # PR 用 base.sha（取 merge-base），push 用 before；新建分支 before 为全零时
+      # 回退检查 HEAD^..HEAD，单根提交用 git show --check；同时仍检查工作区/暂存区。
+      - name: Check diff whitespace
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          base="${PR_BASE_SHA:-${PUSH_BEFORE_SHA:-}}"
+          checked=0
+          if [ -n "$base" ] && [ "$base" != "0000000000000000000000000000000000000000" ]; then
+            if git cat-file -e "${base}^{commit}" 2>/dev/null; then
+              if merge_base=$(git merge-base "$base" HEAD 2>/dev/null); then
+                base="$merge_base"
+              fi
+              echo "checking whitespace in ${base}..HEAD"
+              git diff --check "${base}..HEAD"
+              checked=1
+            else
+              echo "WARN: base commit ${base} is not available after checkout (force-push/new history); falling back to HEAD^..HEAD" >&2
+            fi
+          fi
+          if [ "$checked" -eq 0 ]; then
+            if git rev-parse --verify HEAD^ >/dev/null 2>&1; then
+              echo "checking whitespace in HEAD^..HEAD (no PR base / push before)"
+              git diff --check HEAD^..HEAD
+            else
+              echo "checking whitespace in root commit HEAD"
+              git show --check --format= HEAD
+            fi
+          fi
+          git diff --check
+          git diff --cached --check
+
+  test-race:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      WS_PPROF_DIR: artifacts/pprof/test-race
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Test with race detector
+        run: go test -race -count=1 -timeout=5m -shuffle=on ./...
+
+      # 关键并发包多轮 race/stress：Go test 会在输出中打印 -test.shuffle seed，失败时可直接复现。
+      - name: Race stress - critical concurrent packages
+        run: |
+          set -euo pipefail
+          echo "==> race stress: count=3 shuffle=on (root, connect, internal/pkg/pool)"
+          go test -race -count=3 -timeout=10m -shuffle=on . ./connect ./internal/pkg/pool
+
+      - name: Upload failure pprof
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pprof-${{ github.job }}-${{ github.run_attempt }}
+          path: artifacts/pprof/test-race
+          if-no-files-found: ignore
+          retention-days: 7
+
+  coverage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      WS_PPROF_DIR: artifacts/pprof/coverage
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Test coverage (100% per package)
+        run: |
+          set -euo pipefail
+          tmpdir=$(mktemp -d)
+          trap 'rm -rf "$tmpdir"' EXIT
+          mapfile -t packages < <(go list ./...)
+          if [ "${#packages[@]}" -eq 0 ]; then
+            echo "no packages found"
+            exit 1
+          fi
+          failed=0
+          for pkg in "${packages[@]}"; do
+            safe_name=$(printf '%s' "$pkg" | tr '/.' '__')
+            cov="$tmpdir/${safe_name}.cov"
+            funcs="$tmpdir/${safe_name}.funcs"
+            echo "==> $pkg"
+            go test -count=1 -timeout=5m -coverprofile="$cov" "$pkg"
+            # 只含 mode 行（无 statements）的包需至少存在 Test 函数（如 test 包），
+            # 避免删除全部测试后门禁仍通过；有语句但无测试文件的包会得到 0.0%，不会绕过门禁。
+            if ! grep -q '\.go:' "$cov"; then
+              if ! tests=$(go test -list '^Test' "$pkg"); then
+                echo "  [no statements] failed to list tests"
+                failed=1
+                continue
+              fi
+              if ! printf '%s\n' "$tests" | grep -q '^Test'; then
+                echo "  [no statements] no Test functions found"
+                failed=1
+                continue
+              fi
+              echo "  [no statements] has Test functions, treated as passed"
+              continue
+            fi
+            go tool cover -func="$cov" > "$funcs"
+            total=$(awk '/^total:/ {gsub(/%/, "", $3); print $3}' "$funcs")
+            if [ -z "$total" ]; then
+              echo "  failed to compute coverage from $cov"
+              failed=1
+              continue
+            fi
+            echo "  coverage: ${total}%"
+            if ! awk -v total="$total" 'BEGIN {
+              if (total + 0 < 100) {
+                printf "  coverage gate failed: %.2f%% < 100%%\n", total
+                exit 1
+              }
+              printf "  coverage gate passed: %.2f%% >= 100%%\n", total
+            }'; then
+              failed=1
+            fi
+          done
+          if [ "$failed" -ne 0 ]; then
+            echo "coverage gate failed"
+            exit 1
+          fi
+          echo "all packages passed 100% coverage gate"
+
+      - name: Upload failure pprof
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pprof-${{ github.job }}-${{ github.run_attempt }}
+          path: artifacts/pprof/coverage
+          if-no-files-found: ignore
+          retention-days: 7
+
+  fuzz-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      WS_PPROF_DIR: artifacts/pprof/fuzz-smoke
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      # 动态枚举全仓库包的全部 Fuzz 目标并逐个执行 smoke；新增包/目标无需再改工作流。
+      # 每个目标 2s；root 必须存在目标（防止枚举失效空过）。
+      - name: Fuzz smoke
+        run: |
+          set -euo pipefail
+          root_pkg=$(go list .)
+          mapfile -t packages < <(go list ./...)
+          if [ "${#packages[@]}" -eq 0 ]; then
+            echo "no packages found"
+            exit 1
+          fi
+          root_count=0
+          for pkg in "${packages[@]}"; do
+            list_output=$(go test -list '^Fuzz' "$pkg")
+            mapfile -t targets < <(printf '%s\n' "$list_output" | grep '^Fuzz' || true)
+            if [ "${#targets[@]}" -eq 0 ]; then
+              if [ "$pkg" = "$root_pkg" ]; then
+                echo "no fuzz targets found in root package"
+                exit 1
+              fi
+              echo "==> $pkg: no fuzz targets, skipped"
+              continue
+            fi
+            if [ "$pkg" = "$root_pkg" ]; then
+              root_count="${#targets[@]}"
+            fi
+            for target in "${targets[@]}"; do
+              echo "==> Fuzz smoke - ${pkg} ${target}"
+              go test -run='^$' -fuzz="^${target}\$" -fuzztime=2s -timeout=2m "$pkg"
+            done
+          done
+          if [ "$root_count" -eq 0 ]; then
+            echo "no fuzz targets found in root package"
+            exit 1
+          fi
+
+      - name: Upload failure pprof
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pprof-${{ github.job }}-${{ github.run_attempt }}
+          path: artifacts/pprof/fuzz-smoke
+          if-no-files-found: ignore
+          retention-days: 7
+
+  bench-smoke-pr:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      WS_PPROF_DIR: artifacts/pprof/bench-smoke-pr
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      # PR 仅对固定小基准集做 allocs/op 硬门禁：目标必须命中，且任何
+      # allocs/op 增加即失败。时间/统计显著性门禁仅放 nightly.yml（benchstat
+      # 固定伪版本见 workflow 顶部 env，此处不调用浮动版本）。
+      - name: Benchmark smoke - targeted allocs/op gate
+        run: |
+          set -euo pipefail
+          tmpdir=$(mktemp -d)
+          trap 'rm -rf "$tmpdir"' EXIT
+          current="$tmpdir/current.txt"
+          : > "$current"
+
+          run_bench() {
+            local pkg="$1"
+            local pattern="$2"
+            shift 2
+            local log
+            log=$(go test -run '^$' -bench "$pattern" -benchmem -benchtime=100ms -count=1 -timeout=5m "$pkg" 2>&1)
+            printf '%s\n' "$log"
+            for name in "$@"; do
+              if ! printf '%s\n' "$log" | grep -Eq "^${name}(-[0-9]+)?[[:space:]]"; then
+                echo "ERROR: benchmark ${name} matched no target in ${pkg}" >&2
+                exit 1
+              fi
+            done
+            printf '%s\n' "$log" >> "$current"
+          }
+
+          run_bench . '^(BenchmarkCheckHeartbeat10000|BenchmarkSpaceSendAll100|BenchmarkMapRangeInto1000)$' \
+            BenchmarkCheckHeartbeat10000 BenchmarkSpaceSendAll100 BenchmarkMapRangeInto1000
+          run_bench ./connect '^BenchmarkClientConnectSendData$' BenchmarkClientConnectSendData
+          run_bench ./internal/pkg/pool '^BenchmarkPoolSubmit$' BenchmarkPoolSubmit
+
+          go_version=$(go env GOVERSION | sed 's/^go//')
+          shopt -s nullglob
+          baselines=(testdata/bench/${go_version}-linux-amd64-*.txt)
+          if [ "${#baselines[@]}" -eq 0 ]; then
+            echo "ERROR: missing fixed baseline artifact testdata/bench/${go_version}-linux-amd64-<commit>.txt" >&2
+            echo "Generate it on ubuntu-latest with the same go.mod Go version and commit it; do not fabricate benchmark values." >&2
+            exit 1
+          fi
+          if [ "${#baselines[@]}" -ne 1 ]; then
+            echo "ERROR: expected exactly one baseline artifact for Go ${go_version}, found: ${baselines[*]}" >&2
+            exit 1
+          fi
+          baseline="${baselines[0]}"
+          echo "Using benchmark baseline: ${baseline}"
+
+          expected="BenchmarkCheckHeartbeat10000 BenchmarkSpaceSendAll100 BenchmarkMapRangeInto1000 BenchmarkClientConnectSendData BenchmarkPoolSubmit"
+          awk -v basefile="$baseline" -v expected="$expected" '
+            BEGIN {
+              n = split(expected, parts, " ")
+              for (i = 1; i <= n; i++) want[parts[i]] = 1
+            }
+            FNR == 1 { curfile = (FILENAME == basefile) ? 0 : 1 }
+            /^Benchmark/ {
+              name = $1
+              sub(/-[0-9]+$/, "", name)
+              alloc = ""
+              for (i = 2; i <= NF; i++) {
+                if ($i == "allocs/op") { alloc = $(i - 1); break }
+              }
+              if (alloc == "") {
+                printf "ERROR: benchmark %s missing allocs/op in %s\n", name, FILENAME > "/dev/stderr"
+                bad = 1
+                next
+              }
+              if (!(name in want)) next
+              if (curfile == 0) base[name] = alloc
+              else cur[name] = alloc
+            }
+            END {
+              for (name in want) {
+                if (!(name in base)) {
+                  printf "ERROR: benchmark %s missing from baseline %s\n", name, basefile > "/dev/stderr"
+                  bad = 1
+                }
+                if (!(name in cur)) {
+                  printf "ERROR: benchmark %s missing from current output\n", name > "/dev/stderr"
+                  bad = 1
+                }
+                if ((name in base) && (name in cur)) {
+                  if (cur[name] + 0 > base[name] + 0) {
+                    printf "ERROR: allocs/op regression %s: baseline=%s current=%s\n", name, base[name], cur[name] > "/dev/stderr"
+                    bad = 1
+                  } else {
+                    printf "OK: %s allocs/op baseline=%s current=%s\n", name, base[name], cur[name]
+                  }
+                }
+              }
+              if (bad) exit 1
+            }
+          ' "$baseline" "$current"
+
+      - name: Upload failure pprof
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pprof-${{ github.job }}-${{ github.run_attempt }}
+          path: artifacts/pprof/bench-smoke-pr
+          if-no-files-found: ignore
+          retention-days: 7
+
+  leak:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      WS_PPROF_DIR: artifacts/pprof/leak
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      # 不全局安装 VerifyTestMain；先执行 internal/goleakutil 辅助包自检（含
+      # VerifyNone 基线与失败转储），再自动纳入后续新增的 Test*Leak/Goroutine/Goleak 用例。
+      - name: Goleak helper and targeted leak tests
+        run: |
+          set -euo pipefail
+          echo "==> goleak helper package tests"
+          go test -count=1 -timeout=8m -v ./internal/goleakutil
+          echo "==> targeted leak/goroutine/goleak tests (Test.*(Leak|Goroutine|Goleak))"
+          log=$(go test -count=1 -timeout=8m -v -run 'Test.*(Leak|Goroutine|Goleak)' ./... 2>&1)
+          printf '%s\n' "$log"
+          if ! printf '%s\n' "$log" | grep -Eq '^--- PASS: TestGoleakVerifyNoneClean'; then
+            echo "ERROR: goleakutil targeted leak test did not run or pass" >&2
+            exit 1
+          fi
+          leak_pass_count=$(printf '%s\n' "$log" | grep -Ec '^--- PASS: Test.*(Leak|Goroutine|Goleak)' || true)
+          if [ "$leak_pass_count" -eq 0 ]; then
+            echo "ERROR: targeted leak test pattern matched no passing tests" >&2
+            exit 1
+          fi
+
+      - name: Upload failure pprof
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pprof-${{ github.job }}-${{ github.run_attempt }}
+          path: artifacts/pprof/leak
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # 故障注入独立构建：tags=ws_faultinject，豁免 100% 覆盖率门禁，不做跨构建
+  # 覆盖率合并；正常构建的 internal/faultpoint 空实现仍由 coverage job 强制 100%。
+  faultinject:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      WS_PPROF_DIR: artifacts/pprof/faultinject
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Test with ws_faultinject build tag and race detector
+        run: |
+          set -euo pipefail
+          go test -tags ws_faultinject -race -count=1 -timeout=12m -shuffle=on ./...
+
+      - name: Upload failure pprof
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pprof-${{ github.job }}-${{ github.run_attempt }}
+          path: artifacts/pprof/faultinject
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # ws_faultinject 关键并发包多轮 race：与全量 faultinject 拆分并行执行，避免单 job 超时；
+  # 关键包 count=3 + -timeout=15m，job 上限 30m 留出 checkout/编译与 artifact 余量。
+  faultinject-stress:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      WS_PPROF_DIR: artifacts/pprof/faultinject-stress
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Fault-injection race stress - critical concurrent packages
+        run: |
+          set -euo pipefail
+          echo "==> ws_faultinject race stress: count=3 shuffle=on (root, connect, internal/pkg/pool)"
+          go test -tags ws_faultinject -race -count=3 -timeout=15m -shuffle=on . ./connect ./internal/pkg/pool
+
+      - name: Upload failure pprof
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pprof-${{ github.job }}-${{ github.run_attempt }}
+          path: artifacts/pprof/faultinject-stress
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # 独立依赖漏洞扫描：固定 v1.1.4（go.mod 当前 Go 1.26.12 兼容；浮动最新版可能要求更高 Go 版本）。
+  # govulncheck 退出码：0=无已知漏洞，3=发现漏洞（视为扫描成功但阻塞发布），其他=工具/网络/编译错误（失败）。
+  # 使用 go run pkg@version 不修改 go.mod/go.sum，并在步骤末尾校验。
+  vulncheck:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Run govulncheck
+        run: |
+          set -uo pipefail
+          set +e
+          go run golang.org/x/vuln/cmd/govulncheck@v1.1.4 ./...
+          status=$?
+          set -e
+          if ! git diff --quiet -- go.mod go.sum; then
+            echo "ERROR: govulncheck modified go.mod/go.sum" >&2
+            git diff -- go.mod go.sum >&2
+            exit 1
+          fi
+          case "$status" in
+            0)
+              echo "govulncheck: no known vulnerabilities"
+              ;;
+            3)
+              echo "govulncheck: vulnerabilities found" >&2
+              exit 3
+              ;;
+            *)
+              echo "ERROR: govulncheck failed to complete (exit ${status})" >&2
+              exit 1
+              ;;
+          esac

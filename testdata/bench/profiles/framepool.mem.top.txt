@@ -1,0 +1,14 @@
+File: framepool.test
+Build ID: 5df7638b86162afede9afc6c9961d7fe8ea35a23
+Type: alloc_space
+Time: 2026-12-27 15:48:53 CST
+Showing nodes accounting for 7.57GB, 99.94% of 7.57GB total
+Dropped 43 nodes (cum <= 0.04GB)
+      flat  flat%   sum%        cum   cum%
+    5.75GB 75.96% 75.96%     5.75GB 75.96%  github.com/jiaqinglv/wsx/internal/framepool.BenchmarkFramePoolReuseVsFresh.func3
+    1.74GB 22.92% 98.88%     1.74GB 22.92%  github.com/jiaqinglv/wsx/internal/framepool.BenchmarkFramePoolGCPressure.func2
+    0.08GB  1.06% 99.94%     0.08GB  1.06%  github.com/jiaqinglv/wsx/internal/framepool.(*Pool).Acquire
+         0     0% 99.94%     0.05GB  0.71%  github.com/jiaqinglv/wsx/internal/framepool.BenchmarkFramePoolCapacityPressure.func1.1
+         0     0% 99.94%     0.07GB  0.88%  testing.(*B).RunParallel.func1
+         0     0% 99.94%     7.50GB 99.00%  testing.(*B).launch
+         0     0% 99.94%     7.50GB 99.07%  testing.(*B).runN

@@ -1,0 +1,141 @@
+# B22 默认化评审本地短采样证据（非 CI 固定基线，不切换任何默认值）
+# 日期: 2026-12-23
+# 环境: linux/amd64, Intel(R) N100, Go 1.27.5, GOMAXPROCS=4, GIN_MODE=release
+# 代码基线: HEAD=a7528e0 + 工作区并行未提交改动（未回退/覆盖）
+# 采样说明: 全部使用 -run '^$' -bench <pattern> -benchmem -benchtime=100ms -count=3；
+#           每项列出 3 次运行的原始 ns/op；B/op 与 allocs/op 如三次不同按序记录。
+# 仅用于本地相对比较；不得替代 ubuntu-latest + go.mod Go 版本的 benchstat 门禁基线。
+
+## package github.com/jiaqinglv/wsx — Server.clients / heartbeat legacy / Map / shadow
+# 命令: GIN_MODE=release GOMAXPROCS=4 go test -run '^$' -bench '^(BenchmarkServerClientsLookup|BenchmarkServerClientsMixedReadWrite|BenchmarkCheckHeartbeat100|BenchmarkCheckHeartbeat1000|BenchmarkCheckHeartbeat10000|BenchmarkMembershipShadowCheck|BenchmarkMapRange1000|BenchmarkMapRangeInto1000)$' -benchmem -benchtime=100ms -count=3 .
+BenchmarkServerClientsMixedReadWrite/shards=0   ns/op: 1069, 1124, 1035 | B/op: 575 | allocs/op: 0
+BenchmarkServerClientsMixedReadWrite/shards=1   ns/op: 1105, 1173, 1111 | B/op: 575,574,575 | allocs/op: 0
+BenchmarkServerClientsMixedReadWrite/shards=2   ns/op: 1113, 1008, 1094 | B/op: 575 | allocs/op: 0
+BenchmarkServerClientsMixedReadWrite/shards=8   ns/op: 1042, 994.9, 1107 | B/op: 575 | allocs/op: 0
+BenchmarkServerClientsMixedReadWrite/shards=16  ns/op: 941.9, 995.3, 960.0 | B/op: 575 | allocs/op: 0
+BenchmarkServerClientsLookup/single              ns/op: 113.3, 105.3, 103.9 | B/op: 0 | allocs/op: 0
+BenchmarkServerClientsLookup/sharded8            ns/op: 38.26, 37.48, 38.48 | B/op: 0 | allocs/op: 0
+BenchmarkCheckHeartbeat100                       ns/op: 4969, 4992, 4987 | B/op: 0 | allocs/op: 0
+BenchmarkCheckHeartbeat1000                      ns/op: 52243, 56109, 57816 | B/op: 7,7,8 | allocs/op: 0
+BenchmarkCheckHeartbeat10000                     ns/op: 2564085, 4817143, 3376792 | B/op: 3900,4428,4311 | allocs/op: 0
+BenchmarkMapRange1000                            ns/op: 25683, 26950, 27392 | B/op: 16384 | allocs/op: 1
+BenchmarkMapRangeInto1000                        ns/op: 14487, 14423, 14611 | B/op: 2 | allocs/op: 0
+BenchmarkMembershipShadowCheck                   ns/op: 1843, 1658, 1527 | ns/check: 115.2, 103.6, 95.44 | B/op: 512 | allocs/op: 1
+
+## package github.com/jiaqinglv/wsx — space / shared frame / owned send
+# 命令: GIN_MODE=release GOMAXPROCS=4 go test -run '^$' -bench '^(BenchmarkSpaceSendAllLogicalEnqueue100|BenchmarkSpaceSendAllSingleCharge100|BenchmarkSpaceSendAllSingleCharge1000|BenchmarkSpaceSendAllOwnedBytes|BenchmarkSpaceBroadcastAsyncRealEnqueue100|BenchmarkSpaceSnapshotMembers100|BenchmarkSpaceSendAll100)$' -benchmem -benchtime=100ms -count=3 .
+BenchmarkSpaceSendAllOwnedBytes                    ns/op: 36311, 33632, 32116 | B/op: 17632 | allocs/op: 301
+BenchmarkSpaceSendAllLogicalEnqueue100             ns/op: 30611, 31861, 30036 | B/op: 9617,9616,9616 | allocs/op: 101
+BenchmarkSpaceSendAllSingleCharge100               ns/op: 24474, 26241, 24302 | B/op: 208 | allocs/op: 4
+BenchmarkSpaceSendAllSingleCharge1000              ns/op: 389848, 385801, 400328 | B/op: 423,443,430 | allocs/op: 4
+BenchmarkSpaceBroadcastAsyncRealEnqueue100         ns/op: 69626, 69999, 84480 | B/op: 25202,25202,25201 | allocs/op: 239
+BenchmarkSpaceSnapshotMembers100                   ns/op: 4726, 5596, 6125 | B/op: 3456 | allocs/op: 1
+BenchmarkSpaceSendAll100                           ns/op: 6033, 5558, 5521 | B/op: 16 | allocs/op: 1
+
+## package github.com/jiaqinglv/wsx — new B22 evidence benchmarks (defaultization_evidence_bench_test.go)
+# 命令: GIN_MODE=release GOMAXPROCS=4 go test -run '^$' -bench '^(BenchmarkStopNotifyClose|BenchmarkCallbackControlInbound|BenchmarkLogSampleInfo|BenchmarkTLSReloadPaths|BenchmarkHeartbeatScanModes)$' -benchmem -benchtime=100ms -count=3 .
+BenchmarkStopNotifyClose/sync                      ns/op: 32199, 28773, 28307 | B/op: 30303,30302,30301 | allocs/op: 27
+BenchmarkStopNotifyClose/async                     ns/op: 33259, 30167, 29687 | B/op: 30697,30697,30696 | allocs/op: 31
+BenchmarkCallbackControlInbound/disabled           ns/op: 10918, 10444, 10344 | B/op: 860,857,858 | allocs/op: 14
+BenchmarkCallbackControlInbound/enabled            ns/op: 26157, 24718, 25996 | B/op: 1713,1710,1710 | allocs/op: 27
+BenchmarkLogSampleInfo/disabled                    ns/op: 618.6, 606.3, 606.7 | B/op: 0 | allocs/op: 0
+BenchmarkLogSampleInfo/enabled_drop                ns/op: 352.9, 357.1, 356.8 | B/op: 0 | allocs/op: 0
+BenchmarkLogSampleInfo/enabled_keep                ns/op: 759.3, 650.3, 639.3 | B/op: 0 | allocs/op: 0
+BenchmarkTLSReloadPaths/serverCertificate_slot     ns/op: 1.034, 1.088, 1.092 | B/op: 0 | allocs/op: 0
+BenchmarkTLSReloadPaths/reload_unchanged           ns/op: 2202, 2141, 2103 | B/op: 576 | allocs/op: 4
+BenchmarkTLSReloadPaths/reload_force               ns/op: 113404, 60913, 61430 | B/op: 8854,8855,8854 | allocs/op: 117
+BenchmarkHeartbeatScanModes/legacy                 ns/op: 44633, 44841, 44613 | B/op: 6 | allocs/op: 0
+BenchmarkHeartbeatScanModes/shadow                 ns/op: 45637, 47804, 46099 | B/op: 214 | allocs/op: 5
+BenchmarkHeartbeatScanModes/index                  ns/op: 1007, 904.8, 901.6 | B/op: 112 | allocs/op: 3
+
+## package github.com/jiaqinglv/wsx/internal/pkg/concurrentmap
+# 命令: GOMAXPROCS=4 go test -run '^$' -bench '^(BenchmarkMapBufferRange|BenchmarkMapSnapshotCompare|BenchmarkShardedMapRangeCompare|BenchmarkShardedMapRangeInto|BenchmarkShardedMapMixedReadWrite|BenchmarkShardedMapSet|BenchmarkShardedMapGet|BenchmarkShardedMapSnapshotInto)$' -benchmem -benchtime=100ms -count=3 ./internal/pkg/concurrentmap
+BenchmarkShardedMapGet/shards=1                    ns/op: 120.3, 111.4, 109.1 | B/op: 0 | allocs/op: 0
+BenchmarkShardedMapGet/shards=8                    ns/op: 37.34, 37.09, 34.71 | B/op: 0 | allocs/op: 0
+BenchmarkShardedMapGet/shards=16                   ns/op: 26.60, 27.85, 27.19 | B/op: 0 | allocs/op: 0
+BenchmarkShardedMapGet/shards=64                   ns/op: 17.96, 16.91, 17.07 | B/op: 0 | allocs/op: 0
+BenchmarkShardedMapSet/shards=1                    ns/op: 128.8, 143.1, 102.6 | B/op: 0 | allocs/op: 0
+BenchmarkShardedMapSet/shards=8                    ns/op: 136.9, 91.49, 90.64 | B/op: 0 | allocs/op: 0
+BenchmarkShardedMapSet/shards=16                   ns/op: 76.10, 77.17, 86.67 | B/op: 0 | allocs/op: 0
+BenchmarkShardedMapSet/shards=64                   ns/op: 66.24, 66.23, 57.71 | B/op: 0 | allocs/op: 0
+BenchmarkMapBufferRange/n=100/Map.Range            ns/op: 1873, 1981, 2201 | B/op: 1792 | allocs/op: 1
+BenchmarkMapBufferRange/n=100/MapBuffer.Range      ns/op: 1178, 1204, 1176 | B/op: 0 | allocs/op: 0
+BenchmarkMapBufferRange/n=1000/Map.Range           ns/op: 19977, 20090, 23002 | B/op: 16384 | allocs/op: 1
+BenchmarkMapBufferRange/n=1000/MapBuffer.Range     ns/op: 14753, 14183, 15038 | B/op: 0 | allocs/op: 0
+BenchmarkMapBufferRange/n=10000/Map.Range          ns/op: 198139, 223609, 193032 | B/op: 163840 | allocs/op: 1
+BenchmarkMapBufferRange/n=10000/MapBuffer.Range    ns/op: 134794, 141162, 146413 | B/op: 0 | allocs/op: 0
+BenchmarkMapSnapshotCompare/n=100/Map.SnapshotInto(nil)   ns/op: 2112, 2073, 1628 | B/op: 1792 | allocs/op: 1
+BenchmarkMapSnapshotCompare/n=100/Map.SnapshotInto(reuse) ns/op: 1018, 1035, 1031 | B/op: 0 | allocs/op: 0
+BenchmarkMapSnapshotCompare/n=100/MapBuffer.Snapshot      ns/op: 1021, 1041, 1030 | B/op: 0 | allocs/op: 0
+BenchmarkMapSnapshotCompare/n=1000/Map.SnapshotInto(nil)   ns/op: 18698, 22523, 20535 | B/op: 16384 | allocs/op: 1
+BenchmarkMapSnapshotCompare/n=1000/Map.SnapshotInto(reuse) ns/op: 13059, 12752, 13924 | B/op: 2,1,2 | allocs/op: 0
+BenchmarkMapSnapshotCompare/n=1000/MapBuffer.Snapshot      ns/op: 12846, 13574, 13075 | B/op: 0 | allocs/op: 0
+BenchmarkShardedMapRangeCompare/shards=1/Map.Range         ns/op: 21428, 22674, 19248 | B/op: 16384 | allocs/op: 1
+BenchmarkShardedMapRangeCompare/shards=1/MapBuffer.Range   ns/op: 14980, 16213, 15570 | B/op: 0 | allocs/op: 0
+BenchmarkShardedMapRangeCompare/shards=8/Map.Range         ns/op: 23739, 22927, 27628 | B/op: 16384 | allocs/op: 1
+BenchmarkShardedMapRangeCompare/shards=8/MapBuffer.Range   ns/op: 15898, 14571, 14586 | B/op: 0 | allocs/op: 0
+BenchmarkShardedMapRangeCompare/shards=16/Map.Range        ns/op: 19960, 23720, 23854 | B/op: 16384 | allocs/op: 1
+BenchmarkShardedMapRangeCompare/shards=16/MapBuffer.Range  ns/op: 15423, 15502, 15450 | B/op: 0 | allocs/op: 0
+BenchmarkShardedMapRangeInto/shards=1                     ns/op: 4584, 4716, 4725 | B/op: 2,3,2 | allocs/op: 0
+BenchmarkShardedMapRangeInto/shards=8                     ns/op: 5184, 4735, 4887 | B/op: 2 | allocs/op: 0
+BenchmarkShardedMapRangeInto/shards=16                    ns/op: 5110, 4912, 4891 | B/op: 2 | allocs/op: 0
+BenchmarkShardedMapRangeInto/shards=64                    ns/op: 5968, 6179, 6471 | B/op: 3 | allocs/op: 0
+BenchmarkShardedMapMixedReadWrite/shards=1                ns/op: 48.77, 41.21, 40.59 | B/op: 0 | allocs/op: 0
+BenchmarkShardedMapMixedReadWrite/shards=8                ns/op: 48.46, 64.34, 57.97 | B/op: 0 | allocs/op: 0
+BenchmarkShardedMapMixedReadWrite/shards=16               ns/op: 72.81, 70.11, 72.23 | B/op: 0 | allocs/op: 0
+BenchmarkShardedMapMixedReadWrite/shards=64               ns/op: 53.17, 55.76, 60.56 | B/op: 0 | allocs/op: 0
+
+## package github.com/jiaqinglv/wsx/internal/pkg/pool
+# 命令: GOMAXPROCS=4 go test -run '^$' -bench '^(BenchmarkPoolSubmit|BenchmarkPoolLockSample|BenchmarkShardedPool.*)$' -benchmem -benchtime=100ms -count=3 ./internal/pkg/pool
+BenchmarkPoolLockSample/disabled                   ns/op: 12.76, 12.83, 12.82 | B/op: 0 | allocs/op: 0
+BenchmarkPoolLockSample/enabled                    ns/op: 20.67, 19.44, 19.67 | B/op: 0 | allocs/op: 0
+BenchmarkPoolSubmit                                 ns/op: 905.3, 1026, 999.0 | B/op: 117,119,124 | allocs/op: 2
+BenchmarkShardedPoolSubmit/shards=1                 ns/op: 954.6, 1064, 910.6 | B/op: 113,114,107 | allocs/op: 2
+BenchmarkShardedPoolSubmit/shards=2                 ns/op: 837.3, 837.8, 871.3 | B/op: 53,56,54 | allocs/op: 1
+BenchmarkShardedPoolSubmit/shards=8                 ns/op: 672.1, 732.1, 670.5 | B/op: 61,65,59 | allocs/op: 1
+BenchmarkShardedPoolSubmit/shards=64                ns/op: 459.8, 411.1, 379.4 | B/op: 118,103,117 | allocs/op: 1
+BenchmarkShardedPoolSubmitParallel/shards=1         ns/op: 1079, 1108, 1057 | B/op: 107,114,110 | allocs/op: 1
+BenchmarkShardedPoolSubmitParallel/shards=2         ns/op: 701.9, 677.6, 731.4 | B/op: 64,59,64 | allocs/op: 0
+BenchmarkShardedPoolSubmitParallel/shards=8         ns/op: 394.7, 404.6, 393.6 | B/op: 27,26,24 | allocs/op: 0
+BenchmarkShardedPoolSubmitParallel/shards=64        ns/op: 251.5, 269.5, 257.0 | B/op: 8 | allocs/op: 0
+BenchmarkShardedPoolSubmitParallelSkewed/shards=1   ns/op: 1022, 1071, 1033 | B/op: 97,100,100 | allocs/op: 1
+BenchmarkShardedPoolSubmitParallelSkewed/shards=2   ns/op: 1051, 1090, 1070 | B/op: 103,118,96 | allocs/op: 1
+BenchmarkShardedPoolSubmitParallelSkewed/shards=8   ns/op: 1018, 1151, 1038 | B/op: 99,96,102 | allocs/op: 1
+BenchmarkShardedPoolSubmitParallelSkewed/shards=64  ns/op: 1219, 1126, 1078 | B/op: 95,106,105 | allocs/op: 1
+BenchmarkShardedPoolStats/shards=1                  ns/op: 66.42, 63.10, 62.60 | B/op: 0 | allocs/op: 0
+BenchmarkShardedPoolStats/shards=2                  ns/op: 103.9, 104.4, 104.6 | B/op: 0 | allocs/op: 0
+BenchmarkShardedPoolStats/shards=8                  ns/op: 388.6, 362.9, 383.3 | B/op: 0 | allocs/op: 0
+BenchmarkShardedPoolStats/shards=64                 ns/op: 2702, 2726, 2770 | B/op: 0 | allocs/op: 0
+BenchmarkShardedPoolReleaseCompleted/shards=1/tasks=64   ns/op: 6382, 6352, 6677 | B/op: 498 | allocs/op: 6
+BenchmarkShardedPoolReleaseCompleted/shards=1/tasks=256  ns/op: 6620, 6523, 6863 | B/op: 498,498,499 | allocs/op: 6
+BenchmarkShardedPoolReleaseCompleted/shards=8/tasks=256  ns/op: 22719, 22214, 16918 | B/op: 1591,1583,1405 | allocs/op: 16,16,14
+BenchmarkShardedPoolReleaseCompleted/shards=64/tasks=256 ns/op: 321442, 77610, 81186 | B/op: 12103,11128,10920 | allocs/op: 117,104,100
+
+## package github.com/jiaqinglv/wsx/connect
+# 命令: GOMAXPROCS=4 go test -run '^$' -bench '^(BenchmarkClientConnectSendData|BenchmarkClientConnectSendBytes|BenchmarkClientConnectSendBytesOwned|BenchmarkClientConnectAsync.*|BenchmarkReconnect.*)$' -benchmem -benchtime=100ms -count=3 ./connect
+BenchmarkClientConnectAsyncSendRejectEnqueueWorker ns/op: 4170, 4493, 3811 | B/op: 825,816,767 | allocs/op: 13,13,11
+BenchmarkClientConnectAsyncSendRejectQueueFull     ns/op: 49.41, 49.41, 50.65 | B/op: 0 | allocs/op: 0
+BenchmarkClientConnectAsyncClose                     ns/op: 148352, 106094, 83817 | B/op: 2016,2041,2050 | allocs/op: 24,25,25
+BenchmarkClientConnectAsyncErrorNotifyQueueFull     ns/op: 80.65, 84.43, 78.78 | B/op: 2 | allocs/op: 0
+BenchmarkClientConnectSendData                       ns/op: 6912, 6939, 7385 | B/op: 629,640,640 | allocs/op: 7,8,8
+BenchmarkClientConnectSendBytes                      ns/op: 5240, 4951, 5136 | B/op: 568 | allocs/op: 3
+BenchmarkClientConnectSendBytesOwned                ns/op: 4862, 5760, 5892 | B/op: 728 | allocs/op: 5
+BenchmarkReconnectDelay                              ns/op: 13.81, 13.64, 13.84 | B/op: 0 | allocs/op: 0
+BenchmarkReconnectNotifyDrain                        ns/op: 5313, 5342, 5297 | B/op: 192 | allocs/op: 3
+BenchmarkReconnectNotifyRingFullEvict                ns/op: 41.29, 41.17, 46.15 | B/op: 0 | allocs/op: 0
+BenchmarkReconnectNotifyTerminalSlotEnqueueDrain     ns/op: 5867, 5777, 5797 | B/op: 192 | allocs/op: 3
+
+## package github.com/jiaqinglv/wsx/internal/framepool
+# 命令: GOMAXPROCS=4 go test -run '^$' -bench '^BenchmarkFramePool' -benchmem -benchtime=100ms -count=3 ./internal/framepool
+BenchmarkFramePoolReuseVsFresh/1KB/reuse_clear     ns/op: 51.20, 50.71, 50.90 | B/op: 0 | allocs/op: 0
+BenchmarkFramePoolReuseVsFresh/1KB/reuse_noclear   ns/op: 42.22, 40.56, 40.42 | B/op: 0 | allocs/op: 0
+BenchmarkFramePoolReuseVsFresh/1KB/fresh           ns/op: 225.0, 547.8, 415.8 | B/op: 1024 | allocs/op: 1
+BenchmarkFramePoolReuseVsFresh/64KB/reuse_clear    ns/op: 1699, 1641, 1596 | B/op: 0 | allocs/op: 0
+BenchmarkFramePoolReuseVsFresh/64KB/reuse_noclear  ns/op: 40.38, 40.68, 40.34 | B/op: 0 | allocs/op: 0
+BenchmarkFramePoolReuseVsFresh/64KB/fresh          ns/op: 10106, 10792, 11340 | B/op: 65536 | allocs/op: 1
+BenchmarkFramePoolReuseVsFresh/1MB/reuse_clear     ns/op: 35590, 35009, 35898 | B/op: 0 | allocs/op: 0
+BenchmarkFramePoolReuseVsFresh/1MB/reuse_noclear   ns/op: 40.52, 44.48, 41.08 | B/op: 0 | allocs/op: 0
+BenchmarkFramePoolReuseVsFresh/1MB/fresh           ns/op: 180106, 190499, 209947 | B/op: 1048578,1048579,1048579 | allocs/op: 1
+BenchmarkFramePoolParallelAcquirePut/1KB           ns/op: 185.2, 142.3, 154.5 | B/op: 0 | allocs/op: 0
+BenchmarkFramePoolParallelAcquirePut/64KB          ns/op: 2381, 2875, 2761 | B/op: 5,5,4 | allocs/op: 0
+BenchmarkFramePoolParallelAcquirePut/1MB           ns/op: 45953, 48300, 46466 | B/op: 1613,1969,1668 | allocs/op: 0

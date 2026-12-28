@@ -1,0 +1,28 @@
+File: connect.test
+Build ID: 64d7c8093200452393130842cc2a976d8ab2ebaa
+Type: alloc_space
+Time: 2026-12-27 15:51:46 CST
+Showing nodes accounting for 326.30MB, 98.50% of 331.27MB total
+Dropped 37 nodes (cum <= 1.66MB)
+Showing top 20 nodes out of 35
+      flat  flat%   sum%        cum   cum%
+  112.51MB 33.96% 33.96%   112.51MB 33.96%  github.com/jiaqinglv/wsx/connect.(*sendQueue).enqueueDataWaitLocked
+   62.51MB 18.87% 52.83%   113.01MB 34.11%  time.NewTimer
+   50.51MB 15.25% 68.08%    50.51MB 15.25%  time.newTimer
+      44MB 13.28% 81.36%       44MB 13.28%  github.com/jiaqinglv/wsx/connect.(*waitCancelOnWaitContext).reset (inline)
+   43.52MB 13.14% 94.50%    43.52MB 13.14%  io.ReadAll
+       6MB  1.81% 96.31%        6MB  1.81%  github.com/gorilla/websocket.(*Conn).NextWriter
+    4.25MB  1.28% 97.59%     4.25MB  1.28%  github.com/jiaqinglv/wsx/connect.(*asyncWriteGateConn).SetWriteDeadline
+    2.50MB  0.75% 98.35%       21MB  6.34%  github.com/jiaqinglv/wsx/connect.(*ClientConnect).enqueueAsyncDataCopyContext
+    0.50MB  0.15% 98.50%    44.02MB 13.29%  net/http.(*conn).serve
+         0     0% 98.50%       21MB  6.34%  github.com/jiaqinglv/wsx/connect.(*ClientConnect).SendBytes
+         0     0% 98.50%    10.25MB  3.09%  github.com/jiaqinglv/wsx/connect.(*ClientConnect).Start.func6
+         0     0% 98.50%    10.25MB  3.09%  github.com/jiaqinglv/wsx/connect.(*ClientConnect).asyncWorkerLoop
+         0     0% 98.50%    10.25MB  3.09%  github.com/jiaqinglv/wsx/connect.(*ClientConnect).asyncWriteMessage
+         0     0% 98.50%   207.02MB 62.49%  github.com/jiaqinglv/wsx/connect.(*ClientConnect).enqueueAsyncDataContext (inline)
+         0     0% 98.50%   207.02MB 62.49%  github.com/jiaqinglv/wsx/connect.(*ClientConnect).enqueueAsyncDataOwnedContext (inline)
+         0     0% 98.50%   225.52MB 68.08%  github.com/jiaqinglv/wsx/connect.(*ClientConnect).enqueueAsyncDataOwnedContextWithTrigger
+         0     0% 98.50%    10.25MB  3.09%  github.com/jiaqinglv/wsx/connect.(*ClientConnect).runAsyncWorker
+         0     0% 98.50%    10.25MB  3.09%  github.com/jiaqinglv/wsx/connect.(*ClientConnect).writeAsyncFrame
+         0     0% 98.50%   113.01MB 34.11%  github.com/jiaqinglv/wsx/connect.(*sendQueue).waitForGrant
+         0     0% 98.50%   251.03MB 75.78%  github.com/jiaqinglv/wsx/connect.BenchmarkClientConnectAsyncSendWaitCancel

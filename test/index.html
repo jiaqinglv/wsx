@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>WebSocket 协议示例</title>
+    <style>
+      body { font-family: system-ui, sans-serif; margin: 2rem; }
+      #log { background: #111; color: #eee; padding: 1rem; min-height: 8rem; white-space: pre-wrap; }
+      .row { margin-bottom: 1rem; }
+    </style>
+  </head>
+  <body>
+    <h2>WebSocket 协议示例</h2>
+    <p>默认连接本地基础示例服务端（<code>go run ./example/basic -config example/config.json</code>），认证 token 为 <code>demo-token</code>。</p>
+    <p>注意：浏览器 WebSocket 会携带 <code>Origin</code> 头，示例服务端默认启用同源校验（无 <code>Origin</code> 的非浏览器客户端放行）。直接以 <code>file://</code> 打开或从与 ws 服务不同端口/域名的页面打开时，<code>Origin</code> 与 <code>Host</code> 不一致会被拒绝；请通过同源页面访问（例如由服务端托管的页面），或在开发时于配置中显式设置 <code>"allow_all_origins": true</code>（仅限开发环境）。</p>
+    <div class="row">
+      <label>服务地址 <input id="url" value="ws://127.0.0.1:8080/" size="36" /></label>
+      <button id="connect">连接</button>
+      <button id="event" disabled>发送 EventMessage（文本帧）</button>
+    </div>
+    <pre id="log"></pre>
+
+    <script>
+      // 消息类型：4 字节大端类型头（与 README / message.go 一致）
+      const AUTH = 1;
+      const HEARTBEAT = 2;
+      const PING = 3;
+      const PONG = 4;
+      const SYS_MESSAGE = 6;
+
+      const encoder = new TextEncoder();
+      const decoder = new TextDecoder();
+
+      const logEl = document.getElementById("log");
+      const eventBtn = document.getElementById("event");
+      let socket = null;
+      let heartbeatTimer = null;
+      let connectionSeq = 0;
+
+      function clearHeartbeat() {
+        if (heartbeatTimer !== null) {
+          clearInterval(heartbeatTimer);
+          heartbeatTimer = null;
+        }
+      }
+
+      function log(...args) {
+        console.log(...args);
+        logEl.textContent += args.map((v) => (typeof v === "string" ? v : JSON.stringify(v))).join(" ") + "\n";
+      }
+
+      function intToBytes(num) {
+        const b = new Uint8Array(4);
+        b[0] = (num >>> 24) & 0xff;
+        b[1] = (num >>> 16) & 0xff;
+        b[2] = (num >>> 8) & 0xff;
+        b[3] = num & 0xff;
+        return b;
+      }
+
+      function bytesToInt(bytes) {
+        return ((bytes[0] << 24) | (bytes[1] << 16) | (bytes[2] << 8) | bytes[3]) >>> 0;
+      }
+
+      function buildFrame(type, payloadBytes) {
+        const frame = new Uint8Array(4 + payloadBytes.length);
+        frame.set(intToBytes(type), 0);
+        frame.set(payloadBytes, 4);
+        return frame;
+      }
+
+      function bytesToBase64(bytes) {
+        let binary = "";
+        for (let i = 0; i < bytes.length; i++) {
+          binary += String.fromCharCode(bytes[i]);
+        }
+        return btoa(binary);
+      }
+
+      function base64ToBytes(base64) {
+        const binary = atob(base64);
+        const bytes = new Uint8Array(binary.length);
+        for (let i = 0; i < binary.length; i++) {
+          bytes[i] = binary.charCodeAt(i);
+        }
+        return bytes;
+      }
+
+      function parseEventMessage(json, source) {
+        try {
+          // EventMessage 严格解析：仅允许 event_name / message_id / data 字段，
+          // data 为 base64 编码的 []byte，event_name 不能为空/空白。
+          const event = JSON.parse(json);
+          let dataText = "";
+          if (typeof event.data === "string") {
+            dataText = decoder.decode(base64ToBytes(event.data));
+          }
+          log(source, "EventMessage:", {
+            event_name: event.event_name,
+            message_id: event.message_id,
+            data: dataText,
+          });
+        } catch (err) {
+          log(source, "EventMessage 解析失败:", String(err));
+        }
+      }
+
+      function sendTextEvent() {
+        const sock = socket;
+        if (!sock || sock.readyState !== WebSocket.OPEN) {
+          return;
+        }
+        const payload = encoder.encode("hello from browser event");
+        const message = {
+          event_name: "news",
+          message_id: "msg-" + Date.now(),
+          data: bytesToBase64(payload),
+        };
+        // 文本帧直接发送 EventMessage JSON；若作为 SYS_MESSAGE 二进制帧发送，
+        // 则使用 buildFrame(SYS_MESSAGE, encoder.encode(JSON.stringify(message)))。
+        sock.send(JSON.stringify(message));
+      }
+
+      function handleBinaryMessage(arrayBuffer) {
+        const bytes = new Uint8Array(arrayBuffer);
+        if (bytes.length < 4) {
+          log("收到过短二进制帧:", bytes.length);
+          return;
+        }
+        const type = bytesToInt(bytes);
+        const payload = bytes.subarray(4);
+        if (type === SYS_MESSAGE) {
+          parseEventMessage(decoder.decode(payload), "SYS_MESSAGE");
+          return;
+        }
+        if (type === HEARTBEAT || type === PING || type === PONG) {
+          log("收到控制消息:", type, payload);
+          return;
+        }
+        log("收到二进制消息:", { type, payload: decoder.decode(payload) });
+      }
+
+      document.getElementById("connect").addEventListener("click", () => {
+        connectionSeq++;
+        const seq = connectionSeq;
+        const oldSocket = socket;
+        socket = null;
+        clearHeartbeat();
+        eventBtn.disabled = true;
+        if (oldSocket) {
+          oldSocket.close();
+        }
+        const url = document.getElementById("url").value;
+        log("连接中:", url);
+        const sock = new WebSocket(url);
+        sock.binaryType = "arraybuffer";
+        socket = sock;
+        const isCurrent = () => socket === sock && seq === connectionSeq;
+
+        sock.onopen = () => {
+          if (!isCurrent()) {
+            sock.close();
+            return;
+          }
+          log("已连接:", url);
+          const auth = {
+            type: 3, // PHONE（ClientType；PC_WEB=2, PHONE=3）
+            id: 1001,
+            timestamp: Math.floor(Date.now() / 1000),
+            token: "demo-token",
+          };
+          // AUTH 二进制帧：4 字节大端 AUTH 类型头 + 合法 ClientAuthMessage JSON
+          sock.send(buildFrame(AUTH, encoder.encode(JSON.stringify(auth))));
+
+          // 心跳在 AUTH 之后发送；负载与 connect 客户端一致，固定单字节 0x14（十进制 20），
+          // 服务端也接受空 payload 的 HEARTBEAT 控制帧。
+          clearHeartbeat();
+          heartbeatTimer = setInterval(() => {
+            if (isCurrent() && sock.readyState === WebSocket.OPEN) {
+              sock.send(buildFrame(HEARTBEAT, new Uint8Array([0x14])));
+            }
+          }, 5000);
+          eventBtn.disabled = false;
+        };
+
+        sock.onmessage = (event) => {
+          if (!isCurrent()) {
+            return;
+          }
+          if (typeof event.data === "string") {
+            parseEventMessage(event.data, "text");
+            return;
+          }
+          handleBinaryMessage(event.data);
+        };
+
+        sock.onclose = (event) => {
+          log("连接已关闭:", { code: event.code, reason: event.reason });
+          // 旧连接的 onclose 不得清理新连接的 socket/心跳/按钮状态。
+          if (!isCurrent()) {
+            return;
+          }
+          clearHeartbeat();
+          eventBtn.disabled = true;
+          socket = null;
+        };
+
+        sock.onerror = () => {
+          if (isCurrent()) {
+            log("WebSocket 连接发生错误");
+          }
+        };
+      });
+
+      eventBtn.addEventListener("click", sendTextEvent);
+    </script>
+  </body>
+</html>

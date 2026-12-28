@@ -1,0 +1,123 @@
+# B22 Map.Range 默认路径内部缓冲复用优化证据（本地短采样，非 CI 固定基线）
+# 日期: 2026-12-24
+# 环境: linux/amd64, Intel(R) N100, Go 1.27.5, GOMAXPROCS=4, GIN_MODE=release
+# 代码基线: HEAD=a7528e0 + 工作区并行未提交改动（未回退/覆盖）
+# 说明: 以下为本次实际命令输出摘录；仅用于本地相对比较，不替代固定环境 benchstat/pprof。
+#       优化未改变任何公开 API、默认配置、并发/重入/panic 语义与 opt-in 默认值。
+
+## 1. 优化前 baseline（旧实现：items := m.SnapshotInto(nil)）
+# 命令: GOMAXPROCS=4 go test -run '^$' -bench 'BenchmarkMapBufferRange' -benchmem -benchtime=100ms -count=3 ./internal/pkg/concurrentmap
+BenchmarkMapBufferRange/n=100/Map.Range-4         	   37639	      2728 ns/op	    1792 B/op	       1 allocs/op
+BenchmarkMapBufferRange/n=100/Map.Range-4         	   40562	      2570 ns/op	    1792 B/op	       1 allocs/op
+BenchmarkMapBufferRange/n=100/Map.Range-4         	   61232	      2377 ns/op	    1792 B/op	       1 allocs/op
+BenchmarkMapBufferRange/n=100/MapBuffer.Range-4   	   87490	      1301 ns/op	       0 B/op	       0 allocs/op
+BenchmarkMapBufferRange/n=100/MapBuffer.Range-4   	   93134	      1326 ns/op	       0 B/op	       0 allocs/op
+BenchmarkMapBufferRange/n=100/MapBuffer.Range-4   	   90816	      1292 ns/op	       0 B/op	       0 allocs/op
+BenchmarkMapBufferRange/n=1000/Map.Range-4        	    4983	     23827 ns/op	   16384 B/op	       1 allocs/op
+BenchmarkMapBufferRange/n=1000/Map.Range-4        	    5914	     26301 ns/op	   16384 B/op	       1 allocs/op
+BenchmarkMapBufferRange/n=1000/Map.Range-4        	    4776	     26598 ns/op	   16384 B/op	       1 allocs/op
+BenchmarkMapBufferRange/n=1000/MapBuffer.Range-4  	    7047	     15154 ns/op	       0 B/op	       0 allocs/op
+BenchmarkMapBufferRange/n=1000/MapBuffer.Range-4  	    6838	     14734 ns/op	       0 B/op	       0 allocs/op
+BenchmarkMapBufferRange/n=1000/MapBuffer.Range-4  	    7366	     15287 ns/op	       0 B/op	       0 allocs/op
+BenchmarkMapBufferRange/n=10000/Map.Range-4       	     471	    276404 ns/op	  163841 B/op	       1 allocs/op
+BenchmarkMapBufferRange/n=10000/Map.Range-4       	     424	    282704 ns/op	  163840 B/op	       1 allocs/op
+BenchmarkMapBufferRange/n=10000/Map.Range-4       	     633	    226375 ns/op	  163840 B/op	       1 allocs/op
+BenchmarkMapBufferRange/n=10000/MapBuffer.Range-4 	     805	    133441 ns/op	       0 B/op	       0 allocs/op
+BenchmarkMapBufferRange/n=10000/MapBuffer.Range-4 	     858	    132106 ns/op	       0 B/op	       0 allocs/op
+BenchmarkMapBufferRange/n=10000/MapBuffer.Range-4 	     891	    132381 ns/op	       0 B/op	       0 allocs/op
+
+# 优化前根包跨包基准（摘自 b22-local-2026-12-23...txt，同一实现）
+BenchmarkMapRange1000     ns/op: 25683, 26950, 27392 | B/op: 16384 | allocs/op: 1
+BenchmarkMapRangeInto1000 ns/op: 14487, 14423, 14611 | B/op: 2 | allocs/op: 0
+
+## 2. 优化后（每 Map sync.Pool 复用有界缓冲，cap <= 16384 归还，超限清理丢弃）
+## 2a. concurrentmap 相关基准
+# 命令: GOMAXPROCS=4 go test -run '^$' -bench '^(BenchmarkMapBufferRange|BenchmarkMapSnapshotCompare|BenchmarkShardedMapRangeCompare|BenchmarkShardedMapRangeInto)$' -benchmem -benchtime=100ms -count=3 ./internal/pkg/concurrentmap
+BenchmarkShardedMapRangeCompare/shards=1/Map.Range-4         	    7658	     14940 ns/op	       2 B/op	       0 allocs/op
+BenchmarkShardedMapRangeCompare/shards=1/Map.Range-4         	    7264	     15211 ns/op	       2 B/op	       0 allocs/op
+BenchmarkShardedMapRangeCompare/shards=1/Map.Range-4         	    6664	     16319 ns/op	       2 B/op	       0 allocs/op
+BenchmarkShardedMapRangeCompare/shards=1/MapBuffer.Range-4   	    7390	     14463 ns/op	       0 B/op	       0 allocs/op
+BenchmarkShardedMapRangeCompare/shards=1/MapBuffer.Range-4   	    7419	     14962 ns/op	       0 B/op	       0 allocs/op
+BenchmarkShardedMapRangeCompare/shards=1/MapBuffer.Range-4   	    7250	     14592 ns/op	       0 B/op	       0 allocs/op
+BenchmarkShardedMapRangeCompare/shards=8/Map.Range-4         	    7102	     15050 ns/op	       2 B/op	       0 allocs/op
+BenchmarkShardedMapRangeCompare/shards=8/Map.Range-4         	    7147	     15307 ns/op	       0 B/op	       0 allocs/op
+BenchmarkShardedMapRangeCompare/shards=8/Map.Range-4         	    7356	     14876 ns/op	       2 B/op	       0 allocs/op
+BenchmarkShardedMapRangeCompare/shards=8/MapBuffer.Range-4   	    7302	     14515 ns/op	       0 B/op	       0 allocs/op
+BenchmarkShardedMapRangeCompare/shards=8/MapBuffer.Range-4   	    7407	     14524 ns/op	       0 B/op	       0 allocs/op
+BenchmarkShardedMapRangeCompare/shards=8/MapBuffer.Range-4   	    7671	     15005 ns/op	       0 B/op	       0 allocs/op
+BenchmarkShardedMapRangeCompare/shards=16/Map.Range-4        	    6900	     15687 ns/op	       2 B/op	       0 allocs/op
+BenchmarkShardedMapRangeCompare/shards=16/Map.Range-4        	    7231	     15345 ns/op	       2 B/op	       0 allocs/op
+BenchmarkShardedMapRangeCompare/shards=16/Map.Range-4        	    7345	     15548 ns/op	       2 B/op	       0 allocs/op
+BenchmarkShardedMapRangeCompare/shards=16/MapBuffer.Range-4  	    6822	     15113 ns/op	       0 B/op	       0 allocs/op
+BenchmarkShardedMapRangeCompare/shards=16/MapBuffer.Range-4  	    7131	     15068 ns/op	       0 B/op	       0 allocs/op
+BenchmarkShardedMapRangeCompare/shards=16/MapBuffer.Range-4  	    7104	     15519 ns/op	       0 B/op	       0 allocs/op
+BenchmarkMapSnapshotCompare/n=1000/Map.SnapshotInto(nil)-4   	    5724	     17721 ns/op	   16384 B/op	       1 allocs/op
+BenchmarkMapSnapshotCompare/n=1000/Map.SnapshotInto(nil)-4   	    5396	     19898 ns/op	   16384 B/op	       1 allocs/op
+BenchmarkMapSnapshotCompare/n=1000/Map.SnapshotInto(nil)-4   	    5659	     20158 ns/op	   16384 B/op	       1 allocs/op
+BenchmarkMapSnapshotCompare/n=1000/Map.SnapshotInto(reuse)-4 	    8949	     12630 ns/op	       1 B/op	       0 allocs/op
+BenchmarkMapSnapshotCompare/n=1000/Map.SnapshotInto(reuse)-4 	    8061	     12573 ns/op	       2 B/op	       0 allocs/op
+BenchmarkMapSnapshotCompare/n=1000/Map.SnapshotInto(reuse)-4 	    8126	     12694 ns/op	       2 B/op	       0 allocs/op
+BenchmarkMapSnapshotCompare/n=1000/MapBuffer.Snapshot-4      	    8875	     12708 ns/op	       0 B/op	       0 allocs/op
+BenchmarkMapSnapshotCompare/n=1000/MapBuffer.Snapshot-4      	    9423	     12553 ns/op	       0 B/op	       0 allocs/op
+BenchmarkMapSnapshotCompare/n=1000/MapBuffer.Snapshot-4      	    8739	     12778 ns/op	       0 B/op	       0 allocs/op
+BenchmarkMapBufferRange/n=100/Map.Range-4                    	   91452	      1264 ns/op	       0 B/op	       0 allocs/op
+BenchmarkMapBufferRange/n=100/Map.Range-4                    	   94356	      1296 ns/op	       0 B/op	       0 allocs/op
+BenchmarkMapBufferRange/n=100/Map.Range-4                    	   93177	      1272 ns/op	       0 B/op	       0 allocs/op
+BenchmarkMapBufferRange/n=100/MapBuffer.Range-4              	   96567	      1203 ns/op	       0 B/op	       0 allocs/op
+BenchmarkMapBufferRange/n=100/MapBuffer.Range-4              	   99690	      1206 ns/op	       0 B/op	       0 allocs/op
+BenchmarkMapBufferRange/n=100/MapBuffer.Range-4              	   97833	      1195 ns/op	       0 B/op	       0 allocs/op
+BenchmarkMapBufferRange/n=1000/Map.Range-4                   	    7778	     14640 ns/op	       2 B/op	       0 allocs/op
+BenchmarkMapBufferRange/n=1000/Map.Range-4                   	    7185	     14866 ns/op	       0 B/op	       0 allocs/op
+BenchmarkMapBufferRange/n=1000/Map.Range-4                   	    7338	     14665 ns/op	       2 B/op	       0 allocs/op
+BenchmarkMapBufferRange/n=1000/MapBuffer.Range-4             	    7806	     14049 ns/op	       0 B/op	       0 allocs/op
+BenchmarkMapBufferRange/n=1000/MapBuffer.Range-4             	    8246	     14619 ns/op	       0 B/op	       0 allocs/op
+BenchmarkMapBufferRange/n=1000/MapBuffer.Range-4             	    8608	     14121 ns/op	       0 B/op	       0 allocs/op
+BenchmarkMapBufferRange/n=10000/Map.Range-4                  	     859	    135673 ns/op	       0 B/op	       0 allocs/op
+BenchmarkMapBufferRange/n=10000/Map.Range-4                  	     878	    140544 ns/op	     187 B/op	       0 allocs/op
+BenchmarkMapBufferRange/n=10000/Map.Range-4                  	     704	    145379 ns/op	     233 B/op	       0 allocs/op
+BenchmarkMapBufferRange/n=10000/MapBuffer.Range-4            	     898	    133977 ns/op	       0 B/op	       0 allocs/op
+BenchmarkMapBufferRange/n=10000/MapBuffer.Range-4            	     873	    137687 ns/op	       0 B/op	       0 allocs/op
+BenchmarkMapBufferRange/n=10000/MapBuffer.Range-4            	     848	    137204 ns/op	       0 B/op	       0 allocs/op
+BenchmarkShardedMapRangeInto/shards=1-4                      	   27160	      4410 ns/op	       2 B/op	       0 allocs/op
+BenchmarkShardedMapRangeInto/shards=1-4                      	   25315	      4435 ns/op	       2 B/op	       0 allocs/op
+BenchmarkShardedMapRangeInto/shards=1-4                      	   26955	      4380 ns/op	       2 B/op	       0 allocs/op
+BenchmarkShardedMapRangeInto/shards=8-4                      	   25887	      4435 ns/op	       2 B/op	       0 allocs/op
+BenchmarkShardedMapRangeInto/shards=8-4                      	   26246	      4646 ns/op	       2 B/op	       0 allocs/op
+BenchmarkShardedMapRangeInto/shards=8-4                      	   23108	      4764 ns/op	       2 B/op	       0 allocs/op
+BenchmarkShardedMapRangeInto/shards=16-4                     	   24466	      4658 ns/op	       2 B/op	       0 allocs/op
+BenchmarkShardedMapRangeInto/shards=16-4                     	   25363	      4763 ns/op	       2 B/op	       0 allocs/op
+BenchmarkShardedMapRangeInto/shards=16-4                     	   26352	      4737 ns/op	       2 B/op	       0 allocs/op
+BenchmarkShardedMapRangeInto/shards=64-4                     	   21614	      5784 ns/op	       3 B/op	       0 allocs/op
+BenchmarkShardedMapRangeInto/shards=64-4                     	   20028	      5592 ns/op	       3 B/op	       0 allocs/op
+BenchmarkShardedMapRangeInto/shards=64-4                     	   19676	      5572 ns/op	       3 B/op	       0 allocs/op
+
+## 2b. 根包相关基准
+# 命令: GIN_MODE=release GOMAXPROCS=4 go test -run '^$' -bench '^(BenchmarkMapRange1000|BenchmarkMapRangeInto1000)$' -benchmem -benchtime=100ms -count=3 .
+BenchmarkMapRange1000-4       	    6873	     14741 ns/op	       2 B/op	       0 allocs/op
+BenchmarkMapRange1000-4       	    7380	     14355 ns/op	       2 B/op	       0 allocs/op
+BenchmarkMapRange1000-4       	    8106	     15769 ns/op	       2 B/op	       0 allocs/op
+BenchmarkMapRangeInto1000-4   	    7454	     14373 ns/op	       2 B/op	       0 allocs/op
+BenchmarkMapRangeInto1000-4   	    7656	     14036 ns/op	       2 B/op	       0 allocs/op
+BenchmarkMapRangeInto1000-4   	    8318	     14630 ns/op	       1 B/op	       0 allocs/op
+
+## 3. Map.Range 独立回滚演练（临时恢复旧实现 SnapshotInto(nil)，演练后恢复优化实现）
+# 命令: go test -count=1 ./internal/pkg/concurrentmap
+ok  	github.com/jiaqinglv/wsx/internal/pkg/concurrentmap	0.031s
+# 命令: go test -cover ./internal/pkg/concurrentmap
+ok  	github.com/jiaqinglv/wsx/internal/pkg/concurrentmap	0.039s	coverage: 100.0% of statements
+# 命令: GOMAXPROCS=4 go test -run '^$' -bench 'BenchmarkMapBufferRange/n=1000/Map.Range$' -benchmem -benchtime=100ms -count=3 ./internal/pkg/concurrentmap
+BenchmarkMapBufferRange/n=1000/Map.Range-4         	    5662	     21245 ns/op	   16384 B/op	       1 allocs/op
+BenchmarkMapBufferRange/n=1000/Map.Range-4         	    4940	     23983 ns/op	   16384 B/op	       1 allocs/op
+BenchmarkMapBufferRange/n=1000/Map.Range-4         	    4984	     24427 ns/op	   16384 B/op	       1 allocs/op
+BenchmarkMapBufferRange/n=10000/Map.Range-4        	     506	    226256 ns/op	  163840 B/op	       1 allocs/op
+BenchmarkMapBufferRange/n=10000/Map.Range-4        	     588	    208379 ns/op	  163840 B/op	       1 allocs/op
+BenchmarkMapBufferRange/n=10000/Map.Range-4        	     553	    207728 ns/op	  163840 B/op	       1 allocs/op
+
+## 4. 最终验证命令与结果
+# go test -count=1 ./internal/pkg/concurrentmap            -> ok
+# go test -race -count=1 ./internal/pkg/concurrentmap     -> ok（无 DATA RACE）
+# go test -cover ./internal/pkg/concurrentmap              -> coverage: 100.0% of statements
+# go test -count=1 -run 'TestDefaultizationContract' .    -> 曾通过 ok 0.005s（最终复跑因工作区并行改动使根包 coverage_100_test.go/round5_perf_test.go 引用已不存在字段而外部编译失败，未改根包）
+# go vet ./...                                            -> 曾通过；最终复跑因上述范围外根包并行改动编译失败；go vet ./internal/pkg/concurrentmap 通过
+# gofmt -l .                                              -> 范围文件无输出；全仓最终出现并行改动文件 client.go（非本任务范围）
+# git diff --check                                        -> 通过

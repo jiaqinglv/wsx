@@ -1,0 +1,29 @@
+File: ws.test
+Build ID: 845323d1503ff81ce6666ebfc6881fea7ac09ba8
+Type: cpu
+Time: 2026-12-24 06:37:06 CST
+Duration: 3.02s, Total samples = 5.38s (178.03%)
+Showing nodes accounting for 5.01s, 93.12% of 5.38s total
+Dropped 57 nodes (cum <= 0.03s)
+Showing top 20 nodes out of 45
+      flat  flat%   sum%        cum   cum%
+     2.34s 43.49% 43.49%      2.34s 43.49%  sync/atomic.(*Int32).Add (inline)
+     0.65s 12.08% 55.58%      0.96s 17.84%  internal/runtime/maps.(*Iter).Next
+     0.45s  8.36% 63.94%      3.23s 60.04%  github.com/jiaqinglv/wsx/internal/pkg/concurrentmap.(*Map[go.shape.int64,go.shape.*uint8]).Get
+     0.23s  4.28% 68.22%      0.98s 18.22%  github.com/jiaqinglv/wsx/internal/pkg/concurrentmap.SnapshotTransform[go.shape.int64,go.shape.*uint8,go.shape.struct { Key go.shape.int64; Value go.shape.*uint8 }].func1
+     0.19s  3.53% 71.75%      0.43s  7.99%  runtime.mapaccess2_fast64
+     0.15s  2.79% 74.54%      1.73s 32.16%  github.com/jiaqinglv/wsx/internal/pkg/concurrentmap.(*Map[go.shape.int64,go.shape.*uint8]).Range
+     0.14s  2.60% 77.14%      0.14s  2.60%  internal/runtime/maps.ctrlGroup.matchFull (inline)
+     0.14s  2.60% 79.74%      0.14s  2.60%  internal/runtime/maps.memHash64AES
+     0.11s  2.04% 81.78%      1.46s 27.14%  github.com/jiaqinglv/wsx/internal/pkg/concurrentmap.SnapshotTransform[go.shape.int64,go.shape.*uint8,go.shape.struct { Key go.shape.int64; Value go.shape.*uint8 }]
+     0.09s  1.67% 83.46%      1.04s 19.33%  runtime.mapIterNext
+     0.08s  1.49% 84.94%      3.16s 58.74%  github.com/jiaqinglv/wsx.BenchmarkServerClientsLookup.func1.1
+     0.08s  1.49% 86.43%      0.08s  1.49%  internal/runtime/maps.(*groupReference).key (inline)
+     0.06s  1.12% 87.55%      0.06s  1.12%  github.com/jiaqinglv/wsx.BenchmarkServerClientsMixedReadWrite.func1.1.1
+     0.06s  1.12% 88.66%      0.06s  1.12%  runtime.usleep
+     0.05s  0.93% 89.59%      0.05s  0.93%  internal/runtime/maps.ctrlGroup.matchH2 (inline)
+     0.05s  0.93% 90.52%      0.05s  0.93%  runtime.casgstatus
+     0.05s  0.93% 91.45%      0.05s  0.93%  runtime.memclrNoHeapPointers
+     0.04s  0.74% 92.19%      0.04s  0.74%  runtime.futex
+     0.03s  0.56% 92.75%      0.03s  0.56%  runtime.lock2
+     0.02s  0.37% 93.12%      0.05s  0.93%  github.com/jiaqinglv/wsx/internal/pkg/concurrentmap.(*Map[go.shape.int64,go.shape.*uint8]).shardFor

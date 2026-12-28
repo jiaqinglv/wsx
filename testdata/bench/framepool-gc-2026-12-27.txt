@@ -1,0 +1,81 @@
+# FramePool GC / 内存专项证据（2026-12-27）
+# 代码基线: HEAD=c14d6bf + internal/framepool/gc_profile_bench_test.go（未提交）
+# 环境: linux/amd64, Intel(R) N100, Go go1.27.5, GOMAXPROCS=4
+# 说明: 本地短采样归档，非 CI 固定门禁基线；复用路径为预热后稳态（pool 内已有 1 块对应尺寸缓冲）。
+
+## 1) 基准与 profile 生成命令
+
+GOMAXPROCS=4 go test -run '^$' \
+  -bench '^(BenchmarkFramePoolReuseVsFresh|BenchmarkFramePoolParallelAcquirePut|BenchmarkFramePoolGCPressure|BenchmarkFramePoolCapacityPressure)$' \
+  -benchmem -benchtime=300ms -count=1 \
+  -cpuprofile testdata/bench/profiles/framepool.cpu.pprof \
+  -memprofile testdata/bench/profiles/framepool.mem.pprof ./internal/framepool
+
+go tool pprof -top -nodecount=20 testdata/bench/profiles/framepool.cpu.pprof > testdata/bench/profiles/framepool.cpu.top.txt
+go tool pprof -top -alloc_space -nodecount=20 testdata/bench/profiles/framepool.mem.pprof > testdata/bench/profiles/framepool.mem.top.txt
+
+## 2) 基准汇总（-benchmem，GOMAXPROCS=4，benchtime=300ms）
+
+BenchmarkFramePoolReuseVsFresh/1KB/reuse_clear-4         	 6851942	        52.34 ns/op	19564.36 MB/s	       0 B/op	       0 allocs/op
+BenchmarkFramePoolReuseVsFresh/1KB/reuse_noclear-4       	 8434058	        40.57 ns/op	25240.24 MB/s	       0 B/op	       0 allocs/op
+BenchmarkFramePoolReuseVsFresh/1KB/fresh-4               	 1000000	       369.2 ns/op	2773.33 MB/s	    1024 B/op	       1 allocs/op
+BenchmarkFramePoolReuseVsFresh/64KB/reuse_clear-4        	  193312	      1715 ns/op	38214.93 MB/s	       0 B/op	       0 allocs/op
+BenchmarkFramePoolReuseVsFresh/64KB/reuse_noclear-4      	 8370486	        40.58 ns/op	1615140.25 MB/s	       0 B/op	       0 allocs/op
+BenchmarkFramePoolReuseVsFresh/64KB/fresh-4              	   27580	     13401 ns/op	4890.28 MB/s	   65536 B/op	       1 allocs/op
+BenchmarkFramePoolReuseVsFresh/1MB/reuse_clear-4         	   10118	     38593 ns/op	27170.41 MB/s	       0 B/op	       0 allocs/op
+BenchmarkFramePoolReuseVsFresh/1MB/reuse_noclear-4       	 8912839	        40.62 ns/op	25815659.47 MB/s	       0 B/op	       0 allocs/op
+BenchmarkFramePoolReuseVsFresh/1MB/fresh-4               	    2454	    178098 ns/op	5887.64 MB/s	 1048576 B/op	       1 allocs/op
+BenchmarkFramePoolParallelAcquirePut/1KB-4               	 2385480	       173.6 ns/op	5899.19 MB/s	       0 B/op	       0 allocs/op
+BenchmarkFramePoolParallelAcquirePut/64KB-4              	  147972	      2453 ns/op	26712.23 MB/s	       1 B/op	       0 allocs/op
+BenchmarkFramePoolParallelAcquirePut/1MB-4               	    7575	     47417 ns/op	22113.82 MB/s	     554 B/op	       0 allocs/op
+BenchmarkFramePoolGCPressure/1KB/reuse-4                 	   10000	     39810 ns/op	  25.72 MB/s	       0 B/op	       0 allocs/op
+BenchmarkFramePoolGCPressure/1KB/fresh-4                 	   10000	     36503 ns/op	  28.05 MB/s	    1024 B/op	       1 allocs/op
+BenchmarkFramePoolGCPressure/64KB/reuse-4                	    8766	     39624 ns/op	1653.94 MB/s	       0 B/op	       0 allocs/op
+BenchmarkFramePoolGCPressure/64KB/fresh-4                	    7501	     45697 ns/op	1434.16 MB/s	   65536 B/op	       1 allocs/op
+BenchmarkFramePoolGCPressure/1MB/reuse-4                 	   10000	     37120 ns/op	28248.42 MB/s	       0 B/op	       0 allocs/op
+BenchmarkFramePoolGCPressure/1MB/fresh-4                 	    1192	    305502 ns/op	3432.31 MB/s	 1048576 B/op	       1 allocs/op
+BenchmarkFramePoolCapacityPressure/parallel_max1_discard-4         	 4483606	        72.42 ns/op	904925.64 MB/s	      10 B/op	       0 allocs/op
+BenchmarkFramePoolCapacityPressure/put_discard_full-4              	18958774	        18.96 ns/op	3457092.25 MB/s	       0 B/op	       0 allocs/op
+BenchmarkFramePoolCapacityPressure/oversize_acquire_discard-4      	19008786	        19.93 ns/op	       0 B/op	       0 allocs/op
+
+注:
+- reuse 各尺寸（clear/noclear）稳态均为 0 B/op、0 allocs/op；fresh 为 1 allocs/op（1KB/64KB/1MB 对应 1024/65536/1048576 B/op）。
+- reuse_noclear 稳态约 40ns/op（仅锁+切片头操作）；reuse_clear 额外为 clear 全容量（1KB 约 12ns、64KB 约 1.7us、1MB 约 38us）；fresh 1MB 约 178us/op。
+- GCPressure 每 8 次迭代强制 runtime.GC()：fresh 1MB 约 306us/op，reuse 1MB 约 37us/op（约 8.2x 差距）。
+- CapacityPressure 覆盖 MaxBuffers=1 并发丢弃（约 72ns/op，稳态并发下有少量缓冲分配）、池满 Put 丢弃（约 19ns/op、0 alloc）、超 MaxBufferBytes Acquire 丢弃（约 20ns/op、0 alloc）。
+
+## 3) GODEBUG=gctrace=1 汇总（ReuseVsFresh，benchtime=500ms，count=1）
+
+命令:
+GOMAXPROCS=4 GODEBUG=gctrace=1 go test -run '^$' -bench '^BenchmarkFramePoolReuseVsFresh$' -benchmem -benchtime=500ms -count=1 ./internal/framepool
+
+观测（gctrace 共 2856 行 gc 记录：35 行 forced 来自测试框架/环境，2821 行为自动 GC）:
+- 1KB fresh（约 1.2M ops/500ms）触发约 487 次自动 GC（gc16..504）；
+- 64KB fresh（约 30k ops/500ms）触发约 1088 次自动 GC（gc518..1605）；
+- 1MB fresh（约 2k ops/500ms）触发约 1233 次自动 GC（gc1617..2849）；
+- 三个尺寸的 reuse_clear / reuse_noclear 稳态循环期间均无自动 GC（仅在段间出现测试框架 forced GC），与 0 allocs/op 一致；
+- 样本（1MB fresh，自动 GC）: `gc 1617 @6.785s 2%: 0.16+0.12+0.004 ms clock, ... 3->3->2 MB, 4 MB goal, 4 P`；
+- 典型自动 GC 成本约 0.1–0.7ms clock（4 P，2–4MB 堆），fresh 路径堆持续在 2–4MB 波动，reuse 路径堆保持 0–1MB 常驻。
+
+## 4) profile top 摘要（完整见 framepool.*.top.txt）
+
+CPU (framepool.cpu.pprof, 8.94s, total 12.03s):
+- runtime.memclrNoHeapPointers 23.19%（ClearOnPut 全容量清零）
+- internal/sync.(*Mutex).Unlock 9.98%
+- framepool.(*Pool).Put 7.07%（cum 33.25%）
+- framepool.(*Pool).Acquire 5.15%（cum 13.72%）
+- runtime.scanblock 4.90% / runtime.scanObject 4.41%（GC 扫描，主要来自 fresh/GCPressure 分配路径）
+- runtime.procyieldAsm 3.49% / runtime.futex 2.99% / Mutex.lockSlow 2.74%（锁竞争）
+
+MEM (framepool.mem.pprof, alloc_space total 7.57GB):
+- BenchmarkFramePoolReuseVsFresh.func3（fresh 分支）75.96% (5.75GB)
+- BenchmarkFramePoolGCPressure.func2（fresh 分支）22.92% (1.74GB)
+- (*Pool).Acquire 1.06% (0.08GB，仅 CapacityPressure 并发 MaxBuffers=1 丢弃/空池路径)
+- 复用路径与 Put 丢弃路径无显著分配；分配集中在测试 fresh 对照分支与少量空池 Acquire。
+
+## 5) 确定性测试
+
+go test -count=1 ./internal/framepool
+go test -race -count=1 -run 'TestFramePoolReuseAvoidsAllocationUnderGC|TestConcurrentAcquirePut|TestPutDiscardPaths' ./internal/framepool
+
+TestFramePoolReuseAvoidsAllocationUnderGC: 1MB x 16 次迭代，实测 TotalAlloc 增量 reuse = 0 bytes，fresh = 16782680 bytes（约 16MB）。

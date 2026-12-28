@@ -1,0 +1,29 @@
+File: ws.test
+Build ID: 76bcc4ecfaf103d39f52da00f3f103d8fd5bbf0b
+Type: cpu
+Time: 2026-12-27 15:54:45 CST
+Duration: 9.61s, Total samples = 6.08s (63.28%)
+Showing nodes accounting for 3.16s, 51.97% of 6.08s total
+Dropped 308 nodes (cum <= 0.03s)
+Showing top 20 nodes out of 210
+      flat  flat%   sum%        cum   cum%
+     0.43s  7.07%  7.07%      0.43s  7.07%  runtime.futex
+     0.32s  5.26% 12.34%      0.43s  7.07%  runtime.step
+     0.26s  4.28% 16.61%      0.36s  5.92%  runtime.scanblock
+     0.25s  4.11% 20.72%      0.79s 12.99%  runtime.pcvalue
+     0.23s  3.78% 24.51%      0.25s  4.11%  runtime.lock2
+     0.21s  3.45% 27.96%      0.25s  4.11%  runtime.typePointers.next
+     0.18s  2.96% 30.92%      0.18s  2.96%  runtime.memclrNoHeapPointers
+     0.18s  2.96% 33.88%      0.19s  3.12%  runtime.unlock2
+     0.13s  2.14% 36.02%      0.21s  3.45%  runtime.tryDeferToSpanScan
+     0.12s  1.97% 37.99%      0.43s  7.07%  runtime.scanObject
+     0.11s  1.81% 39.80%      0.11s  1.81%  runtime.memmove
+     0.11s  1.81% 41.61%      0.11s  1.81%  runtime.readvarint (inline)
+     0.10s  1.64% 43.26%      0.10s  1.64%  indexbytebody
+     0.10s  1.64% 44.90%      0.32s  5.26%  runtime.gwrite
+     0.09s  1.48% 46.38%      0.09s  1.48%  internal/runtime/syscall/linux.Syscall6
+     0.08s  1.32% 47.70%      0.23s  3.78%  runtime.printlock
+     0.07s  1.15% 48.85%      0.19s  3.12%  runtime.recordForPanic
+     0.07s  1.15% 50.00%      0.14s  2.30%  runtime.scanObjectsSmall
+     0.06s  0.99% 50.99%      0.79s 12.99%  github.com/jiaqinglv/wsx.NewWebSocketClient
+     0.06s  0.99% 51.97%      0.08s  1.32%  runtime.(*spanSet).reset

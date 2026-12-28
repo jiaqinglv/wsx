@@ -1,0 +1,28 @@
+File: ws.test
+Build ID: 3e6fba0ebcf933cbd80431c446259302ef66aa7d
+Type: cpu
+Time: 2026-12-24 06:36:31 CST
+Duration: 1.30s, Total samples = 1.50s (115.82%)
+Showing nodes accounting for 1.25s, 83.33% of 1.50s total
+Showing top 20 nodes out of 132
+      flat  flat%   sum%        cum   cum%
+     0.28s 18.67% 18.67%      0.28s 18.67%  sync/atomic.(*Int32).Add (inline)
+     0.16s 10.67% 29.33%      0.29s 19.33%  internal/runtime/maps.(*Iter).Next
+     0.11s  7.33% 36.67%      0.53s 35.33%  github.com/jiaqinglv/wsx.(*Server).scanLegacyHeartbeat.func1
+     0.10s  6.67% 43.33%      0.14s  9.33%  runtime.scanObject
+     0.08s  5.33% 48.67%      0.42s 28.00%  github.com/jiaqinglv/wsx.(*Server).heartbeatEvaluate
+     0.07s  4.67% 53.33%      0.07s  4.67%  runtime.heapSetTypeSmallHeader
+     0.07s  4.67% 58.00%      0.07s  4.67%  time.runtimeNow
+     0.06s  4.00% 62.00%      0.06s  4.00%  internal/runtime/maps.ctrlGroup.matchFull (inline)
+     0.05s  3.33% 65.33%      0.18s 12.00%  github.com/jiaqinglv/wsx.(*Server).heartbeatHealthCheck
+     0.05s  3.33% 68.67%      0.05s  3.33%  runtime.memclrNoHeapPointers
+     0.03s  2.00% 70.67%      0.12s  8.00%  github.com/jiaqinglv/wsx/internal/clientstate.(*ConnState).IsAuth
+     0.03s  2.00% 72.67%      0.03s  2.00%  internal/sync.(*Mutex).Lock
+     0.03s  2.00% 74.67%      0.03s  2.00%  internal/sync.(*Mutex).Unlock (inline)
+     0.03s  2.00% 76.67%      0.04s  2.67%  runtime.tryDeferToSpanScan
+     0.02s  1.33% 78.00%      0.06s  4.00%  github.com/jiaqinglv/wsx/internal/clientstate.(*ConnState).Status
+     0.02s  1.33% 79.33%      0.02s  1.33%  internal/runtime/maps.(*groupReference).key (inline)
+     0.02s  1.33% 80.67%      0.03s  2.00%  runtime.typePointers.next
+     0.02s  1.33% 82.00%      0.02s  1.33%  time.Time.Sub
+     0.01s  0.67% 82.67%      0.05s  3.33%  gcWriteBarrier
+     0.01s  0.67% 83.33%      0.01s  0.67%  github.com/jiaqinglv/wsx.(*Client).identityFields (inline)

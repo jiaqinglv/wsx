@@ -1,0 +1,28 @@
+File: ws.test
+Build ID: 76bcc4ecfaf103d39f52da00f3f103d8fd5bbf0b
+Type: alloc_space
+Time: 2026-12-27 15:54:55 CST
+Showing nodes accounting for 2978.77MB, 96.14% of 3098.44MB total
+Dropped 90 nodes (cum <= 15.49MB)
+Showing top 20 nodes out of 33
+      flat  flat%   sum%        cum   cum%
+ 2507.37MB 80.92% 80.92%  2507.37MB 80.92%  github.com/jiaqinglv/wsx/internal/clientstate.NewOutboxQueue[go.shape.struct { github.com/jiaqinglv/wsx.messageType int; github.com/jiaqinglv/wsx.data []uint8; github.com/jiaqinglv/wsx.localBytes int64; github.com/jiaqinglv/wsx.globalBytes int64; github.com/jiaqinglv/wsx.globalCharged bool; github.com/jiaqinglv/wsx.globalServer *github.com/jiaqinglv/wsx.Server; github.com/jiaqinglv/wsx.budgeted bool; github.com/jiaqinglv/wsx.frame *github.com/jiaqinglv/wsx.frameBudget; github.com/jiaqinglv/wsx.frameClaim uint64; github.com/jiaqinglv/wsx.lease *github.com/jiaqinglv/wsx/internal/clientstate.PayloadLease }] (inline)
+  325.34MB 10.50% 91.42%  2940.25MB 94.89%  github.com/jiaqinglv/wsx.NewWebSocketClient
+   50.03MB  1.61% 93.04%    50.03MB  1.61%  github.com/jiaqinglv/wsx/internal/config.(*WSConfig).Clone
+   47.52MB  1.53% 94.57%    47.52MB  1.53%  sync.(*Pool).pinSlow
+   16.50MB  0.53% 95.10%    16.50MB  0.53%  github.com/jiaqinglv/wsx/internal/clientstate.NewConnState (inline)
+   14.50MB  0.47% 95.57%       25MB  0.81%  github.com/jiaqinglv/wsx.(*Client).ensureCloseOutcome
+      10MB  0.32% 95.90%       23MB  0.74%  github.com/jiaqinglv/wsx.(*Client).setIdentityFields
+       6MB  0.19% 96.09%    62.02MB  2.00%  github.com/jiaqinglv/wsx.(*Client).closeInternalSync
+    1.50MB 0.048% 96.14%    48.02MB  1.55%  github.com/jiaqinglv/wsx/internal/pkg/concurrentmap.(*Map[go.shape.string,go.shape.*uint8]).Range
+         0     0% 96.14%   123.03MB  3.97%  github.com/jiaqinglv/wsx.(*Client).Close (inline)
+         0     0% 96.14%   123.03MB  3.97%  github.com/jiaqinglv/wsx.(*Client).closeInternal
+         0     0% 96.14%    61.02MB  1.97%  github.com/jiaqinglv/wsx.(*Client).closeInternalAsync
+         0     0% 96.14%       19MB  0.61%  github.com/jiaqinglv/wsx.(*Client).completeCloseAfterResource
+         0     0% 96.14%    48.02MB  1.55%  github.com/jiaqinglv/wsx.(*Client).exitAllSpacesLocked
+         0     0% 96.14%    44.50MB  1.44%  github.com/jiaqinglv/wsx.(*Client).finalizeCallbackPhase
+         0     0% 96.14%       23MB  0.74%  github.com/jiaqinglv/wsx.(*Client).finalizeCloseOutcome
+         0     0% 96.14%    40.01MB  1.29%  github.com/jiaqinglv/wsx.(*Client).runAsyncCloseOwner
+         0     0% 96.14%    25.50MB  0.82%  github.com/jiaqinglv/wsx.(*stopNotifier).runTerminalTask (inline)
+         0     0% 96.14%    26.50MB  0.86%  github.com/jiaqinglv/wsx.(*stopNotifier).worker
+         0     0% 96.14%  2870.13MB 92.63%  github.com/jiaqinglv/wsx.BenchmarkStopNotifyClose.func1

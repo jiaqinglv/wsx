@@ -1,0 +1,62 @@
+SERVER_START role=server profile=performance config=example/config.performance.json addr=127.0.0.1:18094 auth_mode=ws broadcast_interval=1s stats_interval=2s
+SERVER_CONFIG role=server max_connections=50000 heartbeat_scan_mode=index heartbeat_time_seconds=15 async_broadcast=true shared_single_charge=true server_clients_shards=16 callback_control=true require_tls=false
+SERVER_SNAPSHOT role=server uptime_ms=2000 goroutines=17 heap_kb=511 rss_kb=17232 fds=8 cpu_cores=0.00 server_clients=0 server_spaces=1 global_queued_bytes=0 auth_ok=0 auth_errors=0 bcast_attempts=3 bcast_submitted=3 bcast_errors=0 space_bcast_queue_full=0 space_bcast_completed=3 space_bcast_failed=0 heartbeat_scans=3 heartbeat_shadow_mismatches=0 space_shadow_mismatches=0 server_bcast_calls=2 server_bcast_p50_us=111 server_bcast_p95_us=413 server_bcast_p99_us=413 server_bcast_max_us=413
+SERVER_SNAPSHOT role=server uptime_ms=4000 goroutines=17 heap_kb=570 rss_kb=17252 fds=8 cpu_cores=0.00 server_clients=0 server_spaces=1 global_queued_bytes=0 auth_ok=0 auth_errors=0 bcast_attempts=5 bcast_submitted=5 bcast_errors=0 space_bcast_queue_full=0 space_bcast_completed=5 space_bcast_failed=0 heartbeat_scans=5 heartbeat_shadow_mismatches=0 space_shadow_mismatches=0 server_bcast_calls=4 server_bcast_p50_us=197 server_bcast_p95_us=413 server_bcast_p99_us=413 server_bcast_max_us=413
+SERVER_SNAPSHOT role=server uptime_ms=6000 goroutines=17 heap_kb=619 rss_kb=17320 fds=8 cpu_cores=0.01 server_clients=0 server_spaces=1 global_queued_bytes=0 auth_ok=0 auth_errors=0 bcast_attempts=7 bcast_submitted=7 bcast_errors=0 space_bcast_queue_full=0 space_bcast_completed=7 space_bcast_failed=0 heartbeat_scans=7 heartbeat_shadow_mismatches=0 space_shadow_mismatches=0 server_bcast_calls=6 server_bcast_p50_us=220 server_bcast_p95_us=413 server_bcast_p99_us=413 server_bcast_max_us=413
+SERVER_SNAPSHOT role=server uptime_ms=8000 goroutines=17 heap_kb=678 rss_kb=17320 fds=8 cpu_cores=0.00 server_clients=0 server_spaces=1 global_queued_bytes=0 auth_ok=0 auth_errors=0 bcast_attempts=9 bcast_submitted=9 bcast_errors=0 space_bcast_queue_full=0 space_bcast_completed=9 space_bcast_failed=0 heartbeat_scans=9 heartbeat_shadow_mismatches=0 space_shadow_mismatches=0 server_bcast_calls=8 server_bcast_p50_us=197 server_bcast_p95_us=413 server_bcast_p99_us=413 server_bcast_max_us=413
+SERVER_SNAPSHOT role=server uptime_ms=10001 goroutines=20020 heap_kb=990838 rss_kb=1072660 fds=10008 cpu_cores=0.33 server_clients=10000 server_spaces=1 global_queued_bytes=0 auth_ok=10000 auth_errors=0 bcast_attempts=11 bcast_submitted=11 bcast_errors=0 space_bcast_queue_full=0 space_bcast_completed=11 space_bcast_failed=0 heartbeat_scans=11 heartbeat_shadow_mismatches=0 space_shadow_mismatches=0 server_bcast_calls=10 server_bcast_p50_us=197 server_bcast_p95_us=35307 server_bcast_p99_us=35307 server_bcast_max_us=35307
+SERVER_SNAPSHOT role=server uptime_ms=12002 goroutines=20024 heap_kb=1012129 rss_kb=1076680 fds=10008 cpu_cores=0.40 server_clients=10000 server_spaces=1 global_queued_bytes=710 auth_ok=10000 auth_errors=0 bcast_attempts=13 bcast_submitted=13 bcast_errors=0 space_bcast_queue_full=0 space_bcast_completed=12 space_bcast_failed=0 heartbeat_scans=13 heartbeat_shadow_mismatches=0 space_shadow_mismatches=0 server_bcast_calls=12 server_bcast_p50_us=220 server_bcast_p95_us=86697 server_bcast_p99_us=86697 server_bcast_max_us=86697
+SERVER_SNAPSHOT role=server uptime_ms=14000 goroutines=20024 heap_kb=1030243 rss_kb=1080848 fds=10008 cpu_cores=0.43 server_clients=10000 server_spaces=1 global_queued_bytes=3518 auth_ok=10000 auth_errors=0 bcast_attempts=15 bcast_submitted=15 bcast_errors=0 space_bcast_queue_full=0 space_bcast_completed=14 space_bcast_failed=0 heartbeat_scans=15 heartbeat_shadow_mismatches=0 space_shadow_mismatches=0 server_bcast_calls=14 server_bcast_p50_us=326 server_bcast_p95_us=86697 server_bcast_p99_us=86697 server_bcast_max_us=86697
+SERVER_SNAPSHOT role=server uptime_ms=16000 goroutines=34921 heap_kb=1887959 rss_kb=1355688 fds=17665 cpu_cores=0.53 server_clients=17656 server_spaces=1 global_queued_bytes=214 auth_ok=17590 auth_errors=0 bcast_attempts=17 bcast_submitted=17 bcast_errors=0 space_bcast_queue_full=0 space_bcast_completed=16 space_bcast_failed=0 heartbeat_scans=17 heartbeat_shadow_mismatches=0 space_shadow_mismatches=0 server_bcast_calls=16 server_bcast_p50_us=358 server_bcast_p95_us=90277 server_bcast_p99_us=90277 server_bcast_max_us=90277
+SERVER_SNAPSHOT role=server uptime_ms=18000 goroutines=40021 heap_kb=2072851 rss_kb=1413392 fds=20008 cpu_cores=0.61 server_clients=20000 server_spaces=1 global_queued_bytes=12446 auth_ok=20000 auth_errors=0 bcast_attempts=19 bcast_submitted=19 bcast_errors=0 space_bcast_queue_full=0 space_bcast_completed=18 space_bcast_failed=0 heartbeat_scans=19 heartbeat_shadow_mismatches=0 space_shadow_mismatches=0 server_bcast_calls=18 server_bcast_p50_us=413 server_bcast_p95_us=281547 server_bcast_p99_us=281547 server_bcast_max_us=281547
+SERVER_SNAPSHOT role=server uptime_ms=20000 goroutines=40022 heap_kb=2116146 rss_kb=1428124 fds=20008 cpu_cores=0.65 server_clients=20000 server_spaces=1 global_queued_bytes=1142 auth_ok=20000 auth_errors=0 bcast_attempts=21 bcast_submitted=21 bcast_errors=0 space_bcast_queue_full=0 space_bcast_completed=20 space_bcast_failed=0 heartbeat_scans=21 heartbeat_shadow_mismatches=0 space_shadow_mismatches=0 server_bcast_calls=20 server_bcast_p50_us=35307 server_bcast_p95_us=183622 server_bcast_p99_us=281547 server_bcast_max_us=281547
+SERVER_SNAPSHOT role=server uptime_ms=22002 goroutines=31747 heap_kb=2167030 rss_kb=1455228 fds=15752 cpu_cores=0.67 server_clients=15682 server_spaces=1 global_queued_bytes=0 auth_ok=20000 auth_errors=0 bcast_attempts=23 bcast_submitted=23 bcast_errors=0 space_bcast_queue_full=0 space_bcast_completed=22 space_bcast_failed=0 heartbeat_scans=22 heartbeat_shadow_mismatches=0 space_shadow_mismatches=0 server_bcast_calls=22 server_bcast_p50_us=50291 server_bcast_p95_us=212937 server_bcast_p99_us=281547 server_bcast_max_us=281547
+SERVER_SNAPSHOT role=server uptime_ms=24000 goroutines=25 heap_kb=2252097 rss_kb=1464136 fds=8 cpu_cores=0.69 server_clients=0 server_spaces=1 global_queued_bytes=0 auth_ok=20000 auth_errors=0 bcast_attempts=25 bcast_submitted=25 bcast_errors=0 space_bcast_queue_full=0 space_bcast_completed=25 space_bcast_failed=0 heartbeat_scans=25 heartbeat_shadow_mismatches=0 space_shadow_mismatches=0 server_bcast_calls=24 server_bcast_p50_us=50291 server_bcast_p95_us=281547 server_bcast_p99_us=1243769 server_bcast_max_us=1243769
+SERVER_SNAPSHOT role=server uptime_ms=26000 goroutines=25 heap_kb=2252154 rss_kb=1464136 fds=8 cpu_cores=0.63 server_clients=0 server_spaces=1 global_queued_bytes=0 auth_ok=20000 auth_errors=0 bcast_attempts=27 bcast_submitted=27 bcast_errors=0 space_bcast_queue_full=0 space_bcast_completed=27 space_bcast_failed=0 heartbeat_scans=27 heartbeat_shadow_mismatches=0 space_shadow_mismatches=0 server_bcast_calls=26 server_bcast_p50_us=35307 server_bcast_p95_us=281547 server_bcast_p99_us=1243769 server_bcast_max_us=1243769
+SERVER_SNAPSHOT role=server uptime_ms=28000 goroutines=25 heap_kb=2252203 rss_kb=1464144 fds=8 cpu_cores=0.59 server_clients=0 server_spaces=1 global_queued_bytes=0 auth_ok=20000 auth_errors=0 bcast_attempts=29 bcast_submitted=29 bcast_errors=0 space_bcast_queue_full=0 space_bcast_completed=29 space_bcast_failed=0 heartbeat_scans=29 heartbeat_shadow_mismatches=0 space_shadow_mismatches=0 server_bcast_calls=28 server_bcast_p50_us=413 server_bcast_p95_us=281547 server_bcast_p99_us=1243769 server_bcast_max_us=1243769
+SERVER_SNAPSHOT role=server uptime_ms=30000 goroutines=25 heap_kb=2252258 rss_kb=1464144 fds=8 cpu_cores=0.55 server_clients=0 server_spaces=1 global_queued_bytes=0 auth_ok=20000 auth_errors=0 bcast_attempts=31 bcast_submitted=31 bcast_errors=0 space_bcast_queue_full=0 space_bcast_completed=31 space_bcast_failed=0 heartbeat_scans=31 heartbeat_shadow_mismatches=0 space_shadow_mismatches=0 server_bcast_calls=31 server_bcast_p50_us=358 server_bcast_p95_us=281547 server_bcast_p99_us=1243769 server_bcast_max_us=1243769
+SERVER_SNAPSHOT role=server uptime_ms=32000 goroutines=25 heap_kb=2252318 rss_kb=1464144 fds=8 cpu_cores=0.52 server_clients=0 server_spaces=1 global_queued_bytes=0 auth_ok=20000 auth_errors=0 bcast_attempts=33 bcast_submitted=33 bcast_errors=0 space_bcast_queue_full=0 space_bcast_completed=33 space_bcast_failed=0 heartbeat_scans=33 heartbeat_shadow_mismatches=0 space_shadow_mismatches=0 server_bcast_calls=32 server_bcast_p50_us=326 server_bcast_p95_us=281547 server_bcast_p99_us=1243769 server_bcast_max_us=1243769
+SERVER_FINAL role=server profile=performance config=example/config.performance.json addr=127.0.0.1:18094 auth_mode=ws duration_ms=32103 stop_reason=duration auth_ok=20000 auth_errors=0 server_echo_errors=0 callback_errors=0 bcast_attempts=33 bcast_submitted=33 bcast_errors=0 bcast_expected=197259 goroutines_before=7 goroutines_peak=40266 goroutines_after=5 heap_before_kb=440 heap_peak_kb=2252315 heap_after_kb=45634 rss_kb=1465244 rss_peak_kb=1464144 fds=7 cpu_cores=0.52 gc_delta=12 total_alloc_kb=2549470 stop_ms=0 stop_err=<nil> server_bcast_calls=33 server_bcast_p50_us=358 server_bcast_p95_us=281547 server_bcast_p99_us=1243769 server_bcast_max_us=1243769
+# ServerStats selected:
+Clients:0
+Spaces:0
+GlobalQueuedBytes:0
+HeartbeatScans:33
+StopRemainingClients:0
+BudgetAnomalies:0
+ForceSettledEntries:0
+HeartbeatIndexRearms:20000
+HeartbeatIndexTracked:0
+HeartbeatShadowChecks:33
+HeartbeatShadowMismatches:0
+StopNotifyMode:async
+StopNotifyWorkers:8
+StopNotifyDropped:376
+SpaceBroadcastQueueFull:0
+SpaceBroadcastCompleted:33
+SpaceBroadcastFailed:0
+SpaceBroadcastSyncCalls:0
+SpaceBroadcastSyncNanos:0
+SpaceBroadcastSyncMaxNanos:0
+SpaceBroadcastSyncSnapshotNanos:0
+SpaceBroadcastSyncSnapshotMaxNanos:0
+SpaceBroadcastSyncFanoutNanos:0
+SpaceBroadcastSyncFanoutMaxNanos:0
+SpaceBroadcastQueueWaitNanos:2213836
+SpaceBroadcastQueueWaitMaxNanos:268712
+SpaceBroadcastFanoutNanos:2918728846
+SpaceBroadcastFanoutMaxNanos:1238770264
+SpaceBroadcastBatches:112
+SpaceBroadcastWorkerDrains:145
+SpaceBroadcastWorkerDrainedJobs:145
+SpaceBroadcastBatchSize:1
+SpaceBroadcastActiveTasks:0
+SpaceBroadcastQueueDepth:0
+SpaceBroadcastQueueBytes:0
+SpaceBroadcastEnqueued:33
+SpaceBroadcastAuthActive:0
+SpaceBroadcastAuthResidual:0
+SpaceBroadcastAuthTimeouts:0
+SpaceBroadcastAuthCapacityExhausted:0
+SpaceBroadcastAuthRejected:0
+SpaceManagerShadowMismatches:0

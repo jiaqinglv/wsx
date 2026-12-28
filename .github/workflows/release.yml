@@ -1,0 +1,223 @@
+name: Release Gate
+
+# v2 发布标签/手动触发门禁：在标签提交上复核 releasecheck（文档/契约/gofmt/vet/
+# go.mod/lockgraph/diff）、全量 race 兼容回归与 ws_faultinject 关键并发包多轮压力；
+# 同时补齐 lockgraph、逐包 100% 覆盖、goleak 目标泄漏与 govulncheck 门禁，
+# release-gate 通过 needs 依赖这些 job，任一失败都不会发布。
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  release-gate:
+    needs: [lockgraph, coverage, leak, vulncheck]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      WS_PPROF_DIR: artifacts/pprof/release-gate
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Resolve previous tag as diff base
+        id: base
+        run: |
+          set -euo pipefail
+          base=""
+          if git rev-parse --verify HEAD^ >/dev/null 2>&1; then
+            base=$(git describe --tags --abbrev=0 HEAD^ 2>/dev/null || true)
+          fi
+          echo "base=${base}" >> "$GITHUB_OUTPUT"
+
+      - name: Run releasecheck
+        env:
+          RELEASE_BASE: ${{ steps.base.outputs.base }}
+        run: go run scripts/releasecheck/main.go -base "$RELEASE_BASE"
+
+      - name: Full race compatibility regression
+        run: go test -race -count=1 -timeout=10m -shuffle=on ./...
+
+      - name: Full ws_faultinject race regression
+        run: go test -tags ws_faultinject -race -count=1 -timeout=12m -shuffle=on ./...
+
+      - name: ws_faultinject race stress - critical concurrent packages
+        run: |
+          set -euo pipefail
+          echo "==> ws_faultinject race stress: count=3 shuffle=on (root, connect, internal/pkg/pool)"
+          go test -tags ws_faultinject -race -count=3 -timeout=15m -shuffle=on . ./connect ./internal/pkg/pool
+
+      - name: Upload failure pprof
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pprof-${{ github.job }}-${{ github.run_attempt }}
+          path: artifacts/pprof/release-gate
+          if-no-files-found: ignore
+          retention-days: 7
+
+  lockgraph:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Check lockgraph baseline
+        run: go run scripts/lockgraph/main.go -check -baseline docs/design/lock_graph.json
+
+  coverage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Test coverage (100% per package)
+        run: |
+          set -euo pipefail
+          tmpdir=$(mktemp -d)
+          trap 'rm -rf "$tmpdir"' EXIT
+          mapfile -t packages < <(go list ./...)
+          if [ "${#packages[@]}" -eq 0 ]; then
+            echo "no packages found"
+            exit 1
+          fi
+          failed=0
+          for pkg in "${packages[@]}"; do
+            safe_name=$(printf '%s' "$pkg" | tr '/.' '__')
+            cov="$tmpdir/${safe_name}.cov"
+            funcs="$tmpdir/${safe_name}.funcs"
+            echo "==> $pkg"
+            go test -count=1 -timeout=5m -coverprofile="$cov" "$pkg"
+            if ! grep -q '\.go:' "$cov"; then
+              if ! tests=$(go test -list '^Test' "$pkg"); then
+                echo "  [no statements] failed to list tests"
+                failed=1
+                continue
+              fi
+              if ! printf '%s\n' "$tests" | grep -q '^Test'; then
+                echo "  [no statements] no Test functions found"
+                failed=1
+                continue
+              fi
+              echo "  [no statements] has Test functions, treated as passed"
+              continue
+            fi
+            go tool cover -func="$cov" > "$funcs"
+            total=$(awk '/^total:/ {gsub(/%/, "", $3); print $3}' "$funcs")
+            if [ -z "$total" ]; then
+              echo "  failed to compute coverage from $cov"
+              failed=1
+              continue
+            fi
+            echo "  coverage: ${total}%"
+            if ! awk -v total="$total" 'BEGIN {
+              if (total + 0 < 100) {
+                printf "  coverage gate failed: %.2f%% < 100%%\n", total
+                exit 1
+              }
+              printf "  coverage gate passed: %.2f%% >= 100%%\n", total
+            }'; then
+              failed=1
+            fi
+          done
+          if [ "$failed" -ne 0 ]; then
+            echo "coverage gate failed"
+            exit 1
+          fi
+          echo "all packages passed 100% coverage gate"
+
+  leak:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Goleak helper and targeted leak tests
+        run: |
+          set -euo pipefail
+          echo "==> goleak helper package tests"
+          go test -count=1 -timeout=8m -v ./internal/goleakutil
+          echo "==> targeted leak/goroutine/goleak tests (Test.*(Leak|Goroutine|Goleak))"
+          log=$(go test -count=1 -timeout=8m -v -run 'Test.*(Leak|Goroutine|Goleak)' ./... 2>&1)
+          printf '%s\n' "$log"
+          if ! printf '%s\n' "$log" | grep -Eq '^--- PASS: TestGoleakVerifyNoneClean'; then
+            echo "ERROR: goleakutil targeted leak test did not run or pass" >&2
+            exit 1
+          fi
+          leak_pass_count=$(printf '%s\n' "$log" | grep -Ec '^--- PASS: Test.*(Leak|Goroutine|Goleak)' || true)
+          if [ "$leak_pass_count" -eq 0 ]; then
+            echo "ERROR: targeted leak test pattern matched no passing tests" >&2
+            exit 1
+          fi
+
+  vulncheck:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Run govulncheck
+        run: |
+          set -uo pipefail
+          set +e
+          go run golang.org/x/vuln/cmd/govulncheck@v1.1.4 ./...
+          status=$?
+          set -e
+          if ! git diff --quiet -- go.mod go.sum; then
+            echo "ERROR: govulncheck modified go.mod/go.sum" >&2
+            git diff -- go.mod go.sum >&2
+            exit 1
+          fi
+          case "$status" in
+            0)
+              echo "govulncheck: no known vulnerabilities"
+              ;;
+            3)
+              echo "govulncheck: vulnerabilities found" >&2
+              exit 3
+              ;;
+            *)
+              echo "ERROR: govulncheck failed to complete (exit ${status})" >&2
+              exit 1
+              ;;
+          esac

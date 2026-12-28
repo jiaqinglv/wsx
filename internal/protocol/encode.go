@@ -1,0 +1,226 @@
+package protocol
+
+import (
+	"encoding/base64"
+	"encoding/binary"
+	"encoding/json"
+	"fmt"
+	"sort"
+	"strconv"
+)
+
+// AppendJSON 将 v 按 encoding/json.Marshal 语义追加到 dst 并返回扩展后的切片。
+// 对常见标量/字符串/[]byte/map[string]string/map[string]any/[]string/[]any 使用
+// 低分配快路径；空 map/切片、nil、含需转义字符的字符串与未覆盖类型回退到
+// json.Marshal，保证输出与错误语义与标准库一致。
+func AppendJSON(dst []byte, v any) ([]byte, error) {
+	return appendJSONValue(dst, v, 0)
+}
+
+const maxAppendJSONDepth = 64
+
+func appendJSONValue(dst []byte, v any, depth int) ([]byte, error) {
+	if depth > maxAppendJSONDepth {
+		b, err := json.Marshal(v)
+		if err != nil {
+			return dst, err
+		}
+		return append(dst, b...), nil
+	}
+	switch x := v.(type) {
+	case nil:
+		return append(dst, "null"...), nil
+	case bool:
+		if x {
+			return append(dst, "true"...), nil
+		}
+		return append(dst, "false"...), nil
+	case string:
+		return appendJSONString(dst, x), nil
+	case int:
+		return strconv.AppendInt(dst, int64(x), 10), nil
+	case int8:
+		return strconv.AppendInt(dst, int64(x), 10), nil
+	case int16:
+		return strconv.AppendInt(dst, int64(x), 10), nil
+	case int32:
+		return strconv.AppendInt(dst, int64(x), 10), nil
+	case int64:
+		return strconv.AppendInt(dst, x, 10), nil
+	case uint:
+		return strconv.AppendUint(dst, uint64(x), 10), nil
+	case uint8:
+		return strconv.AppendUint(dst, uint64(x), 10), nil
+	case uint16:
+		return strconv.AppendUint(dst, uint64(x), 10), nil
+	case uint32:
+		return strconv.AppendUint(dst, uint64(x), 10), nil
+	case uint64:
+		return strconv.AppendUint(dst, x, 10), nil
+	case uintptr:
+		return strconv.AppendUint(dst, uint64(x), 10), nil
+	case []byte:
+		if x == nil {
+			return append(dst, "null"...), nil
+		}
+		dst = append(dst, '"')
+		dst = base64.StdEncoding.AppendEncode(dst, x)
+		return append(dst, '"'), nil
+	case []string:
+		if x == nil {
+			return append(dst, "null"...), nil
+		}
+		dst = append(dst, '[')
+		for i, s := range x {
+			if i > 0 {
+				dst = append(dst, ',')
+			}
+			dst = appendJSONString(dst, s)
+		}
+		return append(dst, ']'), nil
+	case []any:
+		if x == nil {
+			return append(dst, "null"...), nil
+		}
+		dst = append(dst, '[')
+		for i, elem := range x {
+			if i > 0 {
+				dst = append(dst, ',')
+			}
+			var err error
+			dst, err = appendJSONValue(dst, elem, depth+1)
+			if err != nil {
+				return dst, err
+			}
+		}
+		return append(dst, ']'), nil
+	case map[string]string:
+		if x == nil {
+			return append(dst, "null"...), nil
+		}
+		dst = append(dst, '{')
+		if len(x) > 0 {
+			var stack [8]string
+			var keys []string
+			if len(x) <= len(stack) {
+				keys = stack[:0]
+			} else {
+				keys = make([]string, 0, len(x))
+			}
+			for k := range x {
+				keys = append(keys, k)
+			}
+			sort.Strings(keys)
+			for i, k := range keys {
+				if i > 0 {
+					dst = append(dst, ',')
+				}
+				dst = appendJSONString(dst, k)
+				dst = append(dst, ':')
+				dst = appendJSONString(dst, x[k])
+			}
+		}
+		return append(dst, '}'), nil
+	case map[string]any:
+		if x == nil {
+			return append(dst, "null"...), nil
+		}
+		dst = append(dst, '{')
+		if len(x) > 0 {
+			var stack [8]string
+			var keys []string
+			if len(x) <= len(stack) {
+				keys = stack[:0]
+			} else {
+				keys = make([]string, 0, len(x))
+			}
+			for k := range x {
+				keys = append(keys, k)
+			}
+			sort.Strings(keys)
+			for i, k := range keys {
+				if i > 0 {
+					dst = append(dst, ',')
+				}
+				dst = appendJSONString(dst, k)
+				dst = append(dst, ':')
+				var err error
+				dst, err = appendJSONValue(dst, x[k], depth+1)
+				if err != nil {
+					return dst, err
+				}
+			}
+		}
+		return append(dst, '}'), nil
+	default:
+		b, err := json.Marshal(v)
+		if err != nil {
+			return dst, err
+		}
+		return append(dst, b...), nil
+	}
+}
+
+// appendJSONString 对纯安全 ASCII 字符串直接写入 JSON 引号内，其余字符回退
+// 标准库以完整保留 HTML/控制字符/UTF-8 替换等转义语义。
+func appendJSONString(dst []byte, s string) []byte {
+	for i := 0; i < len(s); i++ {
+		b := s[i]
+		if b < 0x20 || b >= 0x7f || b == '"' || b == '\\' || b == '<' || b == '>' || b == '&' {
+			raw, _ := json.Marshal(s)
+			return append(dst, raw...)
+		}
+	}
+	dst = append(dst, '"')
+	dst = append(dst, s...)
+	return append(dst, '"')
+}
+
+// SealFrame 在 buf 的 payloadStart 之前写入 codec 对应的帧头并返回最终帧切片。
+// v1/v2 复用调用方缓冲（必要时把 payload 左移到帧头之后），默认编码路径不引入
+// 额外分配；未知 codec 回退 EncodeFrame。返回切片归调用方独占所有权。
+func SealFrame(buf []byte, payloadStart int, codec Codec, msgType ClientMessageType) ([]byte, error) {
+	if payloadStart > len(buf) {
+		payloadStart = len(buf)
+	}
+	switch codec.(type) {
+	case CodecV1:
+		if msgType == 0 {
+			return nil, fmt.Errorf("%w: message type is empty", ErrInvalidMessage)
+		}
+		payload := buf[payloadStart:]
+		if len(payload) > MaxFrameSize-FrameHeaderSize {
+			return nil, fmt.Errorf("%w: frame size %d exceeds limit %d", ErrMessageTooLarge, FrameHeaderSize+len(payload), MaxFrameSize)
+		}
+		if payloadStart != FrameHeaderSize {
+			copy(buf[FrameHeaderSize:], payload)
+			buf = buf[:FrameHeaderSize+len(payload)]
+		}
+		binary.BigEndian.PutUint32(buf[:FrameHeaderSize], uint32(msgType))
+		return buf, nil
+	case CodecV2:
+		if msgType == 0 {
+			return nil, fmt.Errorf("%w: message type is empty", ErrInvalidMessage)
+		}
+		payload := buf[payloadStart:]
+		if len(payload) > MaxFrameSize-FrameHeaderV2Size {
+			return nil, fmt.Errorf("%w: frame size %d exceeds limit %d", ErrMessageTooLarge, FrameHeaderV2Size+len(payload), MaxFrameSize)
+		}
+		if payloadStart != FrameHeaderV2Size {
+			copy(buf[FrameHeaderV2Size:], payload)
+			buf = buf[:FrameHeaderV2Size+len(payload)]
+		}
+		buf[0] = v2Magic0
+		buf[1] = v2Magic1
+		buf[2] = v2Version
+		buf[3] = v2FlagMask
+		binary.BigEndian.PutUint32(buf[4:FrameHeaderV2Size], uint32(msgType))
+		return buf, nil
+	default:
+		payload := buf[payloadStart:]
+		return codec.EncodeFrame(msgType, payload)
+	}
+}
+
+// MaxFrameHeaderSize 是所有内置 codec 帧头的最大字节数（v2 为 8）。
+const MaxFrameHeaderSize = FrameHeaderV2Size

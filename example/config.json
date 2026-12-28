@@ -1,0 +1,23 @@
+{
+  "id": 1,
+  "addr": "127.0.0.1:8080",
+  "go_routine_size": 16,
+  "go_routine_block_size": 64,
+  "idle_timeout": 60,
+  "heartbeat_sleep_time": 1000,
+  "heartbeat_time_seconds": 10,
+  "enable_heartbeat": true,
+  "max_message_size": 4194304,
+  "protocol_version": "auto",
+  "malformed_frame_policy": "strict",
+  "space_manager_mode": "manager",
+  "unauth_control_frame_policy": "reject",
+  "allow_all_origins": false,
+  "trust_proxy": false,
+  "send_queue_size": 256,
+  "write_timeout_seconds": 10,
+  "default_accept_auth": false,
+  "auth_timeout_seconds": 10,
+  "max_connections": 1000,
+  "max_queued_bytes": 67108864
+}

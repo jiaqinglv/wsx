@@ -1,0 +1,28 @@
+File: ws.test
+Build ID: 859167d416583c0c34e7d681981d68075166bf2a
+Type: cpu
+Time: 2026-12-27 15:52:41 CST
+Duration: 2.28s, Total samples = 1940ms (85.00%)
+Showing nodes accounting for 1060ms, 54.64% of 1940ms total
+Showing top 20 nodes out of 301
+      flat  flat%   sum%        cum   cum%
+     160ms  8.25%  8.25%      160ms  8.25%  runtime.futex
+     140ms  7.22% 15.46%      190ms  9.79%  runtime.unlock2
+     110ms  5.67% 21.13%      250ms 12.89%  runtime.pcvalue
+     100ms  5.15% 26.29%      100ms  5.15%  runtime.procyieldAsm
+      90ms  4.64% 30.93%      200ms 10.31%  runtime.lock2
+      70ms  3.61% 34.54%       90ms  4.64%  runtime.step
+      60ms  3.09% 37.63%       90ms  4.64%  runtime.recordForPanic
+      40ms  2.06% 39.69%       40ms  2.06%  runtime.memmove
+      30ms  1.55% 41.24%       30ms  1.55%  internal/sync.(*Mutex).Unlock (inline)
+      30ms  1.55% 42.78%       30ms  1.55%  runtime.casgstatus
+      30ms  1.55% 44.33%       30ms  1.55%  runtime.findfunc
+      30ms  1.55% 45.88%      130ms  6.70%  runtime.gwrite
+      30ms  1.55% 47.42%       30ms  1.55%  sync/atomic.(*Int32).Add
+      20ms  1.03% 48.45%       20ms  1.03%  errors.is
+      20ms  1.03% 49.48%      110ms  5.67%  github.com/jiaqinglv/wsx.(*Server).submitSpaceBroadcast
+      20ms  1.03% 50.52%      250ms 12.89%  github.com/jiaqinglv/wsx.(*spaceBroadcastHub).workerLoop
+      20ms  1.03% 51.55%       20ms  1.03%  internal/runtime/maps.memHashAES
+      20ms  1.03% 52.58%       20ms  1.03%  math/bits.Mul32 (inline)
+      20ms  1.03% 53.61%       20ms  1.03%  runtime.(*moduledata).textAddr
+      20ms  1.03% 54.64%       20ms  1.03%  runtime.(*spanSet).pop

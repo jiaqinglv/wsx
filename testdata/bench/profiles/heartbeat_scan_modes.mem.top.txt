@@ -1,0 +1,21 @@
+File: ws.test
+Build ID: 3e6fba0ebcf933cbd80431c446259302ef66aa7d
+Type: alloc_space
+Time: 2026-12-24 06:36:32 CST
+Showing nodes accounting for 338.24MB, 97.31% of 347.60MB total
+Dropped 42 nodes (cum <= 1.74MB)
+      flat  flat%   sum%        cum   cum%
+  283.73MB 81.62% 81.62%   283.73MB 81.62%  github.com/jiaqinglv/wsx/internal/clientstate.NewOutboxQueue[go.shape.struct { github.com/jiaqinglv/wsx.messageType int; github.com/jiaqinglv/wsx.data []uint8; github.com/jiaqinglv/wsx.localBytes int64; github.com/jiaqinglv/wsx.globalBytes int64; github.com/jiaqinglv/wsx.globalCharged bool; github.com/jiaqinglv/wsx.globalServer *github.com/jiaqinglv/wsx.Server; github.com/jiaqinglv/wsx.budgeted bool; github.com/jiaqinglv/wsx.frame *github.com/jiaqinglv/wsx.frameBudget; github.com/jiaqinglv/wsx.frameClaim uint64; github.com/jiaqinglv/wsx.lease *github.com/jiaqinglv/wsx/internal/clientstate.PayloadLease }] (inline)
+   33.50MB  9.64% 91.26%    33.50MB  9.64%  github.com/jiaqinglv/wsx.(*Server).heartbeatHealthCheck
+   14.51MB  4.17% 95.44%   307.74MB 88.53%  github.com/jiaqinglv/wsx.NewWebSocketClient
+    6.50MB  1.87% 97.31%     6.50MB  1.87%  github.com/jiaqinglv/wsx/internal/config.(*WSConfig).Clone
+         0     0% 97.31%    33.50MB  9.64%  github.com/jiaqinglv/wsx.(*Server).CheckHeartbeat
+         0     0% 97.31%    33.50MB  9.64%  github.com/jiaqinglv/wsx.(*Server).runHeartbeatScan
+         0     0% 97.31%       33MB  9.49%  github.com/jiaqinglv/wsx.(*Server).runIndexModeScan
+         0     0% 97.31%     2.56MB  0.74%  github.com/jiaqinglv/wsx.(*Server).tryRegisterClient (inline)
+         0     0% 97.31%     2.56MB  0.74%  github.com/jiaqinglv/wsx.(*Server).tryRegisterClientReserved
+         0     0% 97.31%   343.80MB 98.91%  github.com/jiaqinglv/wsx.BenchmarkHeartbeatScanModes.func1
+         0     0% 97.31%   310.30MB 89.27%  github.com/jiaqinglv/wsx.benchHeartbeatScanServer
+         0     0% 97.31%   261.87MB 75.34%  testing.(*B).launch
+         0     0% 97.31%    81.93MB 23.57%  testing.(*B).run1.func1
+         0     0% 97.31%   343.80MB 98.91%  testing.(*B).runN

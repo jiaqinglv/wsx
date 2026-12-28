@@ -1,0 +1,28 @@
+File: pool.test
+Build ID: 1f7a74db39b6fbc8192adad1371bb1de7e36c857
+Type: alloc_space
+Time: 2026-12-24 06:36:58 CST
+Showing nodes accounting for 373.52MB, 98.51% of 379.18MB total
+Dropped 41 nodes (cum <= 1.90MB)
+Showing top 20 nodes out of 23
+      flat  flat%   sum%        cum   cum%
+  214.01MB 56.44% 56.44%   370.52MB 97.72%  github.com/jiaqinglv/wsx/internal/pkg/pool.(*Pool).SubmitGuarded
+   83.01MB 21.89% 78.33%    83.01MB 21.89%  github.com/jiaqinglv/wsx/internal/pkg/pool.newAdmitWaiter (inline)
+      60MB 15.82% 94.16%       60MB 15.82%  github.com/jiaqinglv/wsx/internal/pkg/pool.(*Pool).newTaskGuard (inline)
+    3.50MB  0.92% 95.08%     3.50MB  0.92%  sync.(*Pool).pinSlow
+    3.50MB  0.92% 96.00%     3.50MB  0.92%  github.com/jiaqinglv/wsx/internal/pkg/pool.(*Pool).broadcastStateLocked (inline)
+    3.50MB  0.92% 96.93%     3.50MB  0.92%  github.com/jiaqinglv/wsx/internal/pkg/pool.newRetryWaiter (inline)
+       3MB  0.79% 97.72%        3MB  0.79%  time.newTimer
+       3MB  0.79% 98.51%        6MB  1.58%  time.NewTimer
+         0     0% 98.51%        6MB  1.58%  github.com/jiaqinglv/wsx/internal/clock.Real.NewTimer
+         0     0% 98.51%    83.01MB 21.89%  github.com/jiaqinglv/wsx/internal/pkg/pool.(*Pool).acquire
+         0     0% 98.51%     3.50MB  0.92%  github.com/jiaqinglv/wsx/internal/pkg/pool.(*Pool).activeDecreasedLocked
+         0     0% 98.51%        3MB  0.79%  github.com/jiaqinglv/wsx/internal/pkg/pool.(*Pool).getTaskWrapper
+         0     0% 98.51%     3.50MB  0.92%  github.com/jiaqinglv/wsx/internal/pkg/pool.(*Pool).releaseSlot
+         0     0% 98.51%    96.51MB 25.45%  github.com/jiaqinglv/wsx/internal/pkg/pool.(*Pool).submit
+         0     0% 98.51%     9.50MB  2.51%  github.com/jiaqinglv/wsx/internal/pkg/pool.(*Pool).waitRetry
+         0     0% 98.51%   370.52MB 97.72%  github.com/jiaqinglv/wsx/internal/pkg/pool.(*ShardedPool).SubmitGuarded
+         0     0% 98.51%     4.50MB  1.19%  github.com/jiaqinglv/wsx/internal/pkg/pool.(*taskWrapper).finish
+         0     0% 98.51%     4.50MB  1.19%  github.com/jiaqinglv/wsx/internal/pkg/pool.(*taskWrapper).run
+         0     0% 98.51%   370.52MB 97.72%  github.com/jiaqinglv/wsx/internal/pkg/pool.BenchmarkShardedPoolSubmitParallel.func1.2
+         0     0% 98.51%        5MB  1.32%  github.com/panjf2000/ants/v2.(*goWorker).run.func1

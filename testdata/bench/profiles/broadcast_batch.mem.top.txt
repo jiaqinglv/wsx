@@ -1,0 +1,28 @@
+File: ws.test
+Build ID: ceb9b33bfcb4024a7d5123594c6edb9ae0e80990
+Type: alloc_space
+Time: 2026-12-27 15:50:01 CST
+Showing nodes accounting for 6333.24MB, 97.44% of 6499.84MB total
+Dropped 56 nodes (cum <= 32.50MB)
+Showing top 20 nodes out of 33
+      flat  flat%   sum%        cum   cum%
+ 4014.09MB 61.76% 61.76%  4014.09MB 61.76%  github.com/jiaqinglv/wsx/internal/clientstate.NewOutboxQueue[go.shape.struct { github.com/jiaqinglv/wsx.messageType int; github.com/jiaqinglv/wsx.data []uint8; github.com/jiaqinglv/wsx.localBytes int64; github.com/jiaqinglv/wsx.globalBytes int64; github.com/jiaqinglv/wsx.globalCharged bool; github.com/jiaqinglv/wsx.globalServer *github.com/jiaqinglv/wsx.Server; github.com/jiaqinglv/wsx.budgeted bool; github.com/jiaqinglv/wsx.frame *github.com/jiaqinglv/wsx.frameBudget; github.com/jiaqinglv/wsx.frameClaim uint64; github.com/jiaqinglv/wsx.lease *github.com/jiaqinglv/wsx/internal/clientstate.PayloadLease }] (inline)
+ 1401.77MB 21.57% 83.32%  1401.77MB 21.57%  github.com/jiaqinglv/wsx/internal/clientstate.(*OutboxQueue[go.shape.struct { github.com/jiaqinglv/wsx.messageType int; github.com/jiaqinglv/wsx.data []uint8; github.com/jiaqinglv/wsx.localBytes int64; github.com/jiaqinglv/wsx.globalBytes int64; github.com/jiaqinglv/wsx.globalCharged bool; github.com/jiaqinglv/wsx.globalServer *github.com/jiaqinglv/wsx.Server; github.com/jiaqinglv/wsx.budgeted bool; github.com/jiaqinglv/wsx.frame *github.com/jiaqinglv/wsx.frameBudget; github.com/jiaqinglv/wsx.frameClaim uint64; github.com/jiaqinglv/wsx.lease *github.com/jiaqinglv/wsx/internal/clientstate.PayloadLease }]).drainLocked (inline)
+  506.78MB  7.80% 91.12%  4706.92MB 72.42%  github.com/jiaqinglv/wsx.NewWebSocketClient
+  179.60MB  2.76% 93.88%   179.60MB  2.76%  github.com/jiaqinglv/wsx/internal/config.(*WSConfig).Clone
+   77.17MB  1.19% 95.07%    77.17MB  1.19%  sync.(*Pool).pinSlow
+   52.62MB  0.81% 95.88%  4960.30MB 76.31%  github.com/jiaqinglv/wsx.newSpaceBroadcastBatchBench
+   51.81MB   0.8% 96.68%    51.81MB   0.8%  github.com/jiaqinglv/wsx/internal/spacemanager.(*Manager).JoinAllocated
+   24.90MB  0.38% 97.06%    55.91MB  0.86%  github.com/jiaqinglv/wsx.addMemberPointerLocked
+   18.50MB  0.28% 97.34%    40.50MB  0.62%  github.com/jiaqinglv/wsx.(*Client).setIdentityFields
+    5.50MB 0.085% 97.43%    88.67MB  1.36%  github.com/jiaqinglv/wsx/internal/pkg/concurrentmap.(*Map[go.shape.string,go.shape.*uint8]).Range
+    0.52MB 0.008% 97.44%    92.39MB  1.42%  github.com/jiaqinglv/wsx.(*spaceManagerAdapter).deleteSpace
+         0     0% 97.44%    92.39MB  1.42%  github.com/jiaqinglv/wsx.(*Server).Stop
+         0     0% 97.44%    92.39MB  1.42%  github.com/jiaqinglv/wsx.(*Server).clearSpaces
+         0     0% 97.44%    92.39MB  1.42%  github.com/jiaqinglv/wsx.(*Server).stopAttemptWithTask
+         0     0% 97.44%   107.71MB  1.66%  github.com/jiaqinglv/wsx.(*Space).Join
+         0     0% 97.44%   107.71MB  1.66%  github.com/jiaqinglv/wsx.(*Space).joinMembershipLocked
+         0     0% 97.44%    92.39MB  1.42%  github.com/jiaqinglv/wsx.(*Space).markDeleted
+         0     0% 97.44%   107.71MB  1.66%  github.com/jiaqinglv/wsx.(*spaceManagerAdapter).joinAllocated
+         0     0% 97.44%  6376.58MB 98.10%  github.com/jiaqinglv/wsx.BenchmarkSpaceBroadcastBatchProfile.func1
+         0     0% 97.44%  1401.77MB 21.57%  github.com/jiaqinglv/wsx.asyncDrainClient (inline)

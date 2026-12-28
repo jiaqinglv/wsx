@@ -1,0 +1,28 @@
+File: ws.test
+Build ID: 859167d416583c0c34e7d681981d68075166bf2a
+Type: alloc_space
+Time: 2026-12-27 15:52:43 CST
+Showing nodes accounting for 128.40MB, 98.36% of 130.54MB total
+Dropped 29 nodes (cum <= 0.65MB)
+Showing top 20 nodes out of 68
+      flat  flat%   sum%        cum   cum%
+   35.51MB 27.21% 27.21%    65.02MB 49.81%  github.com/jiaqinglv/wsx.(*Server).submitSpaceBroadcast
+   29.51MB 22.60% 49.81%    29.51MB 22.60%  github.com/jiaqinglv/wsx/internal/broadcaststate.(*Hub[go.shape.*github.com/jiaqinglv/wsx.Space]).SubmitWithValue
+   10.50MB  8.04% 57.85%    13.50MB 10.34%  github.com/jiaqinglv/wsx.(*spaceBroadcastHub).submitAuthRequest
+    9.50MB  7.28% 65.13%     9.50MB  7.28%  time.newTimer
+       7MB  5.36% 70.49%    13.50MB 10.34%  context.WithDeadlineCause
+    6.50MB  4.98% 75.47%     9.50MB  7.28%  time.NewTimer
+       6MB  4.60% 80.07%        6MB  4.60%  github.com/jiaqinglv/wsx.(*BroadcastTask).registerAuthCallback
+       5MB  3.83% 83.90%        5MB  3.83%  github.com/jiaqinglv/wsx/internal/safecall.CurrentGoroutineID
+    3.50MB  2.68% 86.58%     3.50MB  2.68%  github.com/jiaqinglv/wsx/internal/clientstate.(*OutboxQueue[go.shape.struct { github.com/jiaqinglv/wsx.messageType int; github.com/jiaqinglv/wsx.data []uint8; github.com/jiaqinglv/wsx.localBytes int64; github.com/jiaqinglv/wsx.globalBytes int64; github.com/jiaqinglv/wsx.globalCharged bool; github.com/jiaqinglv/wsx.globalServer *github.com/jiaqinglv/wsx.Server; github.com/jiaqinglv/wsx.budgeted bool; github.com/jiaqinglv/wsx.frame *github.com/jiaqinglv/wsx.frameBudget; github.com/jiaqinglv/wsx.frameClaim uint64; github.com/jiaqinglv/wsx.lease *github.com/jiaqinglv/wsx/internal/clientstate.PayloadLease }]).drainLocked
+    3.50MB  2.68% 89.26%     3.50MB  2.68%  context.(*cancelCtx).Done
+    2.50MB  1.92% 91.18%     2.50MB  1.92%  github.com/jiaqinglv/wsx.(*BroadcastTask).snapshotResult
+    2.50MB  1.92% 93.09%     2.50MB  1.92%  errors.Join (inline)
+       2MB  1.53% 94.63%        2MB  1.53%  github.com/jiaqinglv/wsx.newAuthProfGate
+    1.16MB  0.89% 95.51%     1.16MB  0.89%  runtime/pprof.StartCPUProfile
+       1MB  0.77% 96.28%        1MB  0.77%  github.com/jiaqinglv/wsx.NewWebSocketClient
+       1MB  0.77% 97.05%        1MB  0.77%  runtime.mallocgc
+    0.67MB  0.52% 97.56%     0.67MB  0.52%  compress/flate.(*fastGen).addBlock
+    0.54MB  0.41% 97.98%     1.18MB   0.9%  runtime/pprof.(*profileBuilder).emitLocation
+    0.50MB  0.38% 98.36%        3MB  2.30%  github.com/jiaqinglv/wsx.newAsyncAuthFailure
+         0     0% 98.36%     0.67MB  0.52%  compress/flate.(*Writer).Close

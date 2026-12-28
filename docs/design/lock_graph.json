@@ -1,0 +1,2326 @@
+{
+  "version": 1,
+  "order": [
+    "BroadcastTask.authCallbacksMu",
+    "Client.callbackControlMu",
+    "Client.finishCloseAfterPanicLocked.local.mutex",
+    "Client.inFlightMu",
+    "Client.invokeAuth.local.mu",
+    "Client.sendMutex",
+    "Server.authMu",
+    "Server.callbackControlMu",
+    "Server.cfgGenMu",
+    "Server.closeClientsDetailedAsync.local.fatalMu",
+    "Server.closedErrMu",
+    "Server.closingMu",
+    "Server.heartbeatRearmMu",
+    "Server.heartbeatScanMu",
+    "Server.invokeOnConnect.local.mu",
+    "Server.onConnectMu",
+    "Server.spaceBroadcastInitMu",
+    "Server.stopNotifyMu",
+    "Server.taskCreateMu",
+    "Server.startMu",
+    "Server.loggerMu",
+    "Server.serverMutex",
+    "Server.callbackCfgMu",
+    "Server.taskMu",
+    "Server.tlsReloadMu",
+    "Server.tlsConfigMu",
+    "Server.writerPoolMu",
+    "Space.memberBufMu",
+    "broadcastAuthRequest.mu",
+    "closeOutcome.mu",
+    "connProtocol.mu",
+    "fallbackServerMutex",
+    "fallbackSpaceMutex",
+    "goroutineSetShard.mu",
+    "internal.broadcaststate.Hub.mu",
+    "internal.broadcaststate.Task.mu",
+    "internal.callbackcontrol.Controller.poolMu",
+    "internal.callbackcontrol.Sequencer.mu",
+    "internal.callbackcontrol.Gate.mu",
+    "internal.callbackcontrol.task.mu",
+    "internal.clientstate.CloseOutcome.mu",
+    "internal.clientstate.CloseResult.mu",
+    "internal.clientstate.ConnState.hbMu",
+    "internal.clientstate.ConnState.mu",
+    "internal.clientstate.OutboxQueue.mu",
+    "internal.clientstate.PayloadLease.mu",
+    "internal.clientstate.ReportQueue.mu",
+    "internal.clock.Fake.mu",
+    "internal.faultpoint.registry.mu",
+    "internal.framepool.Pool.mu",
+    "internal.logsample.sampleState.mu",
+    "internal.pkg.concurrentmap.Map.mu",
+    "internal.pkg.concurrentmap.mapShard.mu",
+    "internal.pkg.idgen.Snowflake.mu",
+    "internal.pkg.pool.Pool.mu",
+    "internal.registry.Registry.mu",
+    "internal.router.Table.mu",
+    "internal.safecall.FlightTracker.mu",
+    "internal.serverstate.StopState.mu",
+    "internal.serverstate.StopProgress.mu",
+    "internal.spacemanager.Manager.mu",
+    "internal.transport.Transport.mu",
+    "spaceBroadcastHub.mu",
+    "spaceManagerAdapter.relMu",
+    "Server.spacesMu",
+    "Server.addrMu",
+    "Server.heartbeatIndexMu",
+    "Client.rwMutex",
+    "Client.outcomeMu",
+    "Server.heartbeatStateMu",
+    "Server.spaceMgrCreateMu",
+    "Space.spaceMutex",
+    "BroadcastTask.mu",
+    "frameBudget.mu",
+    "heartbeatShard.mu",
+    "spaceManagerAdapter.mu",
+    "stopNotifier.mu",
+    "unregisteredSpaceAdapterMu",
+    "writerPoolScheduler.mu",
+    "writerPoolShard.mu"
+  ],
+  "nodes": [
+    {
+      "id": "BroadcastTask.authCallbacksMu",
+      "package": ".",
+      "owner": "BroadcastTask",
+      "name": "authCallbacksMu",
+      "kind": "field",
+      "type": "sync.Mutex",
+      "file": "space_async.go",
+      "line": 136
+    },
+    {
+      "id": "BroadcastTask.mu",
+      "package": ".",
+      "owner": "BroadcastTask",
+      "name": "mu",
+      "kind": "field",
+      "type": "sync.Mutex",
+      "file": "space_async.go",
+      "line": 139
+    },
+    {
+      "id": "Client.callbackControlMu",
+      "package": ".",
+      "owner": "Client",
+      "name": "callbackControlMu",
+      "kind": "field",
+      "type": "sync.Mutex",
+      "file": "client.go",
+      "line": 483
+    },
+    {
+      "id": "Client.finishCloseAfterPanicLocked.local.mutex",
+      "package": ".",
+      "owner": "Client.finishCloseAfterPanicLocked",
+      "name": "mutex",
+      "kind": "local",
+      "type": "*sync.RWMutex",
+      "file": "client.go",
+      "line": 2988
+    },
+    {
+      "id": "Client.inFlightMu",
+      "package": ".",
+      "owner": "Client",
+      "name": "inFlightMu",
+      "kind": "field",
+      "type": "sync.Mutex",
+      "file": "client.go",
+      "line": 519
+    },
+    {
+      "id": "Client.invokeAuth.local.mu",
+      "package": ".",
+      "owner": "Client.invokeAuth",
+      "name": "mu",
+      "kind": "local",
+      "type": "sync.Mutex",
+      "file": "client.go",
+      "line": 3818
+    },
+    {
+      "id": "Client.outcomeMu",
+      "package": ".",
+      "owner": "Client",
+      "name": "outcomeMu",
+      "kind": "field",
+      "type": "sync.Mutex",
+      "file": "client.go",
+      "line": 552
+    },
+    {
+      "id": "Client.rwMutex",
+      "package": ".",
+      "owner": "Client",
+      "name": "rwMutex",
+      "kind": "field",
+      "type": "*sync.RWMutex",
+      "file": "client.go",
+      "line": 494
+    },
+    {
+      "id": "Client.sendMutex",
+      "package": ".",
+      "owner": "Client",
+      "name": "sendMutex",
+      "kind": "field",
+      "type": "*sync.Mutex",
+      "file": "client.go",
+      "line": 495
+    },
+    {
+      "id": "Server.addrMu",
+      "package": ".",
+      "owner": "Server",
+      "name": "addrMu",
+      "kind": "field",
+      "type": "sync.RWMutex",
+      "file": "server.go",
+      "line": 160
+    },
+    {
+      "id": "Server.authMu",
+      "package": ".",
+      "owner": "Server",
+      "name": "authMu",
+      "kind": "field",
+      "type": "sync.Mutex",
+      "file": "server.go",
+      "line": 271
+    },
+    {
+      "id": "Server.callbackCfgMu",
+      "package": ".",
+      "owner": "Server",
+      "name": "callbackCfgMu",
+      "kind": "field",
+      "type": "sync.RWMutex",
+      "file": "server.go",
+      "line": 162
+    },
+    {
+      "id": "Server.callbackControlMu",
+      "package": ".",
+      "owner": "Server",
+      "name": "callbackControlMu",
+      "kind": "field",
+      "type": "sync.Mutex",
+      "file": "server.go",
+      "line": 268
+    },
+    {
+      "id": "Server.cfgGenMu",
+      "package": ".",
+      "owner": "Server",
+      "name": "cfgGenMu",
+      "kind": "field",
+      "type": "sync.Mutex",
+      "file": "server.go",
+      "line": 205
+    },
+    {
+      "id": "Server.closeClientsDetailedAsync.local.fatalMu",
+      "package": ".",
+      "owner": "Server.closeClientsDetailedAsync",
+      "name": "fatalMu",
+      "kind": "local",
+      "type": "sync.Mutex",
+      "file": "server.go",
+      "line": 2505
+    },
+    {
+      "id": "Server.closedErrMu",
+      "package": ".",
+      "owner": "Server",
+      "name": "closedErrMu",
+      "kind": "field",
+      "type": "sync.Mutex",
+      "file": "server.go",
+      "line": 203
+    },
+    {
+      "id": "Server.closingMu",
+      "package": ".",
+      "owner": "Server",
+      "name": "closingMu",
+      "kind": "field",
+      "type": "sync.Mutex",
+      "file": "server.go",
+      "line": 201
+    },
+    {
+      "id": "Server.heartbeatIndexMu",
+      "package": ".",
+      "owner": "Server",
+      "name": "heartbeatIndexMu",
+      "kind": "field",
+      "type": "sync.RWMutex",
+      "file": "server.go",
+      "line": 161
+    },
+    {
+      "id": "Server.heartbeatRearmMu",
+      "package": ".",
+      "owner": "Server",
+      "name": "heartbeatRearmMu",
+      "kind": "field",
+      "type": "sync.Mutex",
+      "file": "server.go",
+      "line": 254
+    },
+    {
+      "id": "Server.heartbeatScanMu",
+      "package": ".",
+      "owner": "Server",
+      "name": "heartbeatScanMu",
+      "kind": "field",
+      "type": "sync.Mutex",
+      "file": "server.go",
+      "line": 210
+    },
+    {
+      "id": "Server.heartbeatStateMu",
+      "package": ".",
+      "owner": "Server",
+      "name": "heartbeatStateMu",
+      "kind": "field",
+      "type": "sync.Mutex",
+      "file": "server.go",
+      "line": 218
+    },
+    {
+      "id": "Server.invokeOnConnect.local.mu",
+      "package": ".",
+      "owner": "Server.invokeOnConnect",
+      "name": "mu",
+      "kind": "local",
+      "type": "sync.Mutex",
+      "file": "server.go",
+      "line": 1379
+    },
+    {
+      "id": "Server.loggerMu",
+      "package": ".",
+      "owner": "Server",
+      "name": "loggerMu",
+      "kind": "field",
+      "type": "sync.Mutex",
+      "file": "server.go",
+      "line": 179
+    },
+    {
+      "id": "Server.onConnectMu",
+      "package": ".",
+      "owner": "Server",
+      "name": "onConnectMu",
+      "kind": "field",
+      "type": "sync.Mutex",
+      "file": "server.go",
+      "line": 262
+    },
+    {
+      "id": "Server.serverMutex",
+      "package": ".",
+      "owner": "Server",
+      "name": "serverMutex",
+      "kind": "field",
+      "type": "*sync.RWMutex",
+      "file": "server.go",
+      "line": 157
+    },
+    {
+      "id": "Server.spaceBroadcastInitMu",
+      "package": ".",
+      "owner": "Server",
+      "name": "spaceBroadcastInitMu",
+      "kind": "field",
+      "type": "sync.Mutex",
+      "file": "server.go",
+      "line": 277
+    },
+    {
+      "id": "Server.spaceMgrCreateMu",
+      "package": ".",
+      "owner": "Server",
+      "name": "spaceMgrCreateMu",
+      "kind": "field",
+      "type": "sync.Mutex",
+      "file": "server.go",
+      "line": 276
+    },
+    {
+      "id": "Server.spacesMu",
+      "package": ".",
+      "owner": "Server",
+      "name": "spacesMu",
+      "kind": "field",
+      "type": "sync.RWMutex",
+      "file": "server.go",
+      "line": 159
+    },
+    {
+      "id": "Server.startMu",
+      "package": ".",
+      "owner": "Server",
+      "name": "startMu",
+      "kind": "field",
+      "type": "sync.Mutex",
+      "file": "server.go",
+      "line": 186
+    },
+    {
+      "id": "Server.stopNotifyMu",
+      "package": ".",
+      "owner": "Server",
+      "name": "stopNotifyMu",
+      "kind": "field",
+      "type": "sync.Mutex",
+      "file": "server.go",
+      "line": 256
+    },
+    {
+      "id": "Server.taskCreateMu",
+      "package": ".",
+      "owner": "Server",
+      "name": "taskCreateMu",
+      "kind": "field",
+      "type": "sync.Mutex",
+      "file": "server.go",
+      "line": 172
+    },
+    {
+      "id": "Server.taskMu",
+      "package": ".",
+      "owner": "Server",
+      "name": "taskMu",
+      "kind": "field",
+      "type": "sync.Mutex",
+      "file": "server.go",
+      "line": 164
+    },
+    {
+      "id": "Server.tlsConfigMu",
+      "package": ".",
+      "owner": "Server",
+      "name": "tlsConfigMu",
+      "kind": "field",
+      "type": "sync.Mutex",
+      "file": "server.go",
+      "line": 283
+    },
+    {
+      "id": "Server.tlsReloadMu",
+      "package": ".",
+      "owner": "Server",
+      "name": "tlsReloadMu",
+      "kind": "field",
+      "type": "sync.Mutex",
+      "file": "server.go",
+      "line": 286
+    },
+    {
+      "id": "Server.writerPoolMu",
+      "package": ".",
+      "owner": "Server",
+      "name": "writerPoolMu",
+      "kind": "field",
+      "type": "sync.Mutex",
+      "file": "server.go",
+      "line": 279
+    },
+    {
+      "id": "Space.memberBufMu",
+      "package": ".",
+      "owner": "Space",
+      "name": "memberBufMu",
+      "kind": "field",
+      "type": "sync.Mutex",
+      "file": "space.go",
+      "line": 56
+    },
+    {
+      "id": "Space.spaceMutex",
+      "package": ".",
+      "owner": "Space",
+      "name": "spaceMutex",
+      "kind": "field",
+      "type": "*sync.RWMutex",
+      "file": "space.go",
+      "line": 48
+    },
+    {
+      "id": "broadcastAuthRequest.mu",
+      "package": ".",
+      "owner": "broadcastAuthRequest",
+      "name": "mu",
+      "kind": "field",
+      "type": "sync.Mutex",
+      "file": "space_async_auth.go",
+      "line": 58
+    },
+    {
+      "id": "closeOutcome.mu",
+      "package": ".",
+      "owner": "closeOutcome",
+      "name": "mu",
+      "kind": "field",
+      "type": "sync.Mutex",
+      "file": "client.go",
+      "line": 561
+    },
+    {
+      "id": "connProtocol.mu",
+      "package": ".",
+      "owner": "connProtocol",
+      "name": "mu",
+      "kind": "field",
+      "type": "sync.Mutex",
+      "file": "protocol_codec.go",
+      "line": 32
+    },
+    {
+      "id": "fallbackServerMutex",
+      "package": ".",
+      "name": "fallbackServerMutex",
+      "kind": "package",
+      "type": "sync.RWMutex",
+      "file": "server.go",
+      "line": 47
+    },
+    {
+      "id": "fallbackSpaceMutex",
+      "package": ".",
+      "name": "fallbackSpaceMutex",
+      "kind": "package",
+      "type": "sync.RWMutex",
+      "file": "space.go",
+      "line": 63
+    },
+    {
+      "id": "frameBudget.mu",
+      "package": ".",
+      "owner": "frameBudget",
+      "name": "mu",
+      "kind": "field",
+      "type": "sync.Mutex",
+      "file": "client.go",
+      "line": 83
+    },
+    {
+      "id": "goroutineSetShard.mu",
+      "package": ".",
+      "owner": "goroutineSetShard",
+      "name": "mu",
+      "kind": "field",
+      "type": "sync.Mutex",
+      "file": "safe.go",
+      "line": 73
+    },
+    {
+      "id": "heartbeatShard.mu",
+      "package": ".",
+      "owner": "heartbeatShard",
+      "name": "mu",
+      "kind": "field",
+      "type": "sync.Mutex",
+      "file": "heartbeat_index.go",
+      "line": 409
+    },
+    {
+      "id": "internal.broadcaststate.Hub.mu",
+      "package": "internal/broadcaststate",
+      "owner": "Hub",
+      "name": "mu",
+      "kind": "field",
+      "type": "sync.Mutex",
+      "file": "internal/broadcaststate/hub.go",
+      "line": 192
+    },
+    {
+      "id": "internal.broadcaststate.Task.mu",
+      "package": "internal/broadcaststate",
+      "owner": "Task",
+      "name": "mu",
+      "kind": "field",
+      "type": "sync.Mutex",
+      "file": "internal/broadcaststate/hub.go",
+      "line": 249
+    },
+    {
+      "id": "internal.callbackcontrol.Controller.poolMu",
+      "package": "internal/callbackcontrol",
+      "owner": "Controller",
+      "name": "poolMu",
+      "kind": "field",
+      "type": "sync.Mutex",
+      "file": "internal/callbackcontrol/controller.go",
+      "line": 35
+    },
+    {
+      "id": "internal.callbackcontrol.Gate.mu",
+      "package": "internal/callbackcontrol",
+      "owner": "Gate",
+      "name": "mu",
+      "kind": "field",
+      "type": "sync.Mutex",
+      "file": "internal/callbackcontrol/gate.go",
+      "line": 11
+    },
+    {
+      "id": "internal.callbackcontrol.Sequencer.mu",
+      "package": "internal/callbackcontrol",
+      "owner": "Sequencer",
+      "name": "mu",
+      "kind": "field",
+      "type": "sync.Mutex",
+      "file": "internal/callbackcontrol/sequencer.go",
+      "line": 15
+    },
+    {
+      "id": "internal.callbackcontrol.task.mu",
+      "package": "internal/callbackcontrol",
+      "owner": "task",
+      "name": "mu",
+      "kind": "field",
+      "type": "sync.Mutex",
+      "file": "internal/callbackcontrol/controller.go",
+      "line": 234
+    },
+    {
+      "id": "internal.clientstate.CloseOutcome.mu",
+      "package": "internal/clientstate",
+      "owner": "CloseOutcome",
+      "name": "mu",
+      "kind": "field",
+      "type": "sync.Mutex",
+      "file": "internal/clientstate/close_outcome.go",
+      "line": 29
+    },
+    {
+      "id": "internal.clientstate.CloseResult.mu",
+      "package": "internal/clientstate",
+      "owner": "CloseResult",
+      "name": "mu",
+      "kind": "field",
+      "type": "sync.Mutex",
+      "file": "internal/clientstate/close_result.go",
+      "line": 7
+    },
+    {
+      "id": "internal.clientstate.ConnState.hbMu",
+      "package": "internal/clientstate",
+      "owner": "ConnState",
+      "name": "hbMu",
+      "kind": "field",
+      "type": "sync.RWMutex",
+      "file": "internal/clientstate/conn_state.go",
+      "line": 63
+    },
+    {
+      "id": "internal.clientstate.ConnState.mu",
+      "package": "internal/clientstate",
+      "owner": "ConnState",
+      "name": "mu",
+      "kind": "field",
+      "type": "sync.RWMutex",
+      "file": "internal/clientstate/conn_state.go",
+      "line": 58
+    },
+    {
+      "id": "internal.clientstate.OutboxQueue.mu",
+      "package": "internal/clientstate",
+      "owner": "OutboxQueue",
+      "name": "mu",
+      "kind": "field",
+      "type": "sync.Mutex",
+      "file": "internal/clientstate/outbox_queue.go",
+      "line": 39
+    },
+    {
+      "id": "internal.clientstate.PayloadLease.mu",
+      "package": "internal/clientstate",
+      "owner": "PayloadLease",
+      "name": "mu",
+      "kind": "field",
+      "type": "sync.Mutex",
+      "file": "internal/clientstate/payload_lease.go",
+      "line": 53
+    },
+    {
+      "id": "internal.clientstate.ReportQueue.mu",
+      "package": "internal/clientstate",
+      "owner": "ReportQueue",
+      "name": "mu",
+      "kind": "field",
+      "type": "sync.Mutex",
+      "file": "internal/clientstate/report_queue.go",
+      "line": 30
+    },
+    {
+      "id": "internal.clock.Fake.mu",
+      "package": "internal/clock",
+      "owner": "Fake",
+      "name": "mu",
+      "kind": "field",
+      "type": "sync.Mutex",
+      "file": "internal/clock/fake.go",
+      "line": 20
+    },
+    {
+      "id": "internal.faultpoint.registry.mu",
+      "package": "internal/faultpoint",
+      "owner": "registry",
+      "name": "mu",
+      "kind": "field",
+      "type": "sync.RWMutex",
+      "file": "internal/faultpoint/faultpoint_inject.go",
+      "line": 16
+    },
+    {
+      "id": "internal.framepool.Pool.mu",
+      "package": "internal/framepool",
+      "owner": "Pool",
+      "name": "mu",
+      "kind": "field",
+      "type": "sync.Mutex",
+      "file": "internal/framepool/framepool.go",
+      "line": 71
+    },
+    {
+      "id": "internal.logsample.sampleState.mu",
+      "package": "internal/logsample",
+      "owner": "sampleState",
+      "name": "mu",
+      "kind": "field",
+      "type": "sync.Mutex",
+      "file": "internal/logsample/logsample.go",
+      "line": 141
+    },
+    {
+      "id": "internal.pkg.concurrentmap.Map.mu",
+      "package": "internal/pkg/concurrentmap",
+      "owner": "Map",
+      "name": "mu",
+      "kind": "field",
+      "type": "sync.RWMutex",
+      "file": "internal/pkg/concurrentmap/map.go",
+      "line": 33
+    },
+    {
+      "id": "internal.pkg.concurrentmap.mapShard.mu",
+      "package": "internal/pkg/concurrentmap",
+      "owner": "mapShard",
+      "name": "mu",
+      "kind": "field",
+      "type": "sync.RWMutex",
+      "file": "internal/pkg/concurrentmap/map.go",
+      "line": 43
+    },
+    {
+      "id": "internal.pkg.idgen.Snowflake.mu",
+      "package": "internal/pkg/idgen",
+      "owner": "Snowflake",
+      "name": "mu",
+      "kind": "field",
+      "type": "sync.Mutex",
+      "file": "internal/pkg/idgen/snowflake.go",
+      "line": 53
+    },
+    {
+      "id": "internal.pkg.pool.Pool.mu",
+      "package": "internal/pkg/pool",
+      "owner": "Pool",
+      "name": "mu",
+      "kind": "field",
+      "type": "sync.Mutex",
+      "file": "internal/pkg/pool/pool.go",
+      "line": 345
+    },
+    {
+      "id": "internal.registry.Registry.mu",
+      "package": "internal/registry",
+      "owner": "Registry",
+      "name": "mu",
+      "kind": "field",
+      "type": "sync.Mutex",
+      "file": "internal/registry/registry.go",
+      "line": 80
+    },
+    {
+      "id": "internal.router.Table.mu",
+      "package": "internal/router",
+      "owner": "Table",
+      "name": "mu",
+      "kind": "field",
+      "type": "sync.RWMutex",
+      "file": "internal/router/table.go",
+      "line": 8
+    },
+    {
+      "id": "internal.safecall.FlightTracker.mu",
+      "package": "internal/safecall",
+      "owner": "FlightTracker",
+      "name": "mu",
+      "kind": "field",
+      "type": "sync.Mutex",
+      "file": "internal/safecall/safe.go",
+      "line": 125
+    },
+    {
+      "id": "internal.serverstate.StopProgress.mu",
+      "package": "internal/serverstate",
+      "owner": "StopProgress",
+      "name": "mu",
+      "kind": "field",
+      "type": "sync.Mutex",
+      "file": "internal/serverstate/stop_progress.go",
+      "line": 49
+    },
+    {
+      "id": "internal.serverstate.StopState.mu",
+      "package": "internal/serverstate",
+      "owner": "StopState",
+      "name": "mu",
+      "kind": "field",
+      "type": "sync.Mutex",
+      "file": "internal/serverstate/stop_state.go",
+      "line": 79
+    },
+    {
+      "id": "internal.spacemanager.Manager.mu",
+      "package": "internal/spacemanager",
+      "owner": "Manager",
+      "name": "mu",
+      "kind": "field",
+      "type": "sync.RWMutex",
+      "file": "internal/spacemanager/spacemanager.go",
+      "line": 77
+    },
+    {
+      "id": "internal.transport.Transport.mu",
+      "package": "internal/transport",
+      "owner": "Transport",
+      "name": "mu",
+      "kind": "field",
+      "type": "sync.RWMutex",
+      "file": "internal/transport/transport.go",
+      "line": 71
+    },
+    {
+      "id": "spaceBroadcastHub.mu",
+      "package": ".",
+      "owner": "spaceBroadcastHub",
+      "name": "mu",
+      "kind": "field",
+      "type": "sync.Mutex",
+      "file": "space_async.go",
+      "line": 493
+    },
+    {
+      "id": "spaceManagerAdapter.mu",
+      "package": ".",
+      "owner": "spaceManagerAdapter",
+      "name": "mu",
+      "kind": "field",
+      "type": "sync.RWMutex",
+      "file": "space_adapter.go",
+      "line": 74
+    },
+    {
+      "id": "spaceManagerAdapter.relMu",
+      "package": ".",
+      "owner": "spaceManagerAdapter",
+      "name": "relMu",
+      "kind": "field",
+      "type": "sync.Mutex",
+      "file": "space_adapter.go",
+      "line": 72
+    },
+    {
+      "id": "stopNotifier.mu",
+      "package": ".",
+      "owner": "stopNotifier",
+      "name": "mu",
+      "kind": "field",
+      "type": "sync.Mutex",
+      "file": "stop_notify.go",
+      "line": 79
+    },
+    {
+      "id": "unregisteredSpaceAdapterMu",
+      "package": ".",
+      "name": "unregisteredSpaceAdapterMu",
+      "kind": "package",
+      "type": "sync.Mutex",
+      "file": "space_adapter.go",
+      "line": 58
+    },
+    {
+      "id": "writerPoolScheduler.mu",
+      "package": ".",
+      "owner": "writerPoolScheduler",
+      "name": "mu",
+      "kind": "field",
+      "type": "sync.Mutex",
+      "file": "writer_pool.go",
+      "line": 95
+    },
+    {
+      "id": "writerPoolShard.mu",
+      "package": ".",
+      "owner": "writerPoolShard",
+      "name": "mu",
+      "kind": "field",
+      "type": "sync.Mutex",
+      "file": "writer_pool.go",
+      "line": 76
+    }
+  ],
+  "edges": [
+    {
+      "from": "Client.rwMutex",
+      "to": "Client.outcomeMu",
+      "file": "client.go",
+      "line": 3257,
+      "function": "Client.closeInternalSync"
+    },
+    {
+      "from": "Client.rwMutex",
+      "to": "Space.spaceMutex",
+      "file": "client.go",
+      "line": 1654,
+      "function": "Client.enqueueWithGuard"
+    },
+    {
+      "from": "Client.rwMutex",
+      "to": "frameBudget.mu",
+      "file": "client.go",
+      "line": 2039,
+      "function": "Client.sendPreparedForSpaceFrameWithLease"
+    },
+    {
+      "from": "Client.rwMutex",
+      "to": "spaceManagerAdapter.mu",
+      "file": "space.go",
+      "line": 678,
+      "function": "Space.joinMembershipLocked"
+    },
+    {
+      "from": "Server.closingMu",
+      "to": "stopNotifier.mu",
+      "file": "stop_notify.go",
+      "line": 198,
+      "function": "Server.admitStopCallback"
+    },
+    {
+      "from": "Server.heartbeatIndexMu",
+      "to": "Client.rwMutex",
+      "file": "heartbeat_index.go",
+      "line": 585,
+      "function": "Server.addClientToIndexLocked"
+    },
+    {
+      "from": "Server.heartbeatIndexMu",
+      "to": "Server.heartbeatStateMu",
+      "file": "heartbeat_index.go",
+      "line": 683,
+      "function": "Server.rebuildRegistryTokensLocked"
+    },
+    {
+      "from": "Server.heartbeatIndexMu",
+      "to": "heartbeatShard.mu",
+      "file": "heartbeat_index.go",
+      "line": 604,
+      "function": "Server.addClientToIndexLocked"
+    },
+    {
+      "from": "Server.heartbeatScanMu",
+      "to": "Server.heartbeatStateMu",
+      "file": "server.go",
+      "line": 2095,
+      "function": "Server.CheckHeartbeat"
+    },
+    {
+      "from": "Server.serverMutex",
+      "to": "Client.rwMutex",
+      "file": "server.go",
+      "line": 1783,
+      "function": "Server.tryRegisterClientReserved"
+    },
+    {
+      "from": "Server.serverMutex",
+      "to": "Server.addrMu",
+      "file": "server.go",
+      "line": 1956,
+      "function": "Server.Start"
+    },
+    {
+      "from": "Server.serverMutex",
+      "to": "Server.callbackCfgMu",
+      "file": "router.go",
+      "line": 164,
+      "function": "BinaryRouter.BindServer"
+    },
+    {
+      "from": "Server.serverMutex",
+      "to": "Server.heartbeatIndexMu",
+      "file": "heartbeat_index.go",
+      "line": 902,
+      "function": "Server.putEntryIfOwned"
+    },
+    {
+      "from": "Server.serverMutex",
+      "to": "Server.heartbeatStateMu",
+      "file": "server.go",
+      "line": 1802,
+      "function": "Server.tryRegisterClientReserved"
+    },
+    {
+      "from": "Server.serverMutex",
+      "to": "Server.spacesMu",
+      "file": "server.go",
+      "line": 3690,
+      "function": "Server.Stats"
+    },
+    {
+      "from": "Server.serverMutex",
+      "to": "heartbeatShard.mu",
+      "file": "heartbeat_index.go",
+      "line": 937,
+      "function": "Server.putEntryIfOwned"
+    },
+    {
+      "from": "Server.spacesMu",
+      "to": "Server.addrMu",
+      "file": "snapshots.go",
+      "line": 144,
+      "function": "Server.Snapshot"
+    },
+    {
+      "from": "Server.spacesMu",
+      "to": "Server.heartbeatIndexMu",
+      "file": "server.go",
+      "line": 3691,
+      "function": "Server.Stats"
+    },
+    {
+      "from": "Server.spacesMu",
+      "to": "Server.spaceMgrCreateMu",
+      "file": "server.go",
+      "line": 3918,
+      "function": "Server.joinSpace"
+    },
+    {
+      "from": "Server.spacesMu",
+      "to": "Space.spaceMutex",
+      "file": "server.go",
+      "line": 3900,
+      "function": "Server.joinSpace"
+    },
+    {
+      "from": "Server.spacesMu",
+      "to": "spaceManagerAdapter.mu",
+      "file": "server.go",
+      "line": 3941,
+      "function": "Server.joinSpace"
+    },
+    {
+      "from": "Server.startMu",
+      "to": "Server.addrMu",
+      "file": "server.go",
+      "line": 1956,
+      "function": "Server.Start"
+    },
+    {
+      "from": "Server.startMu",
+      "to": "Server.loggerMu",
+      "file": "server.go",
+      "line": 1935,
+      "function": "Server.Start"
+    },
+    {
+      "from": "Server.startMu",
+      "to": "Server.serverMutex",
+      "file": "server.go",
+      "line": 1955,
+      "function": "Server.Start"
+    },
+    {
+      "from": "Server.startMu",
+      "to": "Server.taskMu",
+      "file": "server.go",
+      "line": 510,
+      "function": "Server.ensureTaskPool"
+    },
+    {
+      "from": "Server.startMu",
+      "to": "Server.tlsConfigMu",
+      "file": "tls_server.go",
+      "line": 45,
+      "function": "Server.SetTLSConfig"
+    },
+    {
+      "from": "Server.stopNotifyMu",
+      "to": "stopNotifier.mu",
+      "file": "stop_notify.go",
+      "line": 120,
+      "function": "Server.prepareStopNotifier"
+    },
+    {
+      "from": "Server.taskCreateMu",
+      "to": "Server.startMu",
+      "file": "server.go",
+      "line": 502,
+      "function": "Server.ensureTaskPool"
+    },
+    {
+      "from": "Server.taskCreateMu",
+      "to": "Server.taskMu",
+      "file": "server.go",
+      "line": 488,
+      "function": "Server.ensureTaskPool"
+    },
+    {
+      "from": "Server.tlsReloadMu",
+      "to": "Server.tlsConfigMu",
+      "file": "tls_server.go",
+      "line": 491,
+      "function": "Server.reloadTLSCert"
+    },
+    {
+      "from": "Server.writerPoolMu",
+      "to": "writerPoolScheduler.mu",
+      "file": "writer_pool.go",
+      "line": 877,
+      "function": "Server.ensureWriterPool"
+    },
+    {
+      "from": "Space.spaceMutex",
+      "to": "BroadcastTask.mu",
+      "file": "space_async.go",
+      "line": 1301,
+      "function": "spaceBroadcastHub.dispatchTask"
+    },
+    {
+      "from": "Space.spaceMutex",
+      "to": "frameBudget.mu",
+      "file": "space_async.go",
+      "line": 2310,
+      "function": "Client.sendPreparedForSpaceAsync"
+    },
+    {
+      "from": "Space.spaceMutex",
+      "to": "spaceManagerAdapter.mu",
+      "file": "governance.go",
+      "line": 67,
+      "function": "Space.MemberCount"
+    },
+    {
+      "from": "internal.broadcaststate.Hub.mu",
+      "to": "internal.broadcaststate.Task.mu",
+      "file": "internal/broadcaststate/hub.go",
+      "line": 383,
+      "function": "Hub.Next"
+    },
+    {
+      "from": "internal.callbackcontrol.Sequencer.mu",
+      "to": "internal.callbackcontrol.Gate.mu",
+      "file": "internal/callbackcontrol/sequencer.go",
+      "line": 145,
+      "function": "Sequencer.enqueue"
+    },
+    {
+      "from": "internal.serverstate.StopState.mu",
+      "to": "internal.serverstate.StopProgress.mu",
+      "file": "internal/serverstate/stop_state.go",
+      "line": 199,
+      "function": "StopState.Reset"
+    },
+    {
+      "from": "spaceBroadcastHub.mu",
+      "to": "BroadcastTask.mu",
+      "file": "space_async.go",
+      "line": 674,
+      "function": "Server.submitSpaceBroadcast"
+    },
+    {
+      "from": "spaceManagerAdapter.relMu",
+      "to": "Server.spaceMgrCreateMu",
+      "file": "server.go",
+      "line": 3886,
+      "function": "Server.joinSpace"
+    },
+    {
+      "from": "spaceManagerAdapter.relMu",
+      "to": "Server.spacesMu",
+      "file": "server.go",
+      "line": 2670,
+      "function": "Server.clearSpaces"
+    },
+    {
+      "from": "spaceManagerAdapter.relMu",
+      "to": "Space.spaceMutex",
+      "file": "server.go",
+      "line": 3900,
+      "function": "Server.joinSpace"
+    },
+    {
+      "from": "spaceManagerAdapter.relMu",
+      "to": "spaceManagerAdapter.mu",
+      "file": "server.go",
+      "line": 3941,
+      "function": "Server.joinSpace"
+    }
+  ],
+  "unresolved": [
+    {
+      "file": "callback_control.go",
+      "line": 57,
+      "function": "Server.callbackController",
+      "expr": "ctrl.Close()",
+      "action": "call",
+      "reason": "unknown receiver type for method Close while holding locks"
+    },
+    {
+      "file": "client.go",
+      "line": 1239,
+      "function": "Client.GetSpaces",
+      "expr": "refs.Range(func(name string, sp *Space) bool {\n\tout.Set(name, sp)\n\treturn true\n})",
+      "action": "call",
+      "reason": "unknown lock summary for Map.Range while holding locks"
+    },
+    {
+      "file": "client.go",
+      "line": 1240,
+      "function": "Client.GetSpaces.funcLit",
+      "expr": "out.Set(name, sp)",
+      "action": "call",
+      "reason": "unknown receiver type for method Set while holding locks"
+    },
+    {
+      "file": "client.go",
+      "line": 1274,
+      "function": "Client.GetSpace",
+      "expr": "c.spaceRefs.Get(spaceName)",
+      "action": "call",
+      "reason": "unknown lock summary for Map.Get while holding locks"
+    },
+    {
+      "file": "client.go",
+      "line": 1336,
+      "function": "Client.exitSpaceWithLock",
+      "expr": "c.spaceRefs.Get(spaceName)",
+      "action": "call",
+      "reason": "unknown lock summary for Map.Get while holding locks"
+    },
+    {
+      "file": "client.go",
+      "line": 1774,
+      "function": "Client.sendPreparedForSpaceFinalWithLease",
+      "expr": "unlock()",
+      "action": "call",
+      "reason": "unknown callee unlock while holding locks"
+    },
+    {
+      "file": "client.go",
+      "line": 1819,
+      "function": "Client.sendPreparedForSpaceFinalWithLease",
+      "expr": "lease.Enqueue()",
+      "action": "call",
+      "reason": "unknown receiver type for method Enqueue while holding locks"
+    },
+    {
+      "file": "client.go",
+      "line": 1916,
+      "function": "Client.sendPreparedForSpaceFrameWithLease",
+      "expr": "unlock()",
+      "action": "call",
+      "reason": "unknown callee unlock while holding locks"
+    },
+    {
+      "file": "client.go",
+      "line": 1956,
+      "function": "Client.sendPreparedForSpaceFrameWithLease",
+      "expr": "hook()",
+      "action": "call",
+      "reason": "unknown callee hook while holding locks"
+    },
+    {
+      "file": "client.go",
+      "line": 1993,
+      "function": "Client.sendPreparedForSpaceFrameWithLease",
+      "expr": "lease.Enqueue()",
+      "action": "call",
+      "reason": "unknown receiver type for method Enqueue while holding locks"
+    },
+    {
+      "file": "client.go",
+      "line": 2372,
+      "function": "Client.sendOwned",
+      "expr": "lease.Enqueue()",
+      "action": "call",
+      "reason": "unknown receiver type for method Enqueue while holding locks"
+    },
+    {
+      "file": "client.go",
+      "line": 2753,
+      "function": "Client.finishCloseResource",
+      "expr": "state.ResourceClosed()",
+      "action": "call",
+      "reason": "unknown receiver type for method ResourceClosed while holding locks"
+    },
+    {
+      "file": "client.go",
+      "line": 2754,
+      "function": "Client.finishCloseResource",
+      "expr": "state.BaseError()",
+      "action": "call",
+      "reason": "unknown receiver type for method BaseError while holding locks"
+    },
+    {
+      "file": "client.go",
+      "line": 2758,
+      "function": "Client.finishCloseResource",
+      "expr": "state.MarkResourceDone(baseErr)",
+      "action": "call",
+      "reason": "unknown receiver type for method MarkResourceDone while holding locks"
+    },
+    {
+      "file": "client.go",
+      "line": 2788,
+      "function": "Client.finalizeCloseOutcome",
+      "expr": "state.BaseError()",
+      "action": "call",
+      "reason": "unknown receiver type for method BaseError while holding locks"
+    },
+    {
+      "file": "client.go",
+      "line": 3002,
+      "function": "Client.finishCloseAfterPanicLocked",
+      "expr": "spaces.Len()",
+      "action": "call",
+      "reason": "unknown lock summary for Map.Len while holding locks"
+    },
+    {
+      "file": "client.go",
+      "line": 3003,
+      "function": "Client.finishCloseAfterPanicLocked",
+      "expr": "spaces.Range(func(spaceName string, space *Space) bool {\n\tspaceNames = append(spaceNames, spaceName)\n\treturn true\n})",
+      "action": "call",
+      "reason": "unknown lock summary for Map.Range while holding locks"
+    },
+    {
+      "file": "client.go",
+      "line": 3008,
+      "function": "Client.finishCloseAfterPanicLocked",
+      "expr": "spaces.Get(spaceName)",
+      "action": "call",
+      "reason": "unknown lock summary for Map.Get while holding locks"
+    },
+    {
+      "file": "client.go",
+      "line": 3010,
+      "function": "Client.finishCloseAfterPanicLocked",
+      "expr": "spaces.Del(spaceName)",
+      "action": "call",
+      "reason": "unknown lock summary for Map.Del while holding locks"
+    },
+    {
+      "file": "client.go",
+      "line": 3013,
+      "function": "Client.finishCloseAfterPanicLocked",
+      "expr": "space.getMember(c.ID)",
+      "action": "call",
+      "reason": "unknown receiver type for method getMember while holding locks"
+    },
+    {
+      "file": "client.go",
+      "line": 3021,
+      "function": "Client.finishCloseAfterPanicLocked.funcLit.funcLit",
+      "expr": "space.removeMemberIfMatch(c.ID, c, token)",
+      "action": "call",
+      "reason": "unknown receiver type for method removeMemberIfMatch while holding locks"
+    },
+    {
+      "file": "client.go",
+      "line": 3023,
+      "function": "Client.finishCloseAfterPanicLocked.funcLit.funcLit",
+      "expr": "space.removeClientSpaceKeys(c)",
+      "action": "call",
+      "reason": "unknown receiver type for method removeClientSpaceKeys while holding locks"
+    },
+    {
+      "file": "client.go",
+      "line": 3028,
+      "function": "Client.finishCloseAfterPanicLocked",
+      "expr": "space.shadowEnabled()",
+      "action": "call",
+      "reason": "unknown receiver type for method shadowEnabled while holding locks"
+    },
+    {
+      "file": "governance.go",
+      "line": 99,
+      "function": "Server.SpaceNames",
+      "expr": "spaces.Len()",
+      "action": "call",
+      "reason": "unknown lock summary for Map.Len while holding locks"
+    },
+    {
+      "file": "governance.go",
+      "line": 100,
+      "function": "Server.SpaceNames",
+      "expr": "spaces.Range(func(name string, _ *Space) bool {\n\tnames = append(names, name)\n\treturn true\n})",
+      "action": "call",
+      "reason": "unknown lock summary for Map.Range while holding locks"
+    },
+    {
+      "file": "governance.go",
+      "line": 118,
+      "function": "Server.SpaceCount",
+      "expr": "spaces.Len()",
+      "action": "call",
+      "reason": "unknown lock summary for Map.Len while holding locks"
+    },
+    {
+      "file": "governance.go",
+      "line": 135,
+      "function": "Server.HasSpace",
+      "expr": "spaces.Get(name)",
+      "action": "call",
+      "reason": "unknown lock summary for Map.Get while holding locks"
+    },
+    {
+      "file": "heartbeat_index.go",
+      "line": 126,
+      "function": "Server.heartbeatNow",
+      "expr": "clk.Now()",
+      "action": "call",
+      "reason": "unknown receiver type for method Now while holding locks"
+    },
+    {
+      "file": "heartbeat_index.go",
+      "line": 131,
+      "function": "Server.heartbeatNow",
+      "expr": "now.Sub(s.monoOrigin)",
+      "action": "call",
+      "reason": "unknown receiver type for method Sub while holding locks"
+    },
+    {
+      "file": "heartbeat_index.go",
+      "line": 139,
+      "function": "Server.heartbeatAttachInfo",
+      "expr": "clk.Now()",
+      "action": "call",
+      "reason": "unknown receiver type for method Now while holding locks"
+    },
+    {
+      "file": "heartbeat_index.go",
+      "line": 909,
+      "function": "Server.putEntryIfOwned",
+      "expr": "s.clients.Get(entry.id)",
+      "action": "call",
+      "reason": "unknown lock summary for Map.Get while holding locks"
+    },
+    {
+      "file": "heartbeat_index.go",
+      "line": 1229,
+      "function": "Server.heartbeatHealthCheck",
+      "expr": "s.clients.Len()",
+      "action": "call",
+      "reason": "unknown lock summary for Map.Len while holding locks"
+    },
+    {
+      "file": "heartbeat_index.go",
+      "line": 1264,
+      "function": "Server.heartbeatHealthCheck",
+      "expr": "s.clients.Get(sample.id)",
+      "action": "call",
+      "reason": "unknown lock summary for Map.Get while holding locks"
+    },
+    {
+      "file": "heartbeat_index.go",
+      "line": 1276,
+      "function": "Server.heartbeatHealthCheck",
+      "expr": "s.clients.Get(id)",
+      "action": "call",
+      "reason": "unknown lock summary for Map.Get while holding locks"
+    },
+    {
+      "file": "internal/broadcaststate/hub.go",
+      "line": 537,
+      "function": "finalizeLocked.funcLit",
+      "expr": "err.Error()",
+      "action": "call",
+      "reason": "unknown receiver type for method Error while holding locks"
+    },
+    {
+      "file": "internal/broadcaststate/hub.go",
+      "line": 537,
+      "function": "finalizeLocked.funcLit",
+      "expr": "existing.Error()",
+      "action": "call",
+      "reason": "unknown receiver type for method Error while holding locks"
+    },
+    {
+      "file": "internal/broadcaststate/hub.go",
+      "line": 544,
+      "function": "finalizeLocked",
+      "expr": "addErr(ErrServerClosed)",
+      "action": "call",
+      "reason": "unknown callee addErr while holding locks"
+    },
+    {
+      "file": "internal/broadcaststate/hub.go",
+      "line": 547,
+      "function": "finalizeLocked",
+      "expr": "addErr(ErrSpaceDeleted)",
+      "action": "call",
+      "reason": "unknown callee addErr while holding locks"
+    },
+    {
+      "file": "internal/broadcaststate/hub.go",
+      "line": 550,
+      "function": "finalizeLocked",
+      "expr": "addErr(ErrAuthUnsupported)",
+      "action": "call",
+      "reason": "unknown callee addErr while holding locks"
+    },
+    {
+      "file": "internal/broadcaststate/hub.go",
+      "line": 553,
+      "function": "finalizeLocked",
+      "expr": "addErr(ErrBroadcastCanceled)",
+      "action": "call",
+      "reason": "unknown callee addErr while holding locks"
+    },
+    {
+      "file": "internal/broadcaststate/hub.go",
+      "line": 556,
+      "function": "finalizeLocked",
+      "expr": "addErr(task.contextErr)",
+      "action": "call",
+      "reason": "unknown callee addErr while holding locks"
+    },
+    {
+      "file": "internal/broadcaststate/hub.go",
+      "line": 559,
+      "function": "finalizeLocked",
+      "expr": "addErr(task.fatalErr)",
+      "action": "call",
+      "reason": "unknown callee addErr while holding locks"
+    },
+    {
+      "file": "internal/clock/fake.go",
+      "line": 153,
+      "function": "Fake.Advance",
+      "expr": "target.After(f.now)",
+      "action": "call",
+      "reason": "unknown receiver type for method After while holding locks"
+    },
+    {
+      "file": "internal/pkg/concurrentmap/map.go",
+      "line": 403,
+      "function": "SnapshotTransform",
+      "expr": "convert(k, v)",
+      "action": "call",
+      "reason": "unknown callee convert while holding locks"
+    },
+    {
+      "file": "internal/pkg/idgen/snowflake.go",
+      "line": 117,
+      "function": "Snowflake.NextIDWithError",
+      "expr": "s.nowMillis()",
+      "action": "call",
+      "reason": "unknown lock summary for Snowflake.nowMillis while holding locks"
+    },
+    {
+      "file": "internal/spacemanager/spacemanager.go",
+      "line": 654,
+      "function": "Manager.WalkSpaceMembers",
+      "expr": "fn(clientID, token)",
+      "action": "call",
+      "reason": "unknown callee fn while holding locks"
+    },
+    {
+      "file": "protocol_codec.go",
+      "line": 194,
+      "function": "connProtocol.lockAutoInbound",
+      "expr": "detected.Version()",
+      "action": "call",
+      "reason": "unknown receiver type for method Version while holding locks"
+    },
+    {
+      "file": "router.go",
+      "line": 171,
+      "function": "BinaryRouter.BindServer.funcLit",
+      "expr": "handler(messageType, client, message)",
+      "action": "call",
+      "reason": "unknown callee handler while holding locks"
+    },
+    {
+      "file": "router.go",
+      "line": 173,
+      "function": "BinaryRouter.BindServer.funcLit",
+      "expr": "prev(messageType, client, message)",
+      "action": "call",
+      "reason": "unknown callee prev while holding locks"
+    },
+    {
+      "file": "server.go",
+      "line": 413,
+      "function": "Server.GetSpaces",
+      "expr": "spaces.Range(func(name string, space *Space) bool {\n\tout.Set(name, space)\n\treturn true\n})",
+      "action": "call",
+      "reason": "unknown lock summary for Map.Range while holding locks"
+    },
+    {
+      "file": "server.go",
+      "line": 414,
+      "function": "Server.GetSpaces.funcLit",
+      "expr": "out.Set(name, space)",
+      "action": "call",
+      "reason": "unknown receiver type for method Set while holding locks"
+    },
+    {
+      "file": "server.go",
+      "line": 440,
+      "function": "Server.registeredSpace",
+      "expr": "spaces.Get(spaceName)",
+      "action": "call",
+      "reason": "unknown lock summary for Map.Get while holding locks"
+    },
+    {
+      "file": "server.go",
+      "line": 506,
+      "function": "Server.ensureTaskPool",
+      "expr": "created.ReleaseContext(context.Background())",
+      "action": "call",
+      "reason": "unknown receiver type for method ReleaseContext while holding locks"
+    },
+    {
+      "file": "server.go",
+      "line": 1252,
+      "function": "Server.reserveConnLocked",
+      "expr": "s.clients.Len()",
+      "action": "call",
+      "reason": "unknown lock summary for Map.Len while holding locks"
+    },
+    {
+      "file": "server.go",
+      "line": 1257,
+      "function": "Server.reserveConnLocked",
+      "expr": "reg.Reserve()",
+      "action": "call",
+      "reason": "unknown receiver type for method Reserve while holding locks"
+    },
+    {
+      "file": "server.go",
+      "line": 1267,
+      "function": "Server.reserveConnLocked",
+      "expr": "reg.Pending()",
+      "action": "call",
+      "reason": "unknown receiver type for method Pending while holding locks"
+    },
+    {
+      "file": "server.go",
+      "line": 1554,
+      "function": "Server.upgradeAdmissionPrecheck",
+      "expr": "s.clients.Len()",
+      "action": "call",
+      "reason": "unknown lock summary for Map.Len while holding locks"
+    },
+    {
+      "file": "server.go",
+      "line": 1790,
+      "function": "Server.tryRegisterClientReserved",
+      "expr": "s.clients.Len()",
+      "action": "call",
+      "reason": "unknown lock summary for Map.Len while holding locks"
+    },
+    {
+      "file": "server.go",
+      "line": 1814,
+      "function": "Server.tryRegisterClientReserved",
+      "expr": "s.clients.Insert(client.ID, client)",
+      "action": "call",
+      "reason": "unknown lock summary for Map.Insert while holding locks"
+    },
+    {
+      "file": "server.go",
+      "line": 1815,
+      "function": "Server.tryRegisterClientReserved",
+      "expr": "reg.CompareAndDelete(client.ID, clientOwnerTag(client))",
+      "action": "call",
+      "reason": "unknown receiver type for method CompareAndDelete while holding locks"
+    },
+    {
+      "file": "server.go",
+      "line": 1817,
+      "function": "Server.tryRegisterClientReserved",
+      "expr": "reg.Reserve()",
+      "action": "call",
+      "reason": "unknown receiver type for method Reserve while holding locks"
+    },
+    {
+      "file": "server.go",
+      "line": 1821,
+      "function": "Server.tryRegisterClientReserved",
+      "expr": "reg.Pending()",
+      "action": "call",
+      "reason": "unknown receiver type for method Pending while holding locks"
+    },
+    {
+      "file": "server.go",
+      "line": 1908,
+      "function": "Server.Start",
+      "expr": "lc.IsRunning()",
+      "action": "call",
+      "reason": "unknown receiver type for method IsRunning while holding locks"
+    },
+    {
+      "file": "server.go",
+      "line": 1911,
+      "function": "Server.Start",
+      "expr": "lc.IsStoppingOrStopped()",
+      "action": "call",
+      "reason": "unknown receiver type for method IsStoppingOrStopped while holding locks"
+    },
+    {
+      "file": "server.go",
+      "line": 1932,
+      "function": "Server.Start",
+      "expr": "cfg.Validate()",
+      "action": "call",
+      "reason": "unknown lock summary for WSConfig.Validate while holding locks"
+    },
+    {
+      "file": "server.go",
+      "line": 1957,
+      "function": "Server.Start",
+      "expr": "ln.Addr()",
+      "action": "call",
+      "reason": "unknown receiver type for method Addr while holding locks"
+    },
+    {
+      "file": "server.go",
+      "line": 1959,
+      "function": "Server.Start",
+      "expr": "lc.Start()",
+      "action": "call",
+      "reason": "unknown receiver type for method Start while holding locks"
+    },
+    {
+      "file": "server.go",
+      "line": 1977,
+      "function": "Server.Start.funcLit",
+      "expr": "ws.HttpServer.Serve(ln)",
+      "action": "call",
+      "reason": "unknown lock summary for Server.Serve while holding locks"
+    },
+    {
+      "file": "server.go",
+      "line": 2109,
+      "function": "Server.cleanupClosedClients",
+      "expr": "ws.clients.Range(func(id int64, c *Client) bool {\n\tif c == nil || c.getStatus() == CLOSED {\n\t\tcleanupTargets = append(cleanupTargets, heartbeatTarget{id: id, client: c})\n\t}\n\treturn true\n})",
+      "action": "call",
+      "reason": "unknown lock summary for Map.Range while holding locks"
+    },
+    {
+      "file": "server.go",
+      "line": 2178,
+      "function": "Server.snapshotClients",
+      "expr": "ws.clients.Range(func(_ int64, client *Client) bool {\n\tif client != nil {\n\t\tclients = append(clients, client)\n\t}\n\treturn true\n})",
+      "action": "call",
+      "reason": "unknown lock summary for Map.Range while holding locks"
+    },
+    {
+      "file": "server.go",
+      "line": 2682,
+      "function": "Server.clearSpaces",
+      "expr": "spaces.Range(func(name string, space *Space) bool {\n\tentries = append(entries, spaceEntry{name: name, space: space})\n\treturn true\n})",
+      "action": "call",
+      "reason": "unknown lock summary for Map.Range while holding locks"
+    },
+    {
+      "file": "server.go",
+      "line": 2692,
+      "function": "Server.clearSpaces",
+      "expr": "spaces.Del(entry.name)",
+      "action": "call",
+      "reason": "unknown lock summary for Map.Del while holding locks"
+    },
+    {
+      "file": "server.go",
+      "line": 3094,
+      "function": "Server.Stop",
+      "expr": "lc.IsStopped()",
+      "action": "call",
+      "reason": "unknown receiver type for method IsStopped while holding locks"
+    },
+    {
+      "file": "server.go",
+      "line": 3100,
+      "function": "Server.Stop",
+      "expr": "lc.Load()",
+      "action": "call",
+      "reason": "unknown receiver type for method Load while holding locks"
+    },
+    {
+      "file": "server.go",
+      "line": 3128,
+      "function": "Server.Stop",
+      "expr": "lc.BeginStop()",
+      "action": "call",
+      "reason": "unknown receiver type for method BeginStop while holding locks"
+    },
+    {
+      "file": "server.go",
+      "line": 3134,
+      "function": "Server.Stop",
+      "expr": "reg.CloseAdmission()",
+      "action": "call",
+      "reason": "unknown receiver type for method CloseAdmission while holding locks"
+    },
+    {
+      "file": "server.go",
+      "line": 3143,
+      "function": "Server.Stop",
+      "expr": "attempt.Done()",
+      "action": "call",
+      "reason": "unknown receiver type for method Done while holding locks"
+    },
+    {
+      "file": "server.go",
+      "line": 3170,
+      "function": "Server.Stop",
+      "expr": "lc.FinishStop()",
+      "action": "call",
+      "reason": "unknown receiver type for method FinishStop while holding locks"
+    },
+    {
+      "file": "server.go",
+      "line": 3173,
+      "function": "Server.Stop",
+      "expr": "lc.StopFailed()",
+      "action": "call",
+      "reason": "unknown receiver type for method StopFailed while holding locks"
+    },
+    {
+      "file": "server.go",
+      "line": 3175,
+      "function": "Server.Stop",
+      "expr": "attempt.Complete(resultErr)",
+      "action": "call",
+      "reason": "unknown receiver type for method Complete while holding locks"
+    },
+    {
+      "file": "server.go",
+      "line": 3219,
+      "function": "Server.GetClientStatus",
+      "expr": "ws.clients.Get(clientId)",
+      "action": "call",
+      "reason": "unknown lock summary for Map.Get while holding locks"
+    },
+    {
+      "file": "server.go",
+      "line": 3223,
+      "function": "Server.GetClientStatus",
+      "expr": "client.getStatus()",
+      "action": "call",
+      "reason": "unknown receiver type for method getStatus while holding locks"
+    },
+    {
+      "file": "server.go",
+      "line": 3695,
+      "function": "Server.Stats",
+      "expr": "clients.Len()",
+      "action": "call",
+      "reason": "unknown lock summary for Map.Len while holding locks"
+    },
+    {
+      "file": "server.go",
+      "line": 3698,
+      "function": "Server.Stats",
+      "expr": "spaces.Len()",
+      "action": "call",
+      "reason": "unknown lock summary for Map.Len while holding locks"
+    },
+    {
+      "file": "server.go",
+      "line": 3795,
+      "function": "Server.GetSpace",
+      "expr": "spaces.Get(spaceName)",
+      "action": "call",
+      "reason": "unknown lock summary for Map.Get while holding locks"
+    },
+    {
+      "file": "server.go",
+      "line": 3812,
+      "function": "Server.LookupSpace",
+      "expr": "spaces.Get(spaceName)",
+      "action": "call",
+      "reason": "unknown lock summary for Map.Get while holding locks"
+    },
+    {
+      "file": "server.go",
+      "line": 3832,
+      "function": "Server.GetAllSpaceName",
+      "expr": "spaces.Range(func(spaceName string, space *Space) bool {\n\tnames = append(names, spaceName)\n\treturn true\n})",
+      "action": "call",
+      "reason": "unknown lock summary for Map.Range while holding locks"
+    },
+    {
+      "file": "server.go",
+      "line": 3852,
+      "function": "Server.GetSpaceClientsId",
+      "expr": "spaces.Get(spaceName)",
+      "action": "call",
+      "reason": "unknown lock summary for Map.Get while holding locks"
+    },
+    {
+      "file": "server.go",
+      "line": 3932,
+      "function": "Server.joinSpace",
+      "expr": "spaces.Get(name)",
+      "action": "call",
+      "reason": "unknown lock summary for Map.Get while holding locks"
+    },
+    {
+      "file": "server.go",
+      "line": 3947,
+      "function": "Server.joinSpace",
+      "expr": "spaces.Insert(name, space)",
+      "action": "call",
+      "reason": "unknown lock summary for Map.Insert while holding locks"
+    },
+    {
+      "file": "server.go",
+      "line": 3978,
+      "function": "Server.DeleteSpace",
+      "expr": "spaces.Get(spaceName)",
+      "action": "call",
+      "reason": "unknown lock summary for Map.Get while holding locks"
+    },
+    {
+      "file": "server.go",
+      "line": 3984,
+      "function": "Server.DeleteSpace",
+      "expr": "space.markDeleted()",
+      "action": "call",
+      "reason": "unknown receiver type for method markDeleted while holding locks"
+    },
+    {
+      "file": "server.go",
+      "line": 3985,
+      "function": "Server.DeleteSpace",
+      "expr": "spaces.Del(spaceName)",
+      "action": "call",
+      "reason": "unknown lock summary for Map.Del while holding locks"
+    },
+    {
+      "file": "server.go",
+      "line": 4020,
+      "function": "Server.exitSpace",
+      "expr": "spaces.Get(spaceName)",
+      "action": "call",
+      "reason": "unknown lock summary for Map.Get while holding locks"
+    },
+    {
+      "file": "server.go",
+      "line": 4024,
+      "function": "Server.exitSpace",
+      "expr": "space.getClient(id)",
+      "action": "call",
+      "reason": "unknown receiver type for method getClient while holding locks"
+    },
+    {
+      "file": "server.go",
+      "line": 4025,
+      "function": "Server.exitSpace",
+      "expr": "client.exitSpaceWithLock(spaceName)",
+      "action": "call",
+      "reason": "unknown receiver type for method exitSpaceWithLock while holding locks"
+    },
+    {
+      "file": "server.go",
+      "line": 4026,
+      "function": "Server.exitSpace",
+      "expr": "space.spaceAdapterFor()",
+      "action": "call",
+      "reason": "unknown receiver type for method spaceAdapterFor while holding locks"
+    },
+    {
+      "file": "server.go",
+      "line": 4029,
+      "function": "Server.exitSpace",
+      "expr": "space.deleteClientNoValidate(id)",
+      "action": "call",
+      "reason": "unknown receiver type for method deleteClientNoValidate while holding locks"
+    },
+    {
+      "file": "space.go",
+      "line": 450,
+      "function": "Space.renameInternal",
+      "expr": "ownerSpaces.Get(newName)",
+      "action": "call",
+      "reason": "unknown lock summary for Map.Get while holding locks"
+    },
+    {
+      "file": "space.go",
+      "line": 464,
+      "function": "Space.renameInternal",
+      "expr": "ownerSpaces.Del(oldName)",
+      "action": "call",
+      "reason": "unknown lock summary for Map.Del while holding locks"
+    },
+    {
+      "file": "space.go",
+      "line": 465,
+      "function": "Space.renameInternal",
+      "expr": "ownerSpaces.Set(newName, s)",
+      "action": "call",
+      "reason": "unknown lock summary for Map.Set while holding locks"
+    },
+    {
+      "file": "space.go",
+      "line": 625,
+      "function": "Space.Join",
+      "expr": "c.spaceRefs.Get(nameSnapshot)",
+      "action": "call",
+      "reason": "unknown lock summary for Map.Get while holding locks"
+    },
+    {
+      "file": "space.go",
+      "line": 674,
+      "function": "Space.joinMembershipLocked",
+      "expr": "c.spaceRefs.Get(name)",
+      "action": "call",
+      "reason": "unknown lock summary for Map.Get while holding locks"
+    },
+    {
+      "file": "space_adapter.go",
+      "line": 162,
+      "function": "unregisteredSpaceAdapterForShadow",
+      "expr": "unregisteredSpaceAdapterPt.Load()",
+      "action": "call",
+      "reason": "unknown receiver type for method Load while holding locks"
+    },
+    {
+      "file": "space_adapter.go",
+      "line": 165,
+      "function": "unregisteredSpaceAdapterForShadow",
+      "expr": "unregisteredSpaceAdapterPt.Store(a)",
+      "action": "call",
+      "reason": "unknown receiver type for method Store while holding locks"
+    },
+    {
+      "file": "space_adapter.go",
+      "line": 197,
+      "function": "Server.spaceAdapter",
+      "expr": "spaceManagerShadowServers.Add(1)",
+      "action": "call",
+      "reason": "unknown receiver type for method Add while holding locks"
+    },
+    {
+      "file": "space_adapter.go",
+      "line": 502,
+      "function": "spaceManagerAdapter.registerSpaceWithMembers",
+      "expr": "client.spaceRefs.Set(name, sp)",
+      "action": "call",
+      "reason": "unknown lock summary for Map.Set while holding locks"
+    },
+    {
+      "file": "space_adapter.go",
+      "line": 571,
+      "function": "spaceManagerAdapter.seedMember",
+      "expr": "c.spaceRefs.Set(name, sp)",
+      "action": "call",
+      "reason": "unknown lock summary for Map.Set while holding locks"
+    },
+    {
+      "file": "space_async.go",
+      "line": 255,
+      "function": "BroadcastTask.recordOutcome",
+      "expr": "t.addOutcomeLocked(status, clientID, err)",
+      "action": "call",
+      "reason": "unknown lock summary for BroadcastTask.addOutcomeLocked while holding locks"
+    },
+    {
+      "file": "space_async.go",
+      "line": 563,
+      "function": "Server.submitSpaceBroadcast",
+      "expr": "spaces.Get(spaceName)",
+      "action": "call",
+      "reason": "unknown lock summary for Map.Get while holding locks"
+    },
+    {
+      "file": "space_async.go",
+      "line": 1156,
+      "function": "spaceBroadcastHub.handleDispatchPanic",
+      "expr": "task.addOutcomeLocked(asyncSendFailed, m.id, perr)",
+      "action": "call",
+      "reason": "unknown lock summary for BroadcastTask.addOutcomeLocked while holding locks"
+    },
+    {
+      "file": "space_async.go",
+      "line": 1519,
+      "function": "spaceBroadcastHub.finalizeSnapshotDirect",
+      "expr": "task.addOutcomeLocked(status, m.id, sampleErr)",
+      "action": "call",
+      "reason": "unknown lock summary for BroadcastTask.addOutcomeLocked while holding locks"
+    },
+    {
+      "file": "space_async.go",
+      "line": 1626,
+      "function": "spaceBroadcastHub.failSnapshotMembers",
+      "expr": "task.addOutcomeLocked(asyncSendFailed, m.id, err)",
+      "action": "call",
+      "reason": "unknown lock summary for BroadcastTask.addOutcomeLocked while holding locks"
+    },
+    {
+      "file": "space_async.go",
+      "line": 1752,
+      "function": "spaceBroadcastHub.finishClaimed.funcLit",
+      "expr": "err.Error()",
+      "action": "call",
+      "reason": "unknown receiver type for method Error while holding locks"
+    },
+    {
+      "file": "space_async.go",
+      "line": 1752,
+      "function": "spaceBroadcastHub.finishClaimed.funcLit",
+      "expr": "existing.Error()",
+      "action": "call",
+      "reason": "unknown receiver type for method Error while holding locks"
+    },
+    {
+      "file": "space_async.go",
+      "line": 1759,
+      "function": "spaceBroadcastHub.finishClaimed",
+      "expr": "addErr(ErrServerClosed)",
+      "action": "call",
+      "reason": "unknown callee addErr while holding locks"
+    },
+    {
+      "file": "space_async.go",
+      "line": 1762,
+      "function": "spaceBroadcastHub.finishClaimed",
+      "expr": "addErr(ErrSpaceDeleted)",
+      "action": "call",
+      "reason": "unknown callee addErr while holding locks"
+    },
+    {
+      "file": "space_async.go",
+      "line": 1765,
+      "function": "spaceBroadcastHub.finishClaimed",
+      "expr": "addErr(ErrSpaceBroadcastAuthUnsupported)",
+      "action": "call",
+      "reason": "unknown callee addErr while holding locks"
+    },
+    {
+      "file": "space_async.go",
+      "line": 1768,
+      "function": "spaceBroadcastHub.finishClaimed",
+      "expr": "addErr(ErrBroadcastCanceled)",
+      "action": "call",
+      "reason": "unknown callee addErr while holding locks"
+    },
+    {
+      "file": "space_async.go",
+      "line": 1771,
+      "function": "spaceBroadcastHub.finishClaimed",
+      "expr": "addErr(ctxErr)",
+      "action": "call",
+      "reason": "unknown callee addErr while holding locks"
+    },
+    {
+      "file": "space_async.go",
+      "line": 1774,
+      "function": "spaceBroadcastHub.finishClaimed",
+      "expr": "addErr(task.fatalErr)",
+      "action": "call",
+      "reason": "unknown callee addErr while holding locks"
+    },
+    {
+      "file": "space_async.go",
+      "line": 2050,
+      "function": "Client.sendPreparedForSpaceAsync.funcLit",
+      "expr": "heldSpaceMu.RUnlock()",
+      "action": "unlock",
+      "reason": "unknown lock identifier heldSpaceMu"
+    },
+    {
+      "file": "space_async.go",
+      "line": 2114,
+      "function": "Client.sendPreparedForSpaceAsync",
+      "expr": "fail(asyncSendDeleted, ErrSpaceDeleted, false)",
+      "action": "call",
+      "reason": "unknown callee fail while holding locks"
+    },
+    {
+      "file": "space_async.go",
+      "line": 2117,
+      "function": "Client.sendPreparedForSpaceAsync",
+      "expr": "fail(asyncSendSkipped, errSpaceMemberNotCurrent, false)",
+      "action": "call",
+      "reason": "unknown callee fail while holding locks"
+    },
+    {
+      "file": "space_async.go",
+      "line": 2120,
+      "function": "Client.sendPreparedForSpaceAsync",
+      "expr": "fail(asyncSendFailed, errSpaceBroadcastAuthPolicyChanged, false)",
+      "action": "call",
+      "reason": "unknown callee fail while holding locks"
+    },
+    {
+      "file": "space_async.go",
+      "line": 2123,
+      "function": "Client.sendPreparedForSpaceAsync",
+      "expr": "fail(asyncSendFailed, errSpaceBroadcastAuthNotBound, false)",
+      "action": "call",
+      "reason": "unknown callee fail while holding locks"
+    },
+    {
+      "file": "space_async.go",
+      "line": 2126,
+      "function": "Client.sendPreparedForSpaceAsync",
+      "expr": "fail(asyncSendSkipped, ErrClientClosed, false)",
+      "action": "call",
+      "reason": "unknown callee fail while holding locks"
+    },
+    {
+      "file": "space_async.go",
+      "line": 2130,
+      "function": "Client.sendPreparedForSpaceAsync",
+      "expr": "fail(asyncSendFailed, newSpaceErrorWithCause(SPACE_ERROR_SEND, \"client is not authenticated\", ErrNotAuthenticated), false)",
+      "action": "call",
+      "reason": "unknown callee fail while holding locks"
+    },
+    {
+      "file": "space_async.go",
+      "line": 2134,
+      "function": "Client.sendPreparedForSpaceAsync",
+      "expr": "fail(asyncSendFailed, newClientErrorWithCause(CLIENT_ERROR_SEND_MESSAGE, \"client is close\", ErrClientClosed), false)",
+      "action": "call",
+      "reason": "unknown callee fail while holding locks"
+    },
+    {
+      "file": "space_async.go",
+      "line": 2137,
+      "function": "Client.sendPreparedForSpaceAsync",
+      "expr": "fail(asyncSendFailed, newClientErrorWithCause(CLIENT_ERROR_SEND_MESSAGE, \"client send queue is nil\", ErrClientClosed), false)",
+      "action": "call",
+      "reason": "unknown callee fail while holding locks"
+    },
+    {
+      "file": "space_async.go",
+      "line": 2143,
+      "function": "Client.sendPreparedForSpaceAsync",
+      "expr": "fail(asyncSendCanceled, ErrServerClosed, false)",
+      "action": "call",
+      "reason": "unknown callee fail while holding locks"
+    },
+    {
+      "file": "space_async.go",
+      "line": 2146,
+      "function": "Client.sendPreparedForSpaceAsync",
+      "expr": "fail(asyncSendCanceled, ErrBroadcastCanceled, false)",
+      "action": "call",
+      "reason": "unknown callee fail while holding locks"
+    },
+    {
+      "file": "space_async.go",
+      "line": 2149,
+      "function": "Client.sendPreparedForSpaceAsync",
+      "expr": "fail(asyncSendFailed, ErrSpaceBroadcastAuthUnsupported, false)",
+      "action": "call",
+      "reason": "unknown callee fail while holding locks"
+    },
+    {
+      "file": "space_async.go",
+      "line": 2153,
+      "function": "Client.sendPreparedForSpaceAsync",
+      "expr": "fail(asyncSendFailed, ErrQueuedBytesExceeded, true)",
+      "action": "call",
+      "reason": "unknown callee fail while holding locks"
+    },
+    {
+      "file": "space_async.go",
+      "line": 2183,
+      "function": "Client.sendPreparedForSpaceAsync",
+      "expr": "lease.Enqueue()",
+      "action": "call",
+      "reason": "unknown receiver type for method Enqueue while holding locks"
+    },
+    {
+      "file": "space_async.go",
+      "line": 2196,
+      "function": "Client.sendPreparedForSpaceAsync",
+      "expr": "releaseLocks()",
+      "action": "call",
+      "reason": "unknown callee releaseLocks while holding locks"
+    },
+    {
+      "file": "space_async.go",
+      "line": 2226,
+      "function": "Client.sendPreparedForSpaceAsync",
+      "expr": "hook()",
+      "action": "call",
+      "reason": "unknown callee hook while holding locks"
+    },
+    {
+      "file": "space_async.go",
+      "line": 2235,
+      "function": "Client.sendPreparedForSpaceAsync",
+      "expr": "fail(asyncSendFailed, err, true)",
+      "action": "call",
+      "reason": "unknown callee fail while holding locks"
+    },
+    {
+      "file": "space_async.go",
+      "line": 2243,
+      "function": "Client.sendPreparedForSpaceAsync",
+      "expr": "fail(asyncSendFailed, errFrameBudgetClaimExhausted, true)",
+      "action": "call",
+      "reason": "unknown callee fail while holding locks"
+    },
+    {
+      "file": "space_async.go",
+      "line": 2295,
+      "function": "Client.sendPreparedForSpaceAsync",
+      "expr": "releaseLocal()",
+      "action": "call",
+      "reason": "unknown callee releaseLocal while holding locks"
+    },
+    {
+      "file": "space_async.go",
+      "line": 2298,
+      "function": "Client.sendPreparedForSpaceAsync",
+      "expr": "task.abortedOutcome()",
+      "action": "call",
+      "reason": "unknown lock summary for BroadcastTask.abortedOutcome while holding locks"
+    },
+    {
+      "file": "tls_server.go",
+      "line": 50,
+      "function": "Server.SetTLSConfig",
+      "expr": "cfg.Clone()",
+      "action": "call",
+      "reason": "unknown receiver type for method Clone while holding locks"
+    },
+    {
+      "file": "tls_server.go",
+      "line": 419,
+      "function": "Server.fileTLSConfig",
+      "expr": "cfg.TLSCert()",
+      "action": "call",
+      "reason": "unknown lock summary for WSConfig.TLSCert while holding locks"
+    }
+  ]
+}

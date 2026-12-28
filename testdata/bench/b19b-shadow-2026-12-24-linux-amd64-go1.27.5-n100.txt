@@ -1,0 +1,61 @@
+# B19b memberVersion shadow 观测补齐（本地固定环境重复运行，非 CI 门禁基线）
+# 日期: 2026-12-24
+# 代码基线: HEAD=a7528e0 + 工作区并行未提交改动（未修改 shadow_observation_test.go / 生产源码）
+# 环境: linux/amd64, Intel(R) N100, Go 1.27.5, GOMAXPROCS=4, GIN_MODE=release
+# 说明: 以下为真实命令与输出摘要；单进程 -count=5 时 churn/version 因全局 Space 名称注册表未清理复跑失败（见限制），
+#       故 churn/version 采用 5 次独立进程（每次 -count=1）取得 5 轮有效重复；steady 直接 -count=5 全通过。
+
+## 1. 稳定成员并发广播（TestShadowObservationSteadyConcurrentBroadcast）
+# 命令: GIN_MODE=release GOMAXPROCS=4 go test -v -count=5 -run '^TestShadowObservationSteadyConcurrentBroadcast$' .
+# 结果: 5/5 PASS，每次 checks=12800 mismatches=0 auth_calls=12800 broadcast_errors=12800
+shadow steady: checks=12800 mismatches=0 auth_calls=12800 broadcast_errors=12800 elapsed=7.463549ms
+shadow steady: checks=12800 mismatches=0 auth_calls=12800 broadcast_errors=12800 elapsed=7.497063ms
+shadow steady: checks=12800 mismatches=0 auth_calls=12800 broadcast_errors=12800 elapsed=7.037307ms
+shadow steady: checks=12800 mismatches=0 auth_calls=12800 broadcast_errors=12800 elapsed=8.690593ms
+shadow steady: checks=12800 mismatches=0 auth_calls=12800 broadcast_errors=12800 elapsed=7.076038ms
+# ok github.com/jiaqinglv/wsx 0.045s
+## 零失配条件: 成员集合稳定（16 成员无 Join/Exit/Delete/Rename 并发），RecheckAuthOnSend=true，
+#              Fake/无网络连接仅走发送拒绝路径，版本未推进时 shadow 比对与精确复核一致。
+
+## 2. 并发 churn + 广播（TestShadowObservationConcurrentChurnAndBroadcast）
+# 命令（5 次独立进程）:
+#   for i in 1..5: GIN_MODE=release GOMAXPROCS=4 go test -v -count=1 -run '^TestShadowObservationConcurrentChurnAndBroadcast$' .
+# 结果: 5/5 PASS，每轮 broadcasts=320 checks_upper_bound=8160
+run 1: shadow churn: broadcasts=320 checks_upper_bound=8160 auth_calls=5299 mismatches=323 elapsed=18.012978ms
+run 2: shadow churn: broadcasts=320 checks_upper_bound=8160 auth_calls=5829 mismatches=577 elapsed=16.336206ms
+run 3: shadow churn: broadcasts=320 checks_upper_bound=8160 auth_calls=6402 mismatches=468 elapsed=30.005334ms
+run 4: shadow churn: broadcasts=320 checks_upper_bound=8160 auth_calls=6947 mismatches=332 elapsed=30.329655ms
+run 5: shadow churn: broadcasts=320 checks_upper_bound=8160 auth_calls=5984 mismatches=279 elapsed=19.021572ms
+# 每轮均 PASS（ok github.com/jiaqinglv/wsx 0.022s-0.039s）
+## 失配解释: 并发 Join/ExitSpace/DeleteClient/重连/Rename 推进空间级 memberVersion，shadow 按“快照版本 != 复核版本”计数，
+#           因此在 churn 期间非零（实测 279-577 次/轮）属于预期良性版本推进信号；不表示安全决策错误，
+#           最终仍由 memberTokens 精确复核决定，清理后稳定成员双侧索引与 MemberCount/Snapshot 一致。
+
+## 3. 版本不变/推进确定性不变量（TestShadowObservationVersionInvariant）
+# 命令（5 次独立进程）: 同 2，替换 -run 为 '^TestShadowObservationVersionInvariant$'
+# 结果: 5/5 PASS，每次 checks=5 mismatches=3
+# 3 次失配构成: 其他成员 Join 的良性版本推进 + 删除后旧快照拒绝 + 重连后旧快照拒绝；
+#              版本未变时精确复核 current=true 无假阴性；Rename 不推进 memberVersion。
+shadow invariant: checks=5 mismatches=3 (version-advance/deleted/reconnect counted; rename did not bump version)
+
+## 4. race 检测
+# 命令: GIN_MODE=release GOMAXPROCS=4 go test -v -race -count=1 -run '^TestShadowObservation' .
+# 结果: PASS / ok github.com/jiaqinglv/wsx 1.166s，无 DATA RACE
+# 关键行:
+shadow steady: checks=12800 mismatches=0 auth_calls=12800 broadcast_errors=12800 elapsed=68.489154ms
+shadow churn: broadcasts=320 checks_upper_bound=8160 auth_calls=6169 mismatches=614 elapsed=78.405793ms
+shadow invariant: checks=5 mismatches=3 (version-advance/deleted/reconnect counted; rename did not bump version)
+
+## 5. shadow 比对基准（BenchmarkMembershipShadowCheck，16 成员）
+# 命令: GOMAXPROCS=4 go test -run '^$' -bench '^BenchmarkMembershipShadowCheck$' -benchmem -benchtime=100ms -count=5 .
+BenchmarkMembershipShadowCheck-4	ns/op: 7262/7691/7210/9009/7919 | ns/check: 453.8/480.7/450.6/563.1/494.9 | B/op: 2968 | allocs/op: 43
+# ok github.com/jiaqinglv/wsx 1.011s
+## 注: 本次工作区实测为 2968 B/op、43 allocs/op（历史文档记录为 512B/1 alloc，系当前工作区
+#     并行改动后的真实值，按实际输出记录；包含 snapshotMembers 相关分配摊销）。
+
+## 6. 限制（准确记录，不夸大）
+# - 单进程直接 `-count=5` 运行 TestShadowObservation 时，steady 5 次通过，churn/version 第 2-5 次失败：
+#   `empty space rename err = space already exists` / `space already exists`（测试使用固定全局 Space 名称且
+#   未在迭代结束清理注册表）；属于测试隔离限制，未修改测试文件/生产代码，改用 5 次独立进程获得 5 轮通过结果。
+# - shadow 仅覆盖同步 RecheckAuthOnSend && SpaceAuth != nil 广播路径；无连接测试客户端，未覆盖真实网络写、
+#   异步广播与生产长期流量；生产 shadow 零失配观察仍缺。

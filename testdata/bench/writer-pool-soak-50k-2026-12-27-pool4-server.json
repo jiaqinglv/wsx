@@ -1,0 +1,41 @@
+{
+  "note": "Synthetic failure summary: native server JSON was not written because the server process (pid 1737421) was killed by the Linux OOM killer at ~114s uptime (before -server-duration 1900s). Raw SERVER_SNAPSHOT log is in the sibling .txt file.",
+  "role": "server",
+  "status": "oom_killed_before_completion",
+  "write_model": "pool",
+  "write_workers": 4,
+  "listen": "0.0.0.0:18150",
+  "server_duration_requested": "1900s",
+  "last_snapshot_uptime_ms": 114001,
+  "last_snapshot": {
+    "clients": 50000,
+    "spaces": 1,
+    "goroutines": 50057,
+    "heap_kb": 7843323,
+    "rss_kb": 7944424,
+    "fds": 50008,
+    "cpu_cores": 1.35,
+    "server_writer_writes": 7116979,
+    "server_writer_write_errors": 0,
+    "server_writer_write_close_errors": 0,
+    "server_writer_write_timeouts": 0,
+    "server_writer_overflow_workers": 0,
+    "server_writer_pending_clients": 0,
+    "space_bcast_queue_full": 0,
+    "space_bcast_failed": 0,
+    "space_bcast_completed": 114,
+    "heartbeat_shadow_mismatches": 0,
+    "space_shadow_mismatches": 0
+  },
+  "kernel_oom": {
+    "timestamp_local": "2026-12-27 21:59:20",
+    "killed_pid": 1737421,
+    "process": "loadtest-soak",
+    "total_vm_kb": 10288552,
+    "anon_rss_kb": 8062692,
+    "shmem_rss_kb": 8704,
+    "constraint": "CONSTRAINT_NONE,global_oom"
+  },
+  "server_final_missing": true,
+  "stop_cleanup_unverified": true
+}

@@ -1,0 +1,380 @@
+// Package logsample provides a small, concurrency-safe slog.Handler wrapper
+// that samples noisy log records while guaranteeing that errors and other
+// critical records are never dropped by the sampler.
+//
+// Sampling responsibility boundary:
+//   - Sampling is strictly opt-in: only records routed through a handler built
+//     by New or a logger built by NewLogger with Config.Enabled=true are
+//     subject to sampling. Other handlers and loggers are untouched.
+//   - Records with level >= slog.LevelError are always forwarded unchanged.
+//   - Callers that log critical non-error events (for example connection
+//     terminal failures or graceful close milestones) must preserve them via
+//     Config.AlwaysKeep or by attaching the reserved attribute returned by
+//     KeepAttr (slog.Bool(KeepAttrKey, true)). This package cannot infer which
+//     lower-level records are operationally essential.
+//   - Dropped records are silently discarded: Handle returns nil and never
+//     invokes the wrapped handler.
+//
+// Sampling is keyed by record level and message within fixed clock periods.
+// Security events are always forwarded so a flood of identical Info/Warn
+// messages cannot exhaust per-key quota and suppress security audit logs.
+// For each key and period, the first Config.First records are forwarded and up
+// to Config.Thereafter additional records are forwarded; any further records
+// in that period are dropped. Optional AlwaysKeep matches bypass sampling and
+// do not consume per-key quota.
+//
+// Per-key state is bounded by Config.MaxKeys. When the table is full, expired
+// windows are swept first and, if still full, the entry with the oldest window
+// start is evicted.
+package logsample
+
+import (
+	"context"
+	"log/slog"
+	"math"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/jiaqinglv/wsx/internal/clock"
+)
+
+// Defaults applied when Config fields are non-positive.
+const (
+	defaultFirst   = 1
+	defaultPeriod  = time.Second
+	defaultMaxKeys = 1024
+)
+
+// KeepAttrKey is the reserved record attribute key that marks a record as
+// critical. A record carrying a boolean true value for this key bypasses
+// sampling without consuming per-key quota, regardless of Config.AlwaysKeep.
+const KeepAttrKey = "log_keep"
+
+// KeepAttr returns the reserved attribute that marks a log record as critical
+// so it bypasses sampling. It is equivalent to slog.Bool(KeepAttrKey, true).
+func KeepAttr() slog.Attr {
+	return slog.Bool(KeepAttrKey, true)
+}
+
+// Config configures a sampling handler.
+//
+// Enabled only affects NewLogger: New always wraps the supplied handler.
+// Normalization rules:
+//   - First <= 0 defaults to 1.
+//   - Thereafter < 0 defaults to 0; zero means only the first First records
+//     per period pass.
+//   - Period <= 0 defaults to one second.
+//   - Clock == nil defaults to clock.Real (the system clock).
+//   - MaxKeys <= 0 defaults to 1024.
+//   - AlwaysKeep == nil disables the hook.
+type Config struct {
+	// Enabled opts a logger built by NewLogger into sampling. When false,
+	// NewLogger returns the original logger pointer without wrapping.
+	Enabled bool
+	// First is the number of records per key forwarded in a fresh period.
+	First int
+	// Thereafter is the number of additional records per key forwarded in the
+	// same period after First is exhausted.
+	Thereafter int
+	// Period is the length of each fixed sampling window.
+	Period time.Duration
+	// Clock supplies the current time for window boundaries. Nil means Real.
+	Clock clock.Clock
+	// AlwaysKeep optionally forces a record to be forwarded without sampling.
+	// It is called before sampling state is consulted. A panic inside the hook
+	// is recovered and treated as true so critical logs fail open rather than
+	// crashing the logging path.
+	AlwaysKeep func(slog.Record) bool
+	// MaxKeys bounds the number of distinct level+message keys tracked.
+	// Non-positive values use the default of 1024.
+	MaxKeys int
+}
+
+type normalizedConfig struct {
+	first      int
+	thereafter int
+	period     time.Duration
+	clk        clock.Clock
+	alwaysKeep func(slog.Record) bool
+	maxKeys    int
+}
+
+func normalize(cfg Config) normalizedConfig {
+	c := normalizedConfig{
+		first:      cfg.First,
+		thereafter: cfg.Thereafter,
+		period:     cfg.Period,
+		clk:        clock.Or(cfg.Clock),
+		alwaysKeep: cfg.AlwaysKeep,
+		maxKeys:    cfg.MaxKeys,
+	}
+	if c.first <= 0 {
+		c.first = defaultFirst
+	}
+	if c.thereafter < 0 {
+		c.thereafter = 0
+	}
+	if c.thereafter > math.MaxInt-c.first {
+		c.thereafter = math.MaxInt - c.first
+	}
+	if c.period <= 0 {
+		c.period = defaultPeriod
+	}
+	if c.maxKeys <= 0 {
+		c.maxKeys = defaultMaxKeys
+	}
+	return c
+}
+
+type recordKey struct {
+	level   slog.Level
+	message string
+}
+
+type keyState struct {
+	windowStart time.Time
+	count       int
+}
+
+type sampleState struct {
+	mu      sync.Mutex
+	entries map[recordKey]*keyState
+}
+
+type handler struct {
+	next  slog.Handler
+	cfg   normalizedConfig
+	state *sampleState
+}
+
+var _ slog.Handler = (*handler)(nil)
+
+// New returns a sampling slog.Handler wrapping next. If next is nil,
+// slog.Default().Handler() is used. Each returned handler creates its own
+// sampling state; handlers derived via WithAttrs and WithGroup share that state
+// with their parent.
+func New(next slog.Handler, cfg Config) slog.Handler {
+	if next == nil {
+		next = slog.Default().Handler()
+	}
+	return &handler{
+		next:  next,
+		cfg:   normalize(cfg),
+		state: &sampleState{entries: make(map[recordKey]*keyState)},
+	}
+}
+
+// NewLogger returns a logger wrapped with sampling when cfg.Enabled is true.
+// When cfg.Enabled is false it returns next unchanged (the original pointer)
+// without allocating or wrapping anything, so disabled sampling has zero
+// overhead. If cfg.Enabled is true and next is nil, slog.Default() is wrapped.
+func NewLogger(next *slog.Logger, cfg Config) *slog.Logger {
+	if !cfg.Enabled {
+		return next
+	}
+	if next == nil {
+		next = slog.Default()
+	}
+	return slog.New(New(next.Handler(), cfg))
+}
+
+// Enabled reports whether the wrapped handler is enabled for level.
+func (h *handler) Enabled(ctx context.Context, level slog.Level) bool {
+	return h.next.Enabled(ctx, level)
+}
+
+// WithAttrs returns a handler that forwards attrs to the wrapped handler while
+// sharing this handler's sampling state and configuration.
+func (h *handler) WithAttrs(attrs []slog.Attr) slog.Handler {
+	return &handler{
+		next:  h.next.WithAttrs(attrs),
+		cfg:   h.cfg,
+		state: h.state,
+	}
+}
+
+// WithGroup returns a handler that forwards the group name to the wrapped
+// handler while sharing this handler's sampling state and configuration.
+func (h *handler) WithGroup(name string) slog.Handler {
+	return &handler{
+		next:  h.next.WithGroup(name),
+		cfg:   h.cfg,
+		state: h.state,
+	}
+}
+
+// Handle forwards or drops r according to the sampling policy. Dropped records
+// produce a nil error and do not invoke the wrapped handler.
+func (h *handler) Handle(ctx context.Context, r slog.Record) error {
+	if !h.next.Enabled(ctx, r.Level) {
+		return nil
+	}
+	if r.Level >= slog.LevelError || h.keep(r) {
+		return h.next.Handle(ctx, r)
+	}
+	// Read the clock while holding the sampling-state lock so concurrent
+	// records cannot observe timestamps out of lock-acquisition order.
+	if !h.state.allowNow(recordKey{level: r.Level, message: r.Message}, h.cfg) {
+		return nil
+	}
+	return h.next.Handle(ctx, r)
+}
+
+// hasKeepAttr reports whether r carries the reserved critical-log attribute.
+func hasKeepAttr(r slog.Record) bool {
+	keep := false
+	r.Attrs(func(a slog.Attr) bool {
+		if a.Key == KeepAttrKey && a.Value.Kind() == slog.KindBool && a.Value.Bool() {
+			keep = true
+			return false
+		}
+		return true
+	})
+	return keep
+}
+
+// isSecurityRecord 识别安全审计类日志（认证/鉴权/拒绝/TLS/Origin/安全事件），
+// 这些记录不参与采样配额，避免被同名洪泛日志挤出。
+func isSecurityRecord(r slog.Record) bool {
+	lower := strings.ToLower(r.Message)
+	for _, marker := range []string{
+		"security", "auth", "unauthorized", "forbidden", "denied", "reject",
+		"tls required", "origin", "未经过认证", "认证", "鉴权", "拒绝",
+	} {
+		if strings.Contains(lower, marker) {
+			return true
+		}
+	}
+	keep := false
+	r.Attrs(func(a slog.Attr) bool {
+		key := strings.ToLower(a.Key)
+		if key == "security" && a.Value.Kind() == slog.KindBool && a.Value.Bool() {
+			keep = true
+			return false
+		}
+		return true
+	})
+	return keep
+}
+
+// keep evaluates the reserved keep attribute and optional AlwaysKeep hook. A
+// panic in the hook is recovered and treated as "keep" so critical logs fail
+// open rather than crashing the logging path.
+func (h *handler) keep(r slog.Record) (keep bool) {
+	if hasKeepAttr(r) || isSecurityRecord(r) {
+		return true
+	}
+	if h.cfg.alwaysKeep == nil {
+		return false
+	}
+	returned := false
+	defer func() {
+		if !returned {
+			_ = recover()
+			keep = true
+		}
+	}()
+	keep = h.cfg.alwaysKeep(r)
+	returned = true
+	return keep
+}
+
+// allowNow samples the current clock under the state lock and updates the
+// sampling state for key. Reading the clock inside the critical section keeps
+// concurrent callers from applying an older timestamp after a newer window
+// start was already published.
+func (s *sampleState) allowNow(key recordKey, cfg normalizedConfig) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.allowLocked(cfg.clk.Now(), key, cfg)
+}
+
+// allow updates the sampling state for key at now and reports whether the
+// record should be forwarded.
+func (s *sampleState) allow(now time.Time, key recordKey, cfg normalizedConfig) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.allowLocked(now, key, cfg)
+}
+
+func (s *sampleState) allowLocked(now time.Time, key recordKey, cfg normalizedConfig) bool {
+	if s.entries == nil {
+		s.entries = make(map[recordKey]*keyState)
+	}
+	st := s.entries[key]
+	if st == nil {
+		if len(s.entries) >= cfg.maxKeys {
+			s.evictLocked(now, cfg)
+		}
+		st = &keyState{windowStart: now}
+		s.entries[key] = st
+	} else if windowExpired(st.windowStart, now, cfg.period) {
+		st.windowStart = now
+		st.count = 0
+	}
+
+	if st.count < cfg.first {
+		st.count++
+		return true
+	}
+	if st.count-cfg.first < cfg.thereafter {
+		st.count++
+		return true
+	}
+	return false
+}
+
+// evictLocked sweeps expired windows and, if the table is still at capacity,
+// evicts the entry with the oldest window start.
+func (s *sampleState) evictLocked(now time.Time, cfg normalizedConfig) {
+	for k, st := range s.entries {
+		if windowExpired(st.windowStart, now, cfg.period) {
+			delete(s.entries, k)
+		}
+	}
+	if len(s.entries) < cfg.maxKeys {
+		return
+	}
+	var oldestKey recordKey
+	var oldest time.Time
+	first := true
+	for k, st := range s.entries {
+		if first || st.windowStart.Before(oldest) {
+			oldestKey = k
+			oldest = st.windowStart
+			first = false
+		}
+	}
+	delete(s.entries, oldestKey)
+}
+
+// maxRollbackTolerance caps the backwards delta treated as timestamp jitter
+// rather than a genuine clock rollback.
+const maxRollbackTolerance = 100 * time.Millisecond
+
+// rollbackTolerance returns the backwards delta below which a timestamp is
+// considered jitter (for example a slightly stale concurrent clock reading)
+// instead of a genuine clock rollback.
+func rollbackTolerance(period time.Duration) time.Duration {
+	if period <= 0 {
+		return 0
+	}
+	tol := period / 10
+	if tol > maxRollbackTolerance {
+		tol = maxRollbackTolerance
+	}
+	return tol
+}
+
+// windowExpired reports whether start is outside the current period at now.
+// Moving backwards in time (clock rollback) is treated as an expired window so
+// sampling resets instead of suppressing records until the clock catches up.
+// Small backwards deltas within rollbackTolerance are treated as timestamp
+// jitter and do not reopen the window.
+func windowExpired(start, now time.Time, period time.Duration) bool {
+	if now.Before(start) {
+		return start.Sub(now) > rollbackTolerance(period)
+	}
+	return now.Sub(start) >= period
+}

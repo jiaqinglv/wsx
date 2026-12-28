@@ -1,0 +1,120 @@
+# B22 可复现 pprof 清单（本地短采样，非 CI 固定门禁基线）
+# 日期: 2026-12-24
+# 代码基线: HEAD=a7528e0 + 工作区并行未提交改动
+# 环境: linux/amd64, Intel(R) N100, Go 1.27.5, GOMAXPROCS=4, GIN_MODE=release（根包）
+
+## 生成命令（CPU + 内存 profile，均 -benchmem -benchtime=300ms -count=1）
+1) root heartbeat legacy/shadow/index
+   GIN_MODE=release GOMAXPROCS=4 go test -run '^$' -bench '^BenchmarkHeartbeatScanModes$' -benchmem -benchtime=300ms -count=1 \
+     -cpuprofile testdata/bench/profiles/heartbeat_scan_modes.cpu.pprof \
+     -memprofile testdata/bench/profiles/heartbeat_scan_modes.mem.pprof .
+2) root shared frame Logical/SingleCharge
+   GIN_MODE=release GOMAXPROCS=4 go test -run '^$' -bench '^(BenchmarkSpaceSendAllLogicalEnqueue100|BenchmarkSpaceSendAllSingleCharge100|BenchmarkSpaceSendAllSingleCharge1000)$' -benchmem -benchtime=300ms -count=1 \
+     -cpuprofile testdata/bench/profiles/space_shared_frame.cpu.pprof \
+     -memprofile testdata/bench/profiles/space_shared_frame.mem.pprof .
+3) root CallbackControl inbound disabled/enabled
+   GIN_MODE=release GOMAXPROCS=4 go test -run '^$' -bench '^BenchmarkCallbackControlInbound$' -benchmem -benchtime=300ms -count=1 \
+     -cpuprofile testdata/bench/profiles/callback_control.cpu.pprof \
+     -memprofile testdata/bench/profiles/callback_control.mem.pprof .
+4) pool ShardedPool submit parallel shards=1/2/8/64
+   GOMAXPROCS=4 go test -run '^$' -bench '^BenchmarkShardedPoolSubmitParallel$' -benchmem -benchtime=300ms -count=1 \
+     -cpuprofile testdata/bench/profiles/sharded_pool_submit_parallel.cpu.pprof \
+     -memprofile testdata/bench/profiles/sharded_pool_submit_parallel.mem.pprof ./internal/pkg/pool
+5) root Server.clients lookup + mixed read/write
+   GIN_MODE=release GOMAXPROCS=4 go test -run '^$' -bench '^BenchmarkServerClients(MixedReadWrite|Lookup)$' -benchmem -benchtime=300ms -count=1 \
+     -cpuprofile testdata/bench/profiles/server_clients.cpu.pprof \
+     -memprofile testdata/bench/profiles/server_clients.mem.pprof .
+
+## 摘要提取命令（每个 profile 执行一次；*.top.txt 已保存）
+go tool pprof -top -nodecount=20 <name>.cpu.pprof > <name>.cpu.top.txt
+go tool pprof -top -alloc_space -nodecount=20 <name>.mem.pprof > <name>.mem.top.txt
+
+## 文件清单（大小字节 + sha256）
+callback_control.cpu.pprof	9291	82a0e3148b9109cedcd415332221537efa1947900205039c6604626457bcd9a9
+callback_control.cpu.top.txt	1707	a8f020e98a5fca705449f4f969cea0a0ded856f7df85f84bc3e8b5d74e7b0020
+callback_control.mem.pprof	5027	1dae12b125602a926d0ee22004e02fa57b586b2d48eb642d2598baed76fa1ebe
+callback_control.mem.top.txt	2503	d843b3d3d54a9c049fe4e45029bc32b4ed04744536577c8d545d094b69e62a4c
+heartbeat_scan_modes.cpu.pprof	8446	86c300c7224fa7e72d2c0e08645ab6a7c6a5c79961e97f7130f6cf3e5a6fa5fe
+heartbeat_scan_modes.cpu.top.txt	1915	2ed30838526b1938a5277723335d0989a2a92a0f38cee2ce626721a5929ff11d
+heartbeat_scan_modes.mem.pprof	3930	f012ac0cd03fe3f9d8527d07a85172b4549ea83b74c2512bea17983e0c2cac56
+heartbeat_scan_modes.mem.top.txt	1977	256404d7d05a2af7002cdadd106ec0cf3920610673906dec21f8bbdbd7909add
+server_clients.cpu.pprof	7792	3f81dacc460cfc8d6abdf2652cb7ba9c5d2ac4e42800dc6b464ad20e7b5ee8ae
+server_clients.cpu.top.txt	2317	c4656ff9f9c9a3197e277b0ea3301941d568bab0c10c0bf1efe5f25382068df1
+server_clients.mem.pprof	3398	8854d11ff1b26ee652340b955653cf0092d298606d94f5d719670e188caa8179
+server_clients.mem.top.txt	2394	ca59c7a0dec1f73fac98e3f65c58bace20dd6907706bfe0d7bb52fc8741d80f3
+sharded_pool_submit_parallel.cpu.pprof	14924	c8bf11418c223a5d7fa51b41d4552da35c24ab7730719615848624f3e6518375
+sharded_pool_submit_parallel.cpu.top.txt	1902	9df8fd8cac513637f6d0016c3b39950935438c30edec207040f48b73346a298a
+sharded_pool_submit_parallel.mem.pprof	3655	d91875c377311b7d2ff3b1c9b9384f014c160374322279558127c7f5678ff28a
+sharded_pool_submit_parallel.mem.top.txt	2258	cb0860798692013b4cabbace381f926b1f1dd7817cb41f02439068e98ecc817f
+space_shared_frame.cpu.pprof	13285	97b9411e9c0a43c89c89d6f18ddd081167d18f5b777d3945ebee64b1ae95b193
+space_shared_frame.cpu.top.txt	1796	6ea36ede38a5f477e1f67b81b00bca358e684bdba277e8ab4f665528974bc209
+space_shared_frame.mem.pprof	5970	fafa3aa33b7d2e57e3e633fcc9f7637c8e80ff54e7d277a2c00b13947aaeb2bf
+space_shared_frame.mem.top.txt	2815	c947e35aa0a0d00cec06e3fbf9549ac148a2d7540e044eb1e9706a977b02c2fa
+
+## 关键 top 摘要（完整输出见对应 *.top.txt）
+- heartbeat_scan_modes.cpu: total 1.50s；flat top: sync/atomic.(*Int32).Add 18.67%、internal/runtime/maps.(*Iter).Next 10.67%、Server.scanLegacyHeartbeat.func1 7.33%（cum 35.33%）、heartbeatEvaluate 5.33%（cum 28.00%）、heartbeatHealthCheck 3.33%（cum 12.00%）。
+  heartbeat_scan_modes.mem: alloc_space 347.60MB，主要来自 benchmark 构造 1000 客户端（NewOutboxQueue 283.73MB、NewWebSocketClient 14.51MB）、heartbeatHealthCheck 33.50MB；含 setup 分配，非稳态 per-op 分配。
+- space_shared_frame.cpu: total 2.29s；flat top: sync/atomic.(*Int32).Add 15.72%、sort.partition_func 7.42%、runtime.scanObject 6.99%、Client.enqueueQueuedLocked 2.18%；显示共享帧入队/排序/原子计费热点。
+  space_shared_frame.mem: alloc_space 554.05MB，主要来自测试构造客户端（NewOutboxQueue 272.21MB）、enqueueQueuedLocked 111.01MB、spacemanager.ScopedSpaceKey 64MB；含 setup 分配。
+- callback_control.cpu: total 1.23s；flat top: runtime.pcvalue 13.82%（cum 34.15%）、runtime.readvarint 10.57%、runtime.futex 8.13%、runtime.step 8.13%；cum runtime.traceback2 56.10%，与回调路径获取 goroutine ID/栈信息开销一致。
+  callback_control.mem: alloc_space 88.46MB，主要 encoding/json 解码（NewDecoder 19.51MB、JoinOptions 8.50MB）、protocol.CodecV1.DecodeFrame 7.50MB、handleMessageWithScope 6.50MB、callbackcontrol.Controller.doWithStop 5.50MB、safecall.CurrentGoroutineID 5.50MB。
+- sharded_pool_submit_parallel.cpu: total 4.30s；flat top: ants spinLock.Lock 6.05%、runtime.procyieldAsm 4.88%、runtime.casgstatus 4.65%、pool.(*taskGuard).run 3.26%、ants spinLock.Unlock 3.02%、internal/sync.(*Mutex).Lock 3.02%。
+  sharded_pool_submit_parallel.mem: alloc_space 379.18MB，主要 pool.(*Pool).SubmitGuarded 214.01MB、newAdmitWaiter 83.01MB、newTaskGuard 60MB。
+- server_clients.cpu: total 5.38s；flat top: sync/atomic.(*Int32).Add 43.49%、concurrentmap.(*Map).Get 8.36%（cum 60.04%）、SnapshotTransform.func1 4.28%、concurrentmap.Range 2.79%（cum 32.16%）、mapaccess2_fast64 3.53%。
+  server_clients.mem: alloc_space 37.85MB，主要为 benchmark 自身插入/快照准备（MixedReadWrite.func1 17.94MB、Lookup.func1 10.76MB、SnapshotTransform 1.56MB），含 pprof 自身开销。
+
+## 限制
+- 每个 profile 为 300ms 短采样（count=1），仅用于确认热点形态，不替代固定 CI 长采样 pprof；
+- mem profile 使用默认采样率并包含 benchmark setup/测试构造分配；`server_clients` 的 MixedReadWrite/Lookup 稳态 0 alloc，profile 中分配主要来自 benchmark 准备；
+- 以上 pprof/top 文件为本地小体积归档（单个 3-15KB，文件字节合计约 97KB），未提交/不包含在门禁；文件名/大小/sha256 已在此清单记录以便追溯。
+
+## 2026-12-27 专项 profile 补证（本地短采样，非 CI 固定门禁基线）
+# 代码基线: HEAD=c14d6bf + 专项 profile/限速爬坡未提交改动
+# 环境: linux/amd64, Intel(R) N100, Go 1.27.5, GOMAXPROCS=4；root 基准 GIN_MODE=release
+
+### 生成命令
+1) FramePool GC/内存（含新增 GCPressure/CapacityPressure 基准）
+   GOMAXPROCS=4 go test -run '^$' -bench '^(BenchmarkFramePoolReuseVsFresh|BenchmarkFramePoolParallelAcquirePut|BenchmarkFramePoolGCPressure|BenchmarkFramePoolCapacityPressure)$' -benchmem -benchtime=300ms -count=1 \
+     -cpuprofile testdata/bench/profiles/framepool.cpu.pprof -memprofile testdata/bench/profiles/framepool.mem.pprof ./internal/framepool
+2) StopNotify / 阻塞 OnClosed / 超时残留
+   GIN_MODE=release GOMAXPROCS=4 go test -run '^$' -bench '^BenchmarkStopNotifyClose$|^BenchmarkStopNotifyProfile' -benchmem -benchtime=1s -count=1 \
+     -cpuprofile testdata/bench/profiles/stop_notify.cpu.pprof -memprofile testdata/bench/profiles/stop_notify.mem.pprof .
+3) Connect SendQueue Wait / 慢消费者
+   GOMAXPROCS=4 go test -run '^$' -bench '^BenchmarkClientConnectAsyncSendWait' -benchmem -benchtime=300ms -count=1 \
+     -cpuprofile testdata/bench/profiles/connect_async_wait.cpu.pprof -memprofile testdata/bench/profiles/connect_async_wait.mem.pprof ./connect
+4) 认证槽饱和 / 超时收敛
+   GIN_MODE=release GOMAXPROCS=4 go test -run '^$' -bench '^BenchmarkSpaceBroadcastAuth(SlotSaturation|TimeoutConvergence)$' -benchmem -benchtime=300ms -count=1 \
+     -cpuprofile testdata/bench/profiles/auth_slot_saturation.cpu.pprof -memprofile testdata/bench/profiles/auth_slot_saturation.mem.pprof .
+5) 广播批处理 batchSize=1/8/16/64
+   GIN_MODE=release GOMAXPROCS=4 go test -run '^$' -bench '^BenchmarkSpaceBroadcastBatchProfile$' -benchmem -benchtime=300ms -count=3 \
+     -cpuprofile testdata/bench/profiles/broadcast_batch.cpu.pprof -memprofile testdata/bench/profiles/broadcast_batch.mem.pprof .
+（各 profile 的 top 摘要命令同 §2026-12-24：`go tool pprof -top -nodecount=20` 与 `-top -alloc_space`；基准汇总另见 testdata/bench/{framepool-gc,stop_notify-profile,connect_async_wait-profile,auth_slot_saturation-profile,broadcast_batch}-2026-12-27.txt）
+
+### 文件清单（大小字节 + sha256）
+framepool.cpu.pprof	21038	d508a1a5993632a6e07fa808ea99590a304e6b98c123a25a3abcf0d160de2c6d
+framepool.cpu.top.txt	1771	c9823e50f14ef529f3b8eb94d8e2bc01993ec7dbd03b5c774da21c39f3ab93d2
+framepool.mem.pprof	2891	7e7b4a728974c6998f48f2456122bb3f287d32b43299de3412bb43cd6f0638e5
+framepool.mem.top.txt	920	318104dabb5e52069b5088816e8d127d0681f2cc31d9fa18e820f84d547451f6
+stop_notify.cpu.pprof	33057	05752bbda6135704b1b7c23ac459650440a2646aa6af303917f2a62858fe67d8
+stop_notify.cpu.top.txt	1634	79c7ceec5d6e5e5cd93ee943fadee9e8bd38076375f95ef2a90e3713396988ca
+stop_notify.mem.pprof	8306	78a408b4722a6b18b91cfa9fbfa7e3da04f8d3d0a3a405138806d5dca249321a
+stop_notify.mem.top.txt	2685	40ff84fcaf85c942d8b1fe7015ae981bc1e40da2d82917fa0011b7b23494c74a
+connect_async_wait.cpu.pprof	12816	9f35a0f55a431084410ce20bbec3296af06ccd448e8e0aad0ca0cabb6b802578
+connect_async_wait.cpu.top.txt	1869	5c21d0dc6d07f47f3514d09f2e7f98802b432f19121bf8d0e5d9b17ed9b38490
+connect_async_wait.mem.pprof	4475	d805841a2552e70f0e0ee2a701692ee08ab467c2b3300d20913a4f5843d7726d
+connect_async_wait.mem.top.txt	2279	09812e3c0966b569bffe43f91c54c6b482e5821e5b3d66302b657cd8334139e2
+auth_slot_saturation.cpu.pprof	17726	e00e917635d128639d2e014b5a7ff3eb080cb7200224e21d10c7d765ac85f6d0
+auth_slot_saturation.cpu.top.txt	1642	085e8ce25a6fe00bbb42d82da95ebf474a5c26a01cc0cbb29655ebe8e94b2e70
+auth_slot_saturation.mem.pprof	6402	9c5ab61de1bacbe8c7bb9780ec34185bf39b1ca1bdc175ab5e48d46e85b2995c
+auth_slot_saturation.mem.top.txt	2473	f186ea1f0e1f2be44fd4adf410554974eb7b6c7b58b7655b43ad7c195934d27a
+broadcast_batch.cpu.pprof	32840	cd17ef79df158d5ac551a51b7ddfc456f21beb16bf4974c55277bc4f5800c26a
+broadcast_batch.cpu.top.txt	2364	08548fa30e8ed5d1beb391e730ee7bc6027fd73bdbbebd689836b6fcb18c5223
+broadcast_batch.mem.pprof	7230	01f1b14ccf4df8c9a5ee3d0c048e35fc5b186c3c7a1970fd4632a12de37fb97a
+broadcast_batch.mem.top.txt	3166	56dcae551a9aad511c962ebb170ac64a48b37ce34058829b39810c9869dc722e
+
+### 关键结论摘要
+- FramePool：复用稳态 0 B/op、0 allocs/op；GCPressure 1MB fresh ≈306µs/op vs reuse ≈37µs/op；`ClearOnPut` 1MB CPU ≈38µs/op；池满/超限丢弃约 19–72ns/op。
+- StopNotify：同步阻塞 OnClosed `Close` 不返回、释放后收敛；异步超时残留 `pending=1`/waitTimeout+1，释放后 slot/entry 归零；小队列并行允许预期 QueueFull，结束后无 pending/timeout 残留。
+- Connect SendQueue Wait：满队列背压保持 FIFO，SlowConsumer ≈11.7µs/op/989B/6 allocs，Cancel ≈856ns/op，超时/取消释放 waiter 名额/字节预算；worker 退出无残留。
+- 认证槽饱和：workers=1/4/8 时 capreject/op=1/4/8、enq/op=2/8/16、fail/op=1/4/8、queuefull/op=1；超时 fail-closed 后 `AuthActive/AuthResidual=0` 且槽位可复用。
+- 广播批处理：batchSize=1/8/16/64 在 1000/5000 成员下吞吐与分配基本一致（5000 成员约 152–188ms/op、16.4MB/5347 allocs 波动），未观察到批处理对总 fanout 成本的稳定收益；默认保持 batchSize=1，P1-2 原始尾延迟目标仍需架构级优化。

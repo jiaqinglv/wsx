@@ -1,0 +1,108 @@
+// Package protocol 负责事件消息解析/校验、消息帧编解码与客户端认证消息解析。
+// 根包通过类型/常量/函数别名保持公开协议 API 兼容。
+package protocol
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"strings"
+	"unicode/utf8"
+)
+
+// 事件消息
+//
+// Data 在 JSON 编解码中使用标准库 []byte 约定：JSON 字段中为 base64 字符串
+// （encoding/json 自动编码/解码），回调中以解码后的原始字节切片传递给业务层。
+// MessageID 为线路兼容保留字段：ParseEventMessage 会严格解析并保留该字段，
+// 但 OnSystemMessage/OnTextMessage 回调签名仅传递 EventName 与 Data，不传递 MessageID；
+// 需要完整 EventMessage（含 MessageID）时业务可在 Data 内自行携带。
+type EventMessage struct {
+	EventName string `json:"event_name"`
+	MessageID string `json:"message_id"`
+	Data      []byte `json:"data"`
+}
+
+// ParseEventMessage 严格解析入站 EventMessage JSON：
+// 拒绝空输入、未知字段、尾随多余内容、非法 base64（由 encoding/json 校验）与非法事件名。
+// 根包与 connect 共用同一套事件解析与校验规则。
+func ParseEventMessage(data []byte) (*EventMessage, error) {
+	return parseEventMessage(data)
+}
+
+// ValidateEventName 校验事件名基本合法性（非空、非空白、UTF-8、长度上限、无控制字符）。
+func ValidateEventName(name string) error {
+	return validateEventName(name)
+}
+
+// 客户端事件
+type ClientEvent func(message *[]byte) error
+
+// ClientEvents 事件名到客户端事件回调的映射。
+type ClientEvents map[string]*ClientEvent
+
+// MaxEventNameLength 事件名最大字节长度。
+const MaxEventNameLength = 256
+
+// parseEventMessage 严格解析入站 EventMessage JSON：
+// 拒绝未知字段、尾随多余内容、非法 base64（由 encoding/json 校验）等。
+func parseEventMessage(data []byte) (*EventMessage, error) {
+	if len(data) == 0 {
+		return nil, fmt.Errorf("%w: event message is empty", ErrInvalidMessage)
+	}
+	if !utf8.Valid(data) {
+		return nil, fmt.Errorf("%w: event message is not valid utf-8", ErrInvalidMessage)
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	event := new(EventMessage)
+	if err := dec.Decode(event); err != nil {
+		return nil, fmt.Errorf("%w: parse event message: %v", ErrInvalidMessage, err)
+	}
+	var extra any
+	if err := dec.Decode(&extra); err != io.EOF {
+		if err == nil {
+			return nil, fmt.Errorf("%w: unexpected trailing JSON data", ErrInvalidMessage)
+		}
+		return nil, fmt.Errorf("%w: parse event message trailing: %v", ErrInvalidMessage, err)
+	}
+	if err := validateEventName(event.EventName); err != nil {
+		return nil, err
+	}
+	return event, nil
+}
+
+// validateEventName 校验事件名基本合法性（非空、非空白、UTF-8、长度上限、无控制字符）。
+func validateEventName(name string) error {
+	if name == "" {
+		return fmt.Errorf("%w: event name is empty", ErrInvalidMessage)
+	}
+	if strings.TrimSpace(name) == "" {
+		return fmt.Errorf("%w: event name is blank", ErrInvalidMessage)
+	}
+	if len(name) > MaxEventNameLength {
+		return fmt.Errorf("%w: event name too long", ErrInvalidMessage)
+	}
+	if !utf8.ValidString(name) {
+		return fmt.Errorf("%w: event name is not valid utf-8", ErrInvalidMessage)
+	}
+	if strings.IndexFunc(name, func(r rune) bool { return r < 0x20 || r == 0x7f }) >= 0 {
+		return fmt.Errorf("%w: event name contains control characters", ErrInvalidMessage)
+	}
+	return nil
+}
+
+// EventNameAllowed 根据可选白名单判断事件是否允许（白名单为空表示不限制）。
+// 白名单项按去除首尾空白后的名称匹配，根包与 connect 共用该规则。
+func EventNameAllowed(whitelist []string, name string) bool {
+	if len(whitelist) == 0 {
+		return true
+	}
+	for _, allowed := range whitelist {
+		if strings.TrimSpace(allowed) == name {
+			return true
+		}
+	}
+	return false
+}

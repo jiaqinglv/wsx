@@ -1,0 +1,281 @@
+package connect
+
+// 本文件实现 connect.ClientConnect 每连接协议版本锁定、v1/v2 帧编解码与
+// 按连接 codec 缓存的心跳帧（重连重建 ClientConnect 时重新锁定并重建缓存）。
+
+import (
+	"fmt"
+	"sync"
+	"sync/atomic"
+
+	"github.com/jiaqinglv/wsx"
+	appconfig "github.com/jiaqinglv/wsx/internal/config"
+	"github.com/jiaqinglv/wsx/internal/protocol"
+)
+
+const (
+	connectProtocolModeV1 uint8 = iota
+	connectProtocolModeV2
+	connectProtocolModeAuto
+	minV2MessageFrameSize = 8
+)
+
+type connectProtocolState struct {
+	codec     protocol.Codec
+	version   protocol.CodecVersion
+	locked    bool
+	heartbeat []byte
+}
+
+type connectProtocol struct {
+	mode      uint8
+	mapLegacy bool
+	mu        sync.Mutex
+	state     atomic.Pointer[connectProtocolState]
+}
+
+var connectAutoUnlockedState = &connectProtocolState{}
+
+func normalizeConnectProtocolMode(version string) uint8 {
+	switch version {
+	case "v1":
+		return connectProtocolModeV1
+	case "v2":
+		return connectProtocolModeV2
+	default:
+		// "" 与 "auto" 均为默认协商优先 v2（出站先发先锁 v2）。
+		return connectProtocolModeAuto
+	}
+}
+
+func encodeHeartbeatFrame(codec protocol.Codec) []byte {
+	frame, _ := codec.EncodeFrame(ws.HEARTBEAT, []byte{20})
+	return frame
+}
+
+func newConnectProtocol(version string, mapLegacy bool) *connectProtocol {
+	p := &connectProtocol{mode: normalizeConnectProtocolMode(version), mapLegacy: mapLegacy}
+	switch p.mode {
+	case connectProtocolModeV2:
+		codec := protocol.Codec(protocol.CodecV2{})
+		p.state.Store(&connectProtocolState{
+			codec:     codec,
+			version:   protocol.CodecVersionV2,
+			locked:    true,
+			heartbeat: encodeHeartbeatFrame(codec),
+		})
+	case connectProtocolModeAuto:
+		p.state.Store(connectAutoUnlockedState)
+	default:
+		codec := protocol.Codec(protocol.CodecV1{})
+		p.state.Store(&connectProtocolState{
+			codec:     codec,
+			version:   protocol.CodecVersionV1,
+			locked:    true,
+			heartbeat: encodeHeartbeatFrame(codec),
+		})
+	}
+	return p
+}
+
+var defaultConnectProtocol = newConnectProtocol("v2", false)
+
+func connectProtocolForConfig(version string, mapLegacy bool) *connectProtocol {
+	return newConnectProtocol(version, mapLegacy)
+}
+
+func (c *ClientConnect) protocolState() *connectProtocol {
+	if c == nil {
+		return defaultConnectProtocol
+	}
+	if p := c.proto.Load(); p != nil {
+		return p
+	}
+	p := connectProtocolForConfig("", false)
+	c.proto.CompareAndSwap(nil, p)
+	return c.proto.Load()
+}
+
+func (p *connectProtocol) lockedState() *connectProtocolState {
+	st := p.state.Load()
+	if p.mode != connectProtocolModeAuto || st.locked {
+		return st
+	}
+	p.mu.Lock()
+	cur := p.state.Load()
+	if !cur.locked {
+		// auto 出站先发先锁默认 v2，与 v2 默认客户端/服务端口径一致。
+		codec := protocol.Codec(protocol.CodecV2{})
+		cur = &connectProtocolState{
+			codec:     codec,
+			version:   protocol.CodecVersionV2,
+			locked:    true,
+			heartbeat: encodeHeartbeatFrame(codec),
+		}
+		p.state.Store(cur)
+	}
+	st = cur
+	p.mu.Unlock()
+	return st
+}
+
+func (p *connectProtocol) outboundVersion() protocol.CodecVersion {
+	return p.lockedState().version
+}
+
+func (p *connectProtocol) encodeFrame(t ws.ClientMessageType, payload []byte) ([]byte, error) {
+	return p.lockedState().codec.EncodeFrame(t, payload)
+}
+
+// encodeJSONFrame 将 data 直接 JSON 编码进预留帧头的切片并封帧，避免
+// json.Marshal 临时 payload 与 EncodeFrame 的二次分配/拷贝；仅在 JSON 编码
+// 成功后锁定协议版本，保持原 SendData 的版本锁定与错误优先级语义。
+func (p *connectProtocol) encodeJSONFrame(t ws.ClientMessageType, data any) ([]byte, error) {
+	buf := make([]byte, protocol.MaxFrameHeaderSize, protocol.MaxFrameHeaderSize+32)
+	buf, err := protocol.AppendJSON(buf, data)
+	if err != nil {
+		return nil, err
+	}
+	st := p.lockedState()
+	return protocol.SealFrame(buf, protocol.MaxFrameHeaderSize, st.codec, t)
+}
+
+func (p *connectProtocol) heartbeatFrame() []byte {
+	return p.lockedState().heartbeat
+}
+
+// heartbeatFrame 返回当前连接按锁定 codec 缓存的心跳帧（auto 未锁定时先发先锁 v2）。
+func (c *ClientConnect) heartbeatFrame() []byte {
+	return c.protocolState().heartbeatFrame()
+}
+
+func connectProtocolVersionMismatch(locked, got protocol.CodecVersion) error {
+	return fmt.Errorf("%w: connection locked to protocol %s, frame is %s", ws.ErrInvalidMessage, locked, got)
+}
+
+func (p *connectProtocol) validateOutboundFrame(frame []byte) error {
+	if p.mode == connectProtocolModeV1 {
+		return nil
+	}
+	st := p.state.Load()
+	detected, err := protocol.DetectCodec(frame)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ws.ErrInvalidMessage, err)
+	}
+	if p.mode == connectProtocolModeAuto && !st.locked {
+		if detected.Version() != protocol.CodecVersionV2 {
+			return connectProtocolVersionMismatch(protocol.CodecVersionV2, detected.Version())
+		}
+		st = p.lockedState()
+	}
+	if detected.Version() != st.version {
+		return connectProtocolVersionMismatch(st.version, detected.Version())
+	}
+	return nil
+}
+
+func (p *connectProtocol) decodeUnlockedAuto(detected protocol.Codec, frame []byte, max int64) (ws.ClientMessageType, []byte, bool, error) {
+	typ, payload, derr := decodeConnectFrameWithCodec(detected, frame, max, p.mapLegacy && detected.Version() == protocol.CodecVersionV1)
+	if derr != nil {
+		return 0, nil, true, derr
+	}
+	p.lockAutoInbound(detected)
+	st := p.state.Load()
+	if detected.Version() != st.version {
+		return 0, nil, true, connectProtocolVersionMismatch(st.version, detected.Version())
+	}
+	return typ, payload, false, nil
+}
+
+func decodeConnectFrameWithCodec(codec protocol.Codec, frame []byte, max int64, mapLegacy bool) (ws.ClientMessageType, []byte, error) {
+	headerSize := int64(codec.FrameHeaderSize())
+	if int64(len(frame)) < headerSize {
+		return 0, nil, fmt.Errorf("%w: message shorter than %d-byte header", ws.ErrInvalidMessage, headerSize)
+	}
+	if max < 0 {
+		return 0, nil, fmt.Errorf("%w: max frame limit must not be negative", ws.ErrInvalidMessage)
+	}
+	if max > 0 && max < headerSize {
+		return 0, nil, fmt.Errorf("%w: %w: max frame limit %d is smaller than %d-byte header", ws.ErrInvalidMessage, ws.ErrMessageTooLarge, max, headerSize)
+	}
+	msgType, payload, err := codec.DecodeFrame(frame)
+	if err != nil {
+		return 0, nil, err
+	}
+	if max > 0 && int64(len(frame)) > max {
+		return 0, nil, fmt.Errorf("%w: frame size %d exceeds limit %d", ws.ErrMessageTooLarge, len(frame), max)
+	}
+	if mapLegacy && msgType == ws.LegacySYSMessage {
+		msgType = ws.SYS_MESSAGE
+	}
+	return msgType, payload, nil
+}
+
+func (p *connectProtocol) lockAutoInbound(detected protocol.Codec) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.state.Load().locked {
+		return
+	}
+	p.state.Store(&connectProtocolState{
+		codec:     detected,
+		version:   detected.Version(),
+		locked:    true,
+		heartbeat: encodeHeartbeatFrame(detected),
+	})
+}
+
+// decodeInbound 按连接协议状态解析入站二进制帧；protocolErr 标记协议级错误
+// （显式 v1 之外的所有嗅探/版本混用/解码错误），由调用方按畸形帧策略处理。
+// auto 模式仅在首帧解码成功后锁定版本，非法首帧不污染连接版本状态。
+func (p *connectProtocol) decodeInbound(frame []byte, max int64) (ws.ClientMessageType, []byte, bool, error) {
+	if p.mode == connectProtocolModeV1 {
+		typ, payload, err := decodeConnectFrameWithCodec(p.state.Load().codec, frame, max, p.mapLegacy)
+		return typ, payload, false, err
+	}
+	if p.mode == connectProtocolModeAuto {
+		st := p.state.Load()
+		detected, err := protocol.DetectCodec(frame)
+		if err != nil {
+			return 0, nil, true, err
+		}
+		if !st.locked {
+			return p.decodeUnlockedAuto(detected, frame, max)
+		}
+		if detected.Version() != st.version {
+			return 0, nil, true, connectProtocolVersionMismatch(st.version, detected.Version())
+		}
+		typ, payload, err := decodeConnectFrameWithCodec(st.codec, frame, max, p.mapLegacy && st.version == protocol.CodecVersionV1)
+		if err != nil {
+			return 0, nil, true, err
+		}
+		return typ, payload, false, nil
+	}
+	st := p.state.Load()
+	typ, payload, err := decodeConnectFrameWithCodec(st.codec, frame, max, false)
+	if err != nil {
+		if detected, derr := protocol.DetectCodec(frame); derr == nil && detected.Version() != st.version {
+			return 0, nil, true, connectProtocolVersionMismatch(st.version, detected.Version())
+		}
+		return 0, nil, true, err
+	}
+	return typ, payload, false, nil
+}
+
+func validateProtocolConfig(conf *ClientConfig) error {
+	if conf == nil {
+		return nil
+	}
+	switch conf.ProtocolVersion {
+	case "", "v1", "v2", "auto":
+	default:
+		return configError(appconfig.ConfigErrorCodeProtocolVersion, `protocol_version must be one of "", "v1", "v2", "auto"`)
+	}
+	if conf.MaxMessageSize > int64(protocol.MaxFrameSize) {
+		return configError(ws.ConfigErrorCodeMaxMessageSize, fmt.Sprintf("max message size must not exceed %d bytes (codec frame limit)", protocol.MaxFrameSize))
+	}
+	if conf.ProtocolVersion != "v1" && conf.MaxMessageSize > 0 && conf.MaxMessageSize < minV2MessageFrameSize {
+		return configError(ws.ConfigErrorCodeMaxMessageSize, "max message size must be at least 8 bytes for protocol_version auto/v2 (frame header)")
+	}
+	return nil
+}

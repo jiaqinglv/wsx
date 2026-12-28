@@ -1,0 +1,35 @@
+# 阻塞 OnClosed / 超时残留专项基准与 profile 汇总（本地短采样，非 CI 固定门禁基线）
+# 日期: 2026-12-27
+# 基线: HEAD=c14d6bf + 工作区并行未提交改动
+# 环境: linux/amd64, Intel(R) N100, Go 1.27.5, GIN_MODE=release, GOMAXPROCS=4
+
+## 生成命令
+GIN_MODE=release GOMAXPROCS=4 go test -run '^$' \
+  -bench '^BenchmarkStopNotifyClose$|^BenchmarkStopNotifyProfile' -benchmem \
+  -benchtime=1s -count=1 \
+  -cpuprofile testdata/bench/profiles/stop_notify.cpu.pprof \
+  -memprofile testdata/bench/profiles/stop_notify.mem.pprof . | tee testdata/bench/stop_notify-profile-2026-12-27.txt
+
+## 原始基准输出
+goos: linux
+goarch: amd64
+pkg: github.com/jiaqinglv/wsx
+cpu: Intel(R) N100
+BenchmarkStopNotifyClose/sync-4                    	   34498	     37153 ns/op	   33495 B/op	      34 allocs/op
+BenchmarkStopNotifyClose/async-4                   	   34814	     30499 ns/op	   33876 B/op	      38 allocs/op
+BenchmarkStopNotifyProfileSyncBlockedOnClosed-4    	     967	   1241413 ns/op	   33510 B/op	      34 allocs/op
+BenchmarkStopNotifyProfileAsyncSlowOnClosed/slow_nil_small_queue-4         	     939	   1226812 ns/op	   33877 B/op	      38 allocs/op
+BenchmarkStopNotifyProfileAsyncSlowOnClosed/parallel_small_queue-4         	    1185	   1047726 ns/op	   34373 B/op	      44 allocs/op
+BenchmarkStopNotifyProfileAsyncSlowOnClosed/slow_error_small_error_queue-4 	     963	   1211490 ns/op	   34526 B/op	      44 allocs/op
+BenchmarkStopNotifyProfileAsyncTimeoutResidual-4                           	     974	   1189701 ns/op	   34387 B/op	      44 allocs/op
+PASS
+ok  	github.com/jiaqinglv/wsx	9.626s
+
+## profile top 摘要（完整见 profiles/stop_notify.*.top.txt）
+- CPU: Duration 9.61s, Total samples 6.08s (63.28%)；top flat: runtime.futex 7.07%、runtime.step 5.26%、runtime.scanblock 4.28%、runtime.pcvalue 4.11%（cum 12.99%）、runtime.lock2 3.78%；NewWebSocketClient cum 12.99%，runAsyncCloseOwner/closeInternalAsync/finalize 路径均在采样中，阻塞等待/超时与 goroutine 栈采集（pcvalue/readvarint/traceback）为主要 CPU 形态。
+- Memory (alloc_space): 3098.44MB；80.92% 来自每 op 构造 Client 的 NewOutboxQueue（NewWebSocketClient cum 94.89%），Clone 1.61%、sync.Pool.pinSlow 1.53%；StopNotify 路径分配较小（ensureCloseOutcome 0.47%、runAsyncCloseOwner cum 1.29%、stopNotifier.worker cum 0.86%），与现有 BenchmarkStopNotifyClose 构造方式一致，含 per-op client 构造开销。
+
+## 超时 / 残留观测结论
+- 同步阻塞 OnClosed：Close 在 OnClosed 阻塞期间不返回（OnClosedRunning=true）；释放后 Close 返回 nil、closeDone 关闭；StopNotifyMode=sync，StopCallbacksPending/StopCallbackWaitTimeout/StopNotifyQueueFull/StopNotifyDropped 均为 0，无残留。
+- 异步慢 OnClosed + 小队列/小错误队列：回调耗时受控（短 sleep 约 1.1ms 实际调度粒度），串行/并行/错误回调场景结束后 pending、queue depth、wait timeout 均归零；并行小队列允许出现 StopNotifyQueueFull 计数但无超时残留；小 errorQueue=1 允许非阻塞丢弃计数，Stop 后队列排空。
+- 异步超时残留（内部短 timeout 250µs 约束迭代；生产校验最小 1s 路径相同）：Close 超时返回 ErrStopCallbacksPending，此时 StopCallbacksPending=1 且 StopCallbackWaitTimeout 每次 +1；释放 OnClosed 后 entry.done 收敛、slot 归零、closeDone 关闭，retry Close 返回 nil；Stop 后无 pending/queue depth/drop/full 残留，notifier worker 退出，goleak 校验无新增泄漏（按包内约定仅放宽其他用例遗留的 waitCloseDone）。

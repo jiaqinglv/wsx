@@ -1,0 +1,46 @@
+# 认证槽饱和专项 profile 摘要（2026-12-27）
+# 环境: linux/amd64, Intel(R) N100, GIN_MODE=release, GOMAXPROCS=4
+# 说明: 仅新增根包测试/基准文件 space_async_auth_profile_bench_test.go；未改生产代码。
+
+## 生成命令
+GIN_MODE=release GOMAXPROCS=4 go test -run '^$' \
+  -bench '^BenchmarkSpaceBroadcastAuth(SlotSaturation|TimeoutConvergence)$' \
+  -benchmem -benchtime=300ms -count=1 \
+  -cpuprofile testdata/bench/profiles/auth_slot_saturation.cpu.pprof \
+  -memprofile testdata/bench/profiles/auth_slot_saturation.mem.pprof .
+
+go tool pprof -top -nodecount=20 testdata/bench/profiles/auth_slot_saturation.cpu.pprof \
+  > testdata/bench/profiles/auth_slot_saturation.cpu.top.txt
+go tool pprof -top -alloc_space -nodecount=20 testdata/bench/profiles/auth_slot_saturation.mem.pprof \
+  > testdata/bench/profiles/auth_slot_saturation.mem.top.txt
+
+## 基准关键数字（benchtime=300ms，count=1）
+BenchmarkSpaceBroadcastAuthSlotSaturation/workers=1-4   3552  104272 ns/op  1 capreject/op  2 enq/op  1 fail/op  1 queuefull/op  9345 B/op  86 allocs/op
+BenchmarkSpaceBroadcastAuthSlotSaturation/workers=4-4   1195  314436 ns/op  4 capreject/op  8 enq/op  4 fail/op  1 queuefull/op  32769 B/op  308 allocs/op
+BenchmarkSpaceBroadcastAuthSlotSaturation/workers=8-4    586  609291 ns/op  8 capreject/op  16 enq/op  8 fail/op  1 queuefull/op  64230 B/op  605 allocs/op
+BenchmarkSpaceBroadcastAuthTimeoutConvergence/workers=1-4  100  3378794 ns/op  0 enq/op  1 fail/op  1 timeout/op  3612 B/op  38 allocs/op
+BenchmarkSpaceBroadcastAuthTimeoutConvergence/workers=4-4  100  3584111 ns/op  0 enq/op  4 fail/op  4 timeout/op  5943 B/op  77 allocs/op
+BenchmarkSpaceBroadcastAuthTimeoutConvergence/workers=8-4   94  3702140 ns/op  0 enq/op  8 fail/op  8 timeout/op  9182 B/op  131 allocs/op
+（timeout 基准每轮稳定等待配置的 3ms 认证超时并完成 gate 释放/残留收敛。）
+
+## 聚焦 harness 结果（go test -count=1 -run 'TestSpaceBroadcastAuthSlotSaturationHarness' -v .）
+workers=1: saturation enqueued=2 failed=1 capacity_rejected=1 queue_full=1 active=0 residual=0; timeout failed=1 timeouts=1 residual_after=0 slot_reusable=true
+workers=4: saturation enqueued=8 failed=4 capacity_rejected=4 queue_full=1 active=0 residual=0; timeout failed=4 timeouts=4 residual_after=0 slot_reusable=true
+workers=8: saturation enqueued=16 failed=8 capacity_rejected=8 queue_full=1 active=0 residual=0; timeout failed=8 timeouts=8 residual_after=0 slot_reusable=true
+通过: gofmt -l 无输出；go test -count=1 -run 'TestSpaceBroadcastAuth|TestSpaceAsyncAuth' .；go test -race -count=1 -run 'TestSpaceBroadcastAuthSlotSaturationHarness' .
+
+## Profile top 摘要
+- CPU: Duration 2.28s, samples 1940ms (85.00%)；flat top: runtime.futex 8.25%、runtime.unlock2 7.22%、runtime.pcvalue 5.67%、runtime.procyieldAsm 5.15%、runtime.lock2 4.64%；按函数含 submitSpaceBroadcast cum 5.67%、workerLoop cum 12.89%；与固定槽位原子/锁竞争、goroutine ID/栈捕获及 timer/settle 路径开销一致。
+- MEM alloc_space: 130.54MB；submitSpaceBroadcast flat 35.51MB (27.21%) / cum 65.02MB (49.81%)、Hub.SubmitWithValue 29.51MB (22.60%)、submitAuthRequest 10.50MB (8.04%)、time.newTimer 9.50MB (7.28%)、time.NewTimer 6.50MB (4.98%)、registerAuthCallback 6MB (4.60%)、safecall.CurrentGoroutineID 5MB (3.83%)。含每轮 harness 构造/任务/错误样本分配，非纯稳态 per-op。
+
+## 文件 sha256/大小
+e00e917635d128639d2e014b5a7ff3eb080cb7200224e21d10c7d765ac85f6d0  17726  auth_slot_saturation.cpu.pprof
+085e8ce25a6fe00bbb42d82da95ebf474a5c26a01cc0cbb29655ebe8e94b2e70   1642  auth_slot_saturation.cpu.top.txt
+9c5ab61de1bacbe8c7bb9780ec34185bf39b1ca1bdc175ab5e48d46e85b2995c   6402  auth_slot_saturation.mem.pprof
+f186ea1f0e1f2be44fd4adf410554974eb7b6c7b58b7655b43ad7c195934d27a   2473  auth_slot_saturation.mem.top.txt
+
+## 槽位饱和行为结论
+- 跨 Space 阻塞 SpaceAuth 可稳定占满全部固定认证槽位；超出槽位的并发任务立即以 ErrSpaceBroadcastAuthCapacity fail-closed（分类 Auth），不执行回调、不入队。
+- 活跃任务达到 QueueSize 时新提交返回 ErrSpaceBroadcastQueueFull，槽位/队列拒绝计数与错误样本一致。
+- 超时 fail-closed 后残留数等于在途阻塞回调数且不超过 workers；释放回调后 AuthActive/AuthResidual 收敛为 0，超时后晚到 allow 不入队，槽位可复用，goleak 无残留。
+- 未发现需修复的生产代码缺陷。

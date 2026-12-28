@@ -1,0 +1,29 @@
+File: ws.test
+Build ID: ceb9b33bfcb4024a7d5123594c6edb9ae0e80990
+Type: cpu
+Time: 2026-12-27 15:49:47 CST
+Duration: 14.22s, Total samples = 16.79s (118.04%)
+Showing nodes accounting for 11.60s, 69.09% of 16.79s total
+Dropped 314 nodes (cum <= 0.08s)
+Showing top 20 nodes out of 145
+      flat  flat%   sum%        cum   cum%
+     2.11s 12.57% 12.57%      2.11s 12.57%  sync/atomic.(*Int32).Add (inline)
+     1.59s  9.47% 22.04%      8.52s 50.74%  github.com/jiaqinglv/wsx.(*Client).sendPreparedForSpaceAsync
+     1.47s  8.76% 30.79%      2.17s 12.92%  runtime.scanObject
+     0.91s  5.42% 36.21%      1.80s 10.72%  runtime.chansend
+     0.63s  3.75% 39.96%      0.66s  3.93%  runtime.unlock2
+     0.55s  3.28% 43.24%      0.55s  3.28%  runtime.memclrNoHeapPointers
+     0.47s  2.80% 46.04%      0.47s  2.80%  internal/runtime/maps.ctrlGroup.matchH2 (inline)
+     0.47s  2.80% 48.84%      0.49s  2.92%  runtime.lock2
+     0.47s  2.80% 51.64%      1.20s  7.15%  runtime.mapaccess2_fast64
+     0.40s  2.38% 54.02%      0.40s  2.38%  runtime.memmove
+     0.37s  2.20% 56.22%      0.37s  2.20%  sync/atomic.(*Int64).CompareAndSwap (inline)
+     0.36s  2.14% 58.37%      1.34s  7.98%  github.com/jiaqinglv/wsx/internal/clientstate.(*OutboxQueue[go.shape.struct { github.com/jiaqinglv/wsx.messageType int; github.com/jiaqinglv/wsx.data []uint8; github.com/jiaqinglv/wsx.localBytes int64; github.com/jiaqinglv/wsx.globalBytes int64; github.com/jiaqinglv/wsx.globalCharged bool; github.com/jiaqinglv/wsx.globalServer *github.com/jiaqinglv/wsx.Server; github.com/jiaqinglv/wsx.budgeted bool; github.com/jiaqinglv/wsx.frame *github.com/jiaqinglv/wsx.frameBudget; github.com/jiaqinglv/wsx.frameClaim uint64; github.com/jiaqinglv/wsx.lease *github.com/jiaqinglv/wsx/internal/clientstate.PayloadLease }]).drainLocked
+     0.29s  1.73% 60.10%      0.29s  1.73%  internal/sync.(*Mutex).Lock (inline)
+     0.26s  1.55% 61.64%      0.26s  1.55%  internal/sync.(*Mutex).Unlock (inline)
+     0.25s  1.49% 63.13%      0.31s  1.85%  runtime.typePointers.next
+     0.25s  1.49% 64.62%      0.37s  2.20%  sync.(*RWMutex).TryRLock (inline)
+     0.20s  1.19% 65.81%      0.29s  1.73%  runtime.scanObjectsSmall
+     0.20s  1.19% 67.00%      0.20s  1.19%  runtime.typePointers.nextFast (inline)
+     0.19s  1.13% 68.14%      0.19s  1.13%  runtime.heapSetTypeSmallHeader (inline)
+     0.16s  0.95% 69.09%      2.20s 13.10%  github.com/jiaqinglv/wsx.(*Client).tryEnqueueSend

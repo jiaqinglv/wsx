@@ -1,0 +1,134 @@
+Third-Party Notices
+===================
+
+This repository is distributed under the MIT License; see LICENSE.
+
+1. Internal packages with local provenance
+------------------------------------------
+
+Provenance status (verified 2026-12-24): `internal/pkg/pool/...` and
+`internal/pkg/idgen/...` are treated as local project code.  Verification found
+no public upstream commit, tag, or archive checksum traceable to these files: a
+previous version of this NOTICE attributed them to
+https://github.com/go-kratos/kratos-layout/tree/main/internal/pkg at commit
+b136184, but that attribution could not be verified and is withdrawn as an
+upstream source declaration:
+  - commit b136184 (full SHA
+    b13618433f607b3ebbe52461a70b3d4c1bf96540) exists only in a local private
+    fork (/data/code/git/kratos-layout), not in upstream
+    github.com/go-kratos/kratos-layout;
+  - upstream go-kratos/kratos-layout does not contain that commit, and its
+    v3.0.0 tree has no internal/pkg directory.
+The upstream source cannot be verified (上游来源无法核实); this NOTICE no longer
+claims any specific upstream commit/tag/checksum for the files below.  They are
+maintained as local project code, with local fork/license acknowledgment
+retained only for kratos-layout itself as described below.
+
+Archive note (归档说明 / 待后续审计补充, not a release blocker): if future
+verification identifies an upstream source, tag or archive checksum, record it
+here and in the affected file headers during a later audit; until then no
+specific upstream commit/tag is asserted.
+
+Files and local provenance notes:
+    - internal/pkg/pool/pool.go (and accompanying tests)
+        Upstream path: none verified (treated as local project code; previously
+        claimed internal/pkg/pool in kratos-layout, withdrawn as unverified)
+        Reference snapshot: local private fork checkout at commit b136184
+        (checked 2026-12-19); not an upstream commit and not an upstream claim
+        Upstream tag: not recorded in the local snapshot (none verified)
+        Checksum: no upstream archive/tag checksum was recorded (none verified)
+        Local patches: this copy is not a pristine upstream snapshot. It wraps
+        github.com/panjf2000/ants/v2 and adds per-instance test dependency hooks,
+        cancellable admission with MaxBlockingTasks/Nonblocking (Nonblocking also
+        rejects post-admission ants overload immediately without retry),
+        FIFO channel-handoff admission/retry waiting with generation wakeups
+        (no per-task channel churn), transient overload retry with configurable
+        exponential backoff (Options.OverloadRetryWindow defaults to 1s for a
+        finite bound; a negative value explicitly disables the total deadline),
+        context-aware SubmitContext/Run with cancellation, panic recovery with
+        stack logging, ErrNilTask/ErrTaskPanicked/ErrInvalidSize,
+        Stats/Active/Waiting/RetryWaiting/Running/Cap/IsClosed/Tune (Running
+        includes not-yet-expired idle ants workers), and
+        Release/ReleaseTimeout that wait for admitted/running tasks to converge
+        (ReleaseTimeout <= 0 performs a non-blocking close attempt and returns
+        ants.ErrTimeout when tasks remain active). Tasks must not call
+        Release/ReleaseTimeout from inside a pool task (self-deadlock). The
+        local tests were also expanded beyond the local reference snapshot.
+        Performance- and safety-related local modifications: reuse per-task
+        wrapper closures via sync.Pool, use an atomic.Uint64 notify generation
+        for retry wakeups, and retain slice capacity when draining queues where
+        safe. Admission/retry queues use intrusive doubly-linked FIFO lists with
+        O(1) arbitrary removal. Safety hardening uses a fresh one-shot
+        waiter/channel and timer per wait (waiter/channel/timer free-list reuse
+        is intentionally NOT used, avoiding stale-signal ABA), a shared stateCh
+        conditional broadcast for close/Tune/active-zero wakeups (drain waiter
+        queue removed), and captures ctx.Done()/Err() only outside the pool
+        lock; task wrapper defers release the slot before recovering/logging
+        task and logger panics. Pool Stats fields and public API/error
+        semantics are unchanged by these changes. This repository's go.mod
+        requires Go 1.25.0 or newer.
+    - internal/pkg/idgen/snowflake.go, internal/pkg/idgen/uuid.go (and tests)
+        Upstream path: none verified (treated as local project code; previously
+        claimed kratos-layout, withdrawn as unverified)
+        Reference snapshot: local private fork checkout at commit b136184
+        (checked 2026-12-19); not an upstream commit and not an upstream claim
+        Upstream tag/checksum: none verified (not asserted)
+
+The files above may carry a historical file-header notice referencing
+kratos-layout from the local reference snapshot (the idgen headers were updated
+to state the unverified/local-project-code status); the actual upstream
+provenance remains unverified and is treated as local project code
+(归档说明/待后续审计补充).  The MIT
+license text below is reproduced from kratos-layout/LICENSE in the local
+reference snapshot and is retained as attribution for kratos-layout itself:
+
+  MIT License
+
+  Copyright (c) 2020 go-kratos
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy
+  of this software and associated documentation files (the "Software"), to deal
+  in the Software without restriction, including without limitation the rights
+  to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+  copies of the Software, and to permit persons to whom the Software is
+  furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in all
+  copies or substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+  SOFTWARE.
+
+Synchronization policy: the files above are maintained as local project code
+and upstream changes are not automatically synced.  If future evidence confirms
+upstream provenance during a later audit (归档说明/待后续审计补充), record the
+verified upstream commit/tag and sync date in the file header and in this
+NOTICE before claiming it.
+
+2. Direct Go dependencies
+-------------------------
+
+License and copyright information verified from the module LICENSE files in the
+Go module cache; transitive/indirect dependencies are pinned in go.mod/go.sum
+(their licenses are not individually enumerated here; verify from the module
+cache when redistributing a binary).
+
+  - github.com/panjf2000/ants/v2 v2.11.2
+    MIT License; Copyright (c) 2018 Andy Pan
+  - github.com/go-kratos/kratos/v3 v3.0.0
+    MIT License; Copyright (c) 2020 go-kratos
+  - github.com/gin-gonic/gin v1.8.1
+    MIT License; Copyright (c) 2014 Manuel Martínez-Almeida
+  - github.com/gorilla/websocket v1.5.3
+    BSD-3-Clause License; Copyright (c) 2013 The Gorilla WebSocket Authors
+  - github.com/google/uuid v1.6.0
+    BSD-3-Clause License; Copyright (c) 2009,2014 Google Inc.
+  - go.uber.org/goleak v1.3.0
+    MIT License; Copyright (c) 2018 Uber Technologies, Inc.
+    Used only by the internal/goleakutil test helper for targeted goroutine
+    leak checks (VerifyNone); not linked into the production hot path.

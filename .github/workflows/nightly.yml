@@ -1,0 +1,327 @@
+name: Nightly
+
+on:
+  schedule:
+    - cron: '17 18 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  # Verified fixed pseudo-version of golang.org/x/perf/cmd/benchstat
+  # (commit cfbd823f7301350e073dd80fc5355ccea36d18fb, 2025-11-12, module go 1.24.0
+  # compatible with this repo's go.mod Go 1.26.12). Never resolve a floating latest version,
+  # and never add it to go.mod; run via `go run pkg@version`.
+  BENCHSTAT_VERSION: v0.0.0-20251112180420-cfbd823f7301
+
+jobs:
+  nightly:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      WS_PPROF_DIR: artifacts/pprof/nightly
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      # Nightly 时间门禁：固定小基准集 `-count=6` + benchstat（-alpha 0.05）；
+      # sec/op geomean 回归 >10% 失败；allocs/op 任何增加同样失败（与 PR 门禁一致）。
+      # 基线固定产物：testdata/bench/<go-version>-linux-amd64-<commit>.txt（同 runner/同 Go 版本）。
+      - name: Benchmark nightly - benchstat time/allocs gate
+        run: |
+          set -euo pipefail
+          tmpdir=$(mktemp -d)
+          trap 'rm -rf "$tmpdir"' EXIT
+          current="$tmpdir/current.txt"
+          : > "$current"
+
+          run_bench() {
+            local pkg="$1"
+            local pattern="$2"
+            shift 2
+            local log
+            log=$(go test -run '^$' -bench "$pattern" -benchmem -benchtime=1s -count=6 -timeout=15m "$pkg" 2>&1)
+            printf '%s\n' "$log"
+            for name in "$@"; do
+              if ! printf '%s\n' "$log" | grep -Eq "^${name}(-[0-9]+)?[[:space:]]"; then
+                echo "ERROR: benchmark ${name} matched no target in ${pkg}" >&2
+                exit 1
+              fi
+            done
+            printf '%s\n' "$log" >> "$current"
+          }
+
+          run_bench . '^(BenchmarkCheckHeartbeat10000|BenchmarkSpaceSendAll100|BenchmarkMapRangeInto1000)$' \
+            BenchmarkCheckHeartbeat10000 BenchmarkSpaceSendAll100 BenchmarkMapRangeInto1000
+          run_bench ./connect '^BenchmarkClientConnectSendData$' BenchmarkClientConnectSendData
+          run_bench ./internal/pkg/pool '^BenchmarkPoolSubmit$' BenchmarkPoolSubmit
+
+          go_version=$(go env GOVERSION | sed 's/^go//')
+          shopt -s nullglob
+          baselines=(testdata/bench/${go_version}-linux-amd64-*.txt)
+          if [ "${#baselines[@]}" -eq 0 ]; then
+            echo "ERROR: missing fixed baseline artifact testdata/bench/${go_version}-linux-amd64-<commit>.txt" >&2
+            echo "Generate it on ubuntu-latest with the same go.mod Go version and commit it; do not fabricate benchmark values." >&2
+            exit 1
+          fi
+          if [ "${#baselines[@]}" -ne 1 ]; then
+            echo "ERROR: expected exactly one baseline artifact for Go ${go_version}, found: ${baselines[*]}" >&2
+            exit 1
+          fi
+          baseline="${baselines[0]}"
+          echo "Using benchmark baseline: ${baseline}"
+
+          expected="BenchmarkCheckHeartbeat10000 BenchmarkSpaceSendAll100 BenchmarkMapRangeInto1000 BenchmarkClientConnectSendData BenchmarkPoolSubmit"
+          awk -v basefile="$baseline" -v expected="$expected" '
+            BEGIN {
+              n = split(expected, parts, " ")
+              for (i = 1; i <= n; i++) want[parts[i]] = 1
+            }
+            FNR == 1 { curfile = (FILENAME == basefile) ? 0 : 1 }
+            /^Benchmark/ {
+              name = $1
+              sub(/-[0-9]+$/, "", name)
+              alloc = ""
+              for (i = 2; i <= NF; i++) {
+                if ($i == "allocs/op") { alloc = $(i - 1); break }
+              }
+              if (alloc == "") {
+                printf "ERROR: benchmark %s missing allocs/op in %s\n", name, FILENAME > "/dev/stderr"
+                bad = 1
+                next
+              }
+              if (!(name in want)) next
+              if (curfile == 0) base[name] = alloc
+              else {
+                cur[name] = alloc
+                if (!(name in maxcur) || alloc + 0 > maxcur[name] + 0) maxcur[name] = alloc
+              }
+            }
+            END {
+              for (name in want) {
+                if (!(name in base)) {
+                  printf "ERROR: benchmark %s missing from baseline %s\n", name, basefile > "/dev/stderr"
+                  bad = 1
+                }
+                if (!(name in cur)) {
+                  printf "ERROR: benchmark %s missing from current output\n", name > "/dev/stderr"
+                  bad = 1
+                }
+                if ((name in base) && (name in cur)) {
+                  if (maxcur[name] + 0 > base[name] + 0) {
+                    printf "ERROR: allocs/op regression %s: baseline=%s current_max=%s\n", name, base[name], maxcur[name] > "/dev/stderr"
+                    bad = 1
+                  } else {
+                    printf "OK: %s allocs/op baseline=%s current_max=%s\n", name, base[name], maxcur[name]
+                  }
+                }
+              }
+              if (bad) exit 1
+            }
+          ' "$baseline" "$current"
+
+          if [ -z "${BENCHSTAT_VERSION:-}" ] || [ "${BENCHSTAT_VERSION}" = "PINNED_PSEUDO_VERSION" ]; then
+            echo "ERROR: BENCHSTAT_VERSION must be pinned to a verified pseudo-version" >&2
+            exit 1
+          fi
+          benchstat_csv="$tmpdir/benchstat.csv"
+          go run "golang.org/x/perf/cmd/benchstat@${BENCHSTAT_VERSION}" -alpha 0.05 -format csv "$baseline" "$current" > "$benchstat_csv"
+          cat "$benchstat_csv"
+          if ! git diff --quiet -- go.mod go.sum; then
+            echo "ERROR: benchstat invocation modified go.mod/go.sum" >&2
+            git diff -- go.mod go.sum >&2
+            exit 1
+          fi
+
+          awk -F, '
+            function trim(s) { gsub(/^[ \t\r]+|[ \t\r]+$/, "", s); return s }
+            {
+              if (trim($2) == "sec/op" && trim($3) == "CI") { insec = 1; next }
+              if (insec && trim($1) == "geomean") { delta = trim($6); found = 1 }
+              if (insec && found && trim($1) == "") insec = 0
+            }
+            END {
+              if (!found) {
+                print "ERROR: benchstat sec/op geomean row not found" > "/dev/stderr"
+                exit 1
+              }
+              if (delta == "" || delta == "~") {
+                printf "ERROR: benchstat sec/op geomean comparison unavailable: %s\n", delta > "/dev/stderr"
+                exit 1
+              }
+              pct = delta
+              sub(/%$/, "", pct)
+              if (pct !~ /^[+-]?[0-9]+(\.[0-9]+)?$/) {
+                printf "ERROR: cannot parse benchstat sec/op geomean delta %s\n", delta > "/dev/stderr"
+                exit 1
+              }
+              if (pct + 0 > 10.0) {
+                printf "ERROR: benchmark sec/op geomean regression %.2f%% > 10%%\n", pct + 0 > "/dev/stderr"
+                exit 1
+              }
+              printf "OK: benchmark sec/op geomean delta %s (threshold +10%%)\n", delta
+            }
+          ' "$benchstat_csv"
+
+      - name: Fuzz nightly (60s per target)
+        run: |
+          set -euo pipefail
+          root_pkg=$(go list .)
+          mapfile -t packages < <(go list ./...)
+          if [ "${#packages[@]}" -eq 0 ]; then
+            echo "no packages found"
+            exit 1
+          fi
+          root_count=0
+          for pkg in "${packages[@]}"; do
+            list_output=$(go test -list '^Fuzz' "$pkg")
+            mapfile -t targets < <(printf '%s\n' "$list_output" | grep '^Fuzz' || true)
+            if [ "${#targets[@]}" -eq 0 ]; then
+              if [ "$pkg" = "$root_pkg" ]; then
+                echo "no fuzz targets found in root package"
+                exit 1
+              fi
+              echo "==> $pkg: no fuzz targets, skipped"
+              continue
+            fi
+            if [ "$pkg" = "$root_pkg" ]; then
+              root_count="${#targets[@]}"
+            fi
+            for target in "${targets[@]}"; do
+              echo "==> Fuzz nightly - ${pkg} ${target}"
+              go test -run='^$' -fuzz="^${target}\$" -fuzztime=60s -timeout=3m "$pkg"
+            done
+          done
+          if [ "$root_count" -eq 0 ]; then
+            echo "no fuzz targets found in root package"
+            exit 1
+          fi
+
+      - name: Goleak nightly
+        run: |
+          set -euo pipefail
+          echo "==> goleak helper package tests"
+          go test -count=1 -timeout=8m -v ./internal/goleakutil
+          echo "==> targeted leak/goroutine/goleak tests (Test.*(Leak|Goroutine|Goleak))"
+          log=$(go test -count=1 -timeout=8m -v -run 'Test.*(Leak|Goroutine|Goleak)' ./... 2>&1)
+          printf '%s\n' "$log"
+          if ! printf '%s\n' "$log" | grep -Eq '^--- PASS: TestGoleakVerifyNoneClean'; then
+            echo "ERROR: goleakutil targeted leak test did not run or pass" >&2
+            exit 1
+          fi
+          leak_pass_count=$(printf '%s\n' "$log" | grep -Ec '^--- PASS: Test.*(Leak|Goroutine|Goleak)' || true)
+          if [ "$leak_pass_count" -eq 0 ]; then
+            echo "ERROR: targeted leak test pattern matched no passing tests" >&2
+            exit 1
+          fi
+
+      # P2-1 loadtest smoke 门禁：固定小规模 load + ramp（performance 明文 ws、security TLS 小档）。
+      # 固定参数保证 ubuntu-latest 60m timeout 内运行 <1min；使用 -out artifacts/loadtest/nightly-*.json。
+      # 阈值依据（docs/performance/*_2026-12-24.md 与 testdata/bench/config-* 记录）：
+      # - 0 错误 / 认证完整（connected==clients/target 且 auth_ok>=connected）/ 完整率 >=99.9%：
+      #   基线 16 客户端 10s 10k msg/s 与 100→20k 爬坡均为 100% 完整、0 错误；
+      # - SpaceBroadcastQueueFull/Failed=0 及 shadow/budget 异常=0：上述基线记录均为 0；
+      # - goroutine 峰值上界：基线 100 连接档峰值 615、300 档 1815（约 6/连接，
+      #   见 config_profiles_connection_ramp_2026-12-24.md），故 200 连接爬坡给 5000（约 25/连接）、
+      #   8 客户端 load 给 500（基线 16 客户端仅 114–119）；
+      # - RSS 峰值上界：基线每连接约 90–116KB、200 连接约 36MB 含基线进程，给 512MB 保守上界；
+      # - load alloc 上界：基线 16 客户端 10s 约 2.35GB / 98,587 次发送（约 24.9KB/发送），
+      #   本次 8 客户端 3s 2k msg/s（约 6,000 发送）按同比例约 150MB，阈值 512MB 捕获大幅回归。
+      - name: Loadtest nightly smoke - fixed load/ramp gate
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/loadtest
+          rm -f artifacts/loadtest/nightly-*.json artifacts/loadtest/nightly-*.rc
+          tmpdir=$(mktemp -d)
+          trap 'rm -rf "$tmpdir"' EXIT
+
+          # security 配置模板未内置证书：运行期 -cert/-key 注入临时自签证书，不修改示例配置。
+          openssl req -x509 -newkey rsa:2048 -sha256 -nodes -days 1 \
+            -subj "/CN=127.0.0.1" \
+            -addext "subjectAltName=DNS:localhost,IP:127.0.0.1" \
+            -keyout "$tmpdir/key.pem" -out "$tmpdir/cert.pem" >/dev/null 2>&1
+
+          go build -o "$tmpdir/loadtest" ./scripts/loadtest
+
+          run_loadtest() {
+            local rc_file="$1"
+            shift
+            set +e
+            "$tmpdir/loadtest" "$@"
+            local rc=$?
+            set -e
+            printf '%s\n' "$rc" > "$rc_file"
+            return 0
+          }
+
+          run_loadtest artifacts/loadtest/nightly-load-performance.rc \
+            -profile performance -config example/config.performance.json \
+            -mode load -clients 8 -duration 3s -rate 2000 \
+            -broadcast-interval 1s -ramp-workers 8 \
+            -out artifacts/loadtest/nightly-load-performance.json
+          run_loadtest artifacts/loadtest/nightly-ramp-performance.rc \
+            -profile performance -config example/config.performance.json \
+            -mode ramp -stages 50,100,200 -hold 2s \
+            -send-interval 500ms -broadcast-interval 1s -ramp-workers 16 \
+            -out artifacts/loadtest/nightly-ramp-performance.json
+          run_loadtest artifacts/loadtest/nightly-ramp-security.rc \
+            -profile security -config example/config.security.json \
+            -cert "$tmpdir/cert.pem" -key "$tmpdir/key.pem" \
+            -mode ramp -stages 20,40 -hold 2s \
+            -send-interval 500ms -broadcast-interval 1s -ramp-workers 8 \
+            -out artifacts/loadtest/nightly-ramp-security.json
+
+          status=0
+          check() {
+            local rc_file="$1"
+            shift
+            local rc
+            rc=$(cat "$rc_file")
+            if ! python3 .github/scripts/check_loadtest.py --rc "$rc" "$@"; then
+              status=1
+            fi
+          }
+
+          check artifacts/loadtest/nightly-load-performance.rc --kind load \
+            --report artifacts/loadtest/nightly-load-performance.json --label load-performance \
+            --min-completeness 99.9 --max-goroutines-peak 500 --max-total-alloc-kb 524288
+          check artifacts/loadtest/nightly-ramp-performance.rc --kind ramp \
+            --report artifacts/loadtest/nightly-ramp-performance.json --label ramp-performance \
+            --expected-stages 50,100,200 --min-completeness 99.9 \
+            --max-goroutines-peak 5000 --max-rss-peak-kb 524288
+          check artifacts/loadtest/nightly-ramp-security.rc --kind ramp \
+            --report artifacts/loadtest/nightly-ramp-security.json --label ramp-security \
+            --expected-stages 20,40 --min-completeness 99.9 \
+            --max-goroutines-peak 5000 --max-rss-peak-kb 524288
+
+          if [ "$status" -ne 0 ]; then
+            echo "ERROR: loadtest nightly smoke thresholds failed; see artifacts/loadtest/nightly-*.json" >&2
+          fi
+          exit "$status"
+
+      - name: Upload failure loadtest artifacts
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: loadtest-nightly-${{ github.run_attempt }}
+          path: |
+            artifacts/loadtest/nightly-*.json
+            artifacts/loadtest/nightly-*.rc
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Upload failure pprof
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pprof-nightly-${{ github.run_attempt }}
+          path: artifacts/pprof/nightly
+          if-no-files-found: ignore
+          retention-days: 7

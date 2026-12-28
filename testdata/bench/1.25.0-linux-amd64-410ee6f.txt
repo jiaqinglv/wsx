@@ -1,0 +1,49 @@
+# Go go1.25.0 linux/x86_64 commit 410ee6f (+working tree)
+goos: linux
+goarch: amd64
+pkg: github.com/jiaqinglv/wsx
+cpu: Intel(R) N100
+BenchmarkCheckHeartbeat10000-4   	     968	   1260201 ns/op	     169 B/op	       0 allocs/op
+BenchmarkCheckHeartbeat10000-4   	    1030	   1313344 ns/op	     159 B/op	       0 allocs/op
+BenchmarkCheckHeartbeat10000-4   	    1075	   1170476 ns/op	     152 B/op	       0 allocs/op
+BenchmarkCheckHeartbeat10000-4   	    1036	   1169409 ns/op	     158 B/op	       0 allocs/op
+BenchmarkCheckHeartbeat10000-4   	    1030	   1188643 ns/op	     159 B/op	       0 allocs/op
+BenchmarkCheckHeartbeat10000-4   	    1017	   1177749 ns/op	     161 B/op	       0 allocs/op
+BenchmarkMapRangeInto1000-4      	   77389	     16431 ns/op	       0 B/op	       0 allocs/op
+BenchmarkMapRangeInto1000-4      	   75063	     16524 ns/op	       0 B/op	       0 allocs/op
+BenchmarkMapRangeInto1000-4      	   73947	     16124 ns/op	       0 B/op	       0 allocs/op
+BenchmarkMapRangeInto1000-4      	   75046	     16033 ns/op	       0 B/op	       0 allocs/op
+BenchmarkMapRangeInto1000-4      	   77181	     15881 ns/op	       0 B/op	       0 allocs/op
+BenchmarkMapRangeInto1000-4      	   72492	     16064 ns/op	       0 B/op	       0 allocs/op
+BenchmarkSpaceSendAll100-4       	  244123	      4715 ns/op	      16 B/op	       1 allocs/op
+BenchmarkSpaceSendAll100-4       	  255122	      4678 ns/op	      16 B/op	       1 allocs/op
+BenchmarkSpaceSendAll100-4       	  254427	      4743 ns/op	      16 B/op	       1 allocs/op
+BenchmarkSpaceSendAll100-4       	  261825	      4747 ns/op	      16 B/op	       1 allocs/op
+BenchmarkSpaceSendAll100-4       	  255580	      4722 ns/op	      16 B/op	       1 allocs/op
+BenchmarkSpaceSendAll100-4       	  251941	      4607 ns/op	      16 B/op	       1 allocs/op
+PASS
+ok  	github.com/jiaqinglv/wsx	24.077s
+goos: linux
+goarch: amd64
+pkg: github.com/jiaqinglv/wsx/connect
+cpu: Intel(R) N100
+BenchmarkClientConnectSendData-4   	  216516	      6614 ns/op	     680 B/op	       8 allocs/op
+BenchmarkClientConnectSendData-4   	  184171	      6401 ns/op	     680 B/op	       8 allocs/op
+BenchmarkClientConnectSendData-4   	  235743	      6762 ns/op	     680 B/op	       8 allocs/op
+BenchmarkClientConnectSendData-4   	  244003	      6611 ns/op	     680 B/op	       8 allocs/op
+BenchmarkClientConnectSendData-4   	  237648	      6236 ns/op	     679 B/op	       7 allocs/op
+BenchmarkClientConnectSendData-4   	  273957	      6716 ns/op	     680 B/op	       8 allocs/op
+PASS
+ok  	github.com/jiaqinglv/wsx/connect	9.503s
+goos: linux
+goarch: amd64
+pkg: github.com/jiaqinglv/wsx/internal/pkg/pool
+cpu: Intel(R) N100
+BenchmarkPoolSubmit-4   	  119586	      1094 ns/op	     225 B/op	       5 allocs/op
+BenchmarkPoolSubmit-4   	   92230	      1158 ns/op	     227 B/op	       5 allocs/op
+BenchmarkPoolSubmit-4   	  102208	      1110 ns/op	     229 B/op	       5 allocs/op
+BenchmarkPoolSubmit-4   	  101575	      1104 ns/op	     220 B/op	       5 allocs/op
+BenchmarkPoolSubmit-4   	   87812	      1167 ns/op	     210 B/op	       5 allocs/op
+BenchmarkPoolSubmit-4   	  107484	      1168 ns/op	     231 B/op	       5 allocs/op
+PASS
+ok  	github.com/jiaqinglv/wsx/internal/pkg/pool	12.630s

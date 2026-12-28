@@ -1,0 +1,30 @@
+goos: linux
+goarch: amd64
+pkg: github.com/jiaqinglv/wsx
+cpu: Intel(R) N100
+BenchmarkSpaceBroadcastBatchProfile/members_1000/batch_1-4         	      19	  18693418 ns/op	 3273773 B/op	    1330 allocs/op
+BenchmarkSpaceBroadcastBatchProfile/members_1000/batch_1-4         	      18	  19159702 ns/op	 3269185 B/op	    1329 allocs/op
+BenchmarkSpaceBroadcastBatchProfile/members_1000/batch_1-4         	      18	  19066330 ns/op	 3275051 B/op	    1330 allocs/op
+BenchmarkSpaceBroadcastBatchProfile/members_1000/batch_8-4         	      19	  19052031 ns/op	 3273817 B/op	    1330 allocs/op
+BenchmarkSpaceBroadcastBatchProfile/members_1000/batch_8-4         	      16	  18945296 ns/op	 3264780 B/op	    1329 allocs/op
+BenchmarkSpaceBroadcastBatchProfile/members_1000/batch_8-4         	      18	  19690937 ns/op	 3275026 B/op	    1330 allocs/op
+BenchmarkSpaceBroadcastBatchProfile/members_1000/batch_16-4        	      16	  19044675 ns/op	 3277999 B/op	    1330 allocs/op
+BenchmarkSpaceBroadcastBatchProfile/members_1000/batch_16-4        	      18	  20052096 ns/op	 3275028 B/op	    1330 allocs/op
+BenchmarkSpaceBroadcastBatchProfile/members_1000/batch_16-4        	      16	  19558704 ns/op	 3278001 B/op	    1330 allocs/op
+BenchmarkSpaceBroadcastBatchProfile/members_1000/batch_64-4        	      16	  20396456 ns/op	 3277999 B/op	    1330 allocs/op
+BenchmarkSpaceBroadcastBatchProfile/members_1000/batch_64-4        	      18	  19392344 ns/op	 3269186 B/op	    1329 allocs/op
+BenchmarkSpaceBroadcastBatchProfile/members_1000/batch_64-4        	      16	  25178918 ns/op	 3264847 B/op	    1329 allocs/op
+BenchmarkSpaceBroadcastBatchProfile/members_5000/batch_1-4         	       2	 196269966 ns/op	16433884 B/op	    5346 allocs/op
+BenchmarkSpaceBroadcastBatchProfile/members_5000/batch_1-4         	       2	 157070424 ns/op	16434508 B/op	    5349 allocs/op
+BenchmarkSpaceBroadcastBatchProfile/members_5000/batch_1-4         	       2	 153576124 ns/op	16434136 B/op	    5347 allocs/op
+BenchmarkSpaceBroadcastBatchProfile/members_5000/batch_8-4         	       2	 196241536 ns/op	16434256 B/op	    5348 allocs/op
+BenchmarkSpaceBroadcastBatchProfile/members_5000/batch_8-4         	       2	 187907409 ns/op	16433952 B/op	    5347 allocs/op
+BenchmarkSpaceBroadcastBatchProfile/members_5000/batch_8-4         	       2	 163731888 ns/op	16814468 B/op	    5355 allocs/op
+BenchmarkSpaceBroadcastBatchProfile/members_5000/batch_16-4        	       2	 153468022 ns/op	16434244 B/op	    5347 allocs/op
+BenchmarkSpaceBroadcastBatchProfile/members_5000/batch_16-4        	       2	 199978699 ns/op	16814632 B/op	    5357 allocs/op
+BenchmarkSpaceBroadcastBatchProfile/members_5000/batch_16-4        	       2	 168179148 ns/op	16434004 B/op	    5346 allocs/op
+BenchmarkSpaceBroadcastBatchProfile/members_5000/batch_64-4        	       3	 147890184 ns/op	16306498 B/op	    5339 allocs/op
+BenchmarkSpaceBroadcastBatchProfile/members_5000/batch_64-4        	       2	 151739843 ns/op	16434144 B/op	    5347 allocs/op
+BenchmarkSpaceBroadcastBatchProfile/members_5000/batch_64-4        	       2	 165494638 ns/op	16814932 B/op	    5357 allocs/op
+PASS
+ok  	github.com/jiaqinglv/wsx	14.252s

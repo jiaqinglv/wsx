@@ -1,0 +1,28 @@
+File: ws.test
+Build ID: 824513f770e99ad232ac2e64314328df4bc8848a
+Type: alloc_space
+Time: 2026-12-24 06:36:49 CST
+Showing nodes accounting for 541.57MB, 97.75% of 554.05MB total
+Dropped 52 nodes (cum <= 2.77MB)
+Showing top 20 nodes out of 37
+      flat  flat%   sum%        cum   cum%
+  272.21MB 49.13% 49.13%   272.21MB 49.13%  github.com/jiaqinglv/wsx/internal/clientstate.NewOutboxQueue[go.shape.struct { github.com/jiaqinglv/wsx.messageType int; github.com/jiaqinglv/wsx.data []uint8; github.com/jiaqinglv/wsx.localBytes int64; github.com/jiaqinglv/wsx.globalBytes int64; github.com/jiaqinglv/wsx.globalCharged bool; github.com/jiaqinglv/wsx.globalServer *github.com/jiaqinglv/wsx.Server; github.com/jiaqinglv/wsx.budgeted bool; github.com/jiaqinglv/wsx.frame *github.com/jiaqinglv/wsx.frameBudget; github.com/jiaqinglv/wsx.frameClaim uint64; github.com/jiaqinglv/wsx.lease *github.com/jiaqinglv/wsx/internal/clientstate.PayloadLease }] (inline)
+  111.01MB 20.04% 69.17%   111.01MB 20.04%  github.com/jiaqinglv/wsx.(*Client).enqueueQueuedLocked
+      64MB 11.55% 80.72%       64MB 11.55%  github.com/jiaqinglv/wsx/internal/spacemanager.ScopedSpaceKey (inline)
+   40.21MB  7.26% 87.98%    42.21MB  7.62%  github.com/jiaqinglv/wsx/internal/spacemanager.(*Manager).SnapshotSpace
+      21MB  3.79% 91.77%       21MB  3.79%  github.com/jiaqinglv/wsx/internal/spacemanager.sortedStringKeys[go.shape.uint64]
+   15.08MB  2.72% 94.49%    15.08MB  2.72%  github.com/jiaqinglv/wsx/internal/spacemanager.sortedClientIDs
+    8.55MB  1.54% 96.03%     8.55MB  1.54%  github.com/jiaqinglv/wsx/internal/spacemanager.sortedClientSpaceIDs
+    8.51MB  1.54% 97.57%   282.72MB 51.03%  github.com/jiaqinglv/wsx.NewWebSocketClient
+       1MB  0.18% 97.75%   550.07MB 99.28%  github.com/jiaqinglv/wsx.benchmarkSpaceSharedFrameOptIn
+         0     0% 97.75%   140.01MB 25.27%  github.com/jiaqinglv/wsx.(*Client).sendPreparedBinaryForSpaceCombined
+         0     0% 97.75%   140.01MB 25.27%  github.com/jiaqinglv/wsx.(*Client).sendPreparedForSpaceCombined (inline)
+         0     0% 97.75%   140.01MB 25.27%  github.com/jiaqinglv/wsx.(*Client).sendPreparedForSpaceFinal (inline)
+         0     0% 97.75%   140.01MB 25.27%  github.com/jiaqinglv/wsx.(*Client).sendPreparedForSpaceFinalWithLease
+         0     0% 97.75%    32.50MB  5.87%  github.com/jiaqinglv/wsx.(*Client).sendPreparedForSpaceFrame (inline)
+         0     0% 97.75%    32.50MB  5.87%  github.com/jiaqinglv/wsx.(*Client).sendPreparedForSpaceFrameWithLease
+         0     0% 97.75%    48.13MB  8.69%  github.com/jiaqinglv/wsx.(*Space).Join
+         0     0% 97.75%   218.22MB 39.39%  github.com/jiaqinglv/wsx.(*Space).SendAllBytes
+         0     0% 97.75%   174.01MB 31.41%  github.com/jiaqinglv/wsx.(*Space).broadcastMembers (inline)
+         0     0% 97.75%   174.01MB 31.41%  github.com/jiaqinglv/wsx.(*Space).broadcastMembersInto
+         0     0% 97.75%   172.51MB 31.14%  github.com/jiaqinglv/wsx.(*Space).broadcastMembersInto.func1

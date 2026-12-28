@@ -1,0 +1,27 @@
+File: ws.test
+Build ID: b0901d64434a99103704f2eb19c5b7b9f578e3a8
+Type: alloc_space
+Time: 2026-12-24 06:36:56 CST
+Showing nodes accounting for 85.95MB, 97.17% of 88.46MB total
+Showing top 20 nodes out of 77
+      flat  flat%   sum%        cum   cum%
+   19.51MB 22.05% 22.05%    19.51MB 22.05%  encoding/json/jsontext.NewDecoder (inline)
+    8.50MB  9.61% 31.66%     8.50MB  9.61%  encoding/json/v2.JoinOptions (inline)
+    7.50MB  8.48% 40.14%     7.50MB  8.48%  github.com/jiaqinglv/wsx/internal/protocol.CodecV1.DecodeFrame
+    6.50MB  7.35% 47.49%    80.51MB 91.02%  github.com/jiaqinglv/wsx.(*Client).handleMessageWithScope
+       6MB  6.78% 54.27%    45.51MB 51.45%  github.com/jiaqinglv/wsx/internal/protocol.parseEventMessage
+    5.50MB  6.22% 60.49%       11MB 12.44%  github.com/jiaqinglv/wsx/internal/callbackcontrol.(*Controller).doWithStop
+    5.50MB  6.22% 66.71%     5.50MB  6.22%  github.com/jiaqinglv/wsx/internal/safecall.CurrentGoroutineID
+       5MB  5.65% 72.36%        5MB  5.65%  encoding/json/jsontext.(*decoderState).fetch
+       4MB  4.52% 76.88%        4MB  4.52%  github.com/jiaqinglv/wsx/internal/callbackcontrol.(*Sequencer).enqueue
+    3.50MB  3.96% 80.84%     3.50MB  3.96%  bytes.NewReader (inline)
+       3MB  3.39% 84.23%     5.50MB  6.22%  time.NewTimer
+    2.50MB  2.83% 87.06%     2.50MB  2.83%  time.newTimer
+       2MB  2.26% 89.32%    21.51MB 24.31%  encoding/json.NewDecoder
+    1.72MB  1.95% 91.27%     1.72MB  1.95%  runtime/pprof.StartCPUProfile
+    1.50MB  1.70% 92.96%     1.50MB  1.70%  github.com/jiaqinglv/wsx/internal/callbackcontrol.(*Gate).Release
+       1MB  1.13% 94.09%       16MB 18.09%  github.com/jiaqinglv/wsx.(*Client).runInboundCallback
+       1MB  1.13% 95.22%        1MB  1.13%  encoding/json/jsontext.(*stateMachine).pushObject (inline)
+    0.67MB  0.76% 95.98%     0.67MB  0.76%  compress/flate.(*fastGen).addBlock
+    0.53MB   0.6% 96.59%     0.53MB   0.6%  compress/flate.(*compressor).init
+    0.51MB  0.58% 97.17%     0.51MB  0.58%  github.com/jiaqinglv/wsx/internal/clientstate.NewOutboxQueue[go.shape.struct { github.com/jiaqinglv/wsx.messageType int; github.com/jiaqinglv/wsx.data []uint8; github.com/jiaqinglv/wsx.localBytes int64; github.com/jiaqinglv/wsx.globalBytes int64; github.com/jiaqinglv/wsx.globalCharged bool; github.com/jiaqinglv/wsx.globalServer *github.com/jiaqinglv/wsx.Server; github.com/jiaqinglv/wsx.budgeted bool; github.com/jiaqinglv/wsx.frame *github.com/jiaqinglv/wsx.frameBudget; github.com/jiaqinglv/wsx.frameClaim uint64; github.com/jiaqinglv/wsx.lease *github.com/jiaqinglv/wsx/internal/clientstate.PayloadLease }]

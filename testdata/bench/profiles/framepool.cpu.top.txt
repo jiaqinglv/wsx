@@ -1,0 +1,29 @@
+File: framepool.test
+Build ID: 5df7638b86162afede9afc6c9961d7fe8ea35a23
+Type: cpu
+Time: 2026-12-27 15:48:44 CST
+Duration: 8.94s, Total samples = 12.03s (134.53%)
+Showing nodes accounting for 9.53s, 79.22% of 12.03s total
+Dropped 175 nodes (cum <= 0.06s)
+Showing top 20 nodes out of 123
+      flat  flat%   sum%        cum   cum%
+     2.79s 23.19% 23.19%      2.79s 23.19%  runtime.memclrNoHeapPointers
+     1.20s  9.98% 33.17%      1.34s 11.14%  internal/sync.(*Mutex).Unlock (inline)
+     0.85s  7.07% 40.23%         4s 33.25%  github.com/jiaqinglv/wsx/internal/framepool.(*Pool).Put
+     0.62s  5.15% 45.39%      1.65s 13.72%  github.com/jiaqinglv/wsx/internal/framepool.(*Pool).Acquire
+     0.59s  4.90% 50.29%      0.99s  8.23%  runtime.scanblock
+     0.53s  4.41% 54.70%      1.50s 12.47%  runtime.scanObject
+     0.49s  4.07% 58.77%      0.71s  5.90%  runtime.typePointers.next
+     0.42s  3.49% 62.26%      0.42s  3.49%  runtime.procyieldAsm
+     0.36s  2.99% 65.25%      0.36s  2.99%  runtime.futex
+     0.33s  2.74% 68.00%      0.69s  5.74%  internal/sync.(*Mutex).lockSlow
+     0.25s  2.08% 70.07%      0.34s  2.83%  runtime.tryDeferToSpanScan
+     0.21s  1.75% 71.82%      0.35s  2.91%  runtime.scanObjectsSmall
+     0.21s  1.75% 73.57%      0.21s  1.75%  runtime.typePointers.nextFast (inline)
+     0.16s  1.33% 74.90%      0.16s  1.33%  runtime.madvise
+     0.12s     1% 75.89%      0.14s  1.16%  runtime.getempty
+     0.11s  0.91% 76.81%      0.29s  2.41%  runtime.lock2
+     0.10s  0.83% 77.64%      0.19s  1.58%  runtime.findObject
+     0.07s  0.58% 78.22%      0.08s  0.67%  github.com/jiaqinglv/wsx/internal/framepool.writeBenchPayload
+     0.07s  0.58% 78.80%      0.07s  0.58%  runtime.asyncPreempt
+     0.05s  0.42% 79.22%      0.13s  1.08%  runtime.(*spanSet).pop

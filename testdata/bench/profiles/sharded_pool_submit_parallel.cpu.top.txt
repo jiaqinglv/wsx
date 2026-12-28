@@ -1,0 +1,29 @@
+File: pool.test
+Build ID: 1f7a74db39b6fbc8192adad1371bb1de7e36c857
+Type: cpu
+Time: 2026-12-24 06:36:57 CST
+Duration: 1.58s, Total samples = 4300ms (271.94%)
+Showing nodes accounting for 2400ms, 55.81% of 4300ms total
+Dropped 104 nodes (cum <= 21.50ms)
+Showing top 20 nodes out of 132
+      flat  flat%   sum%        cum   cum%
+     260ms  6.05%  6.05%      260ms  6.05%  github.com/panjf2000/ants/v2/pkg/sync.(*spinLock).Lock
+     210ms  4.88% 10.93%      210ms  4.88%  runtime.procyieldAsm
+     200ms  4.65% 15.58%      220ms  5.12%  runtime.casgstatus
+     160ms  3.72% 19.30%      200ms  4.65%  runtime.unlock2
+     140ms  3.26% 22.56%      150ms  3.49%  github.com/jiaqinglv/wsx/internal/pkg/pool.(*taskGuard).run
+     140ms  3.26% 25.81%      220ms  5.12%  runtime.lock2
+     130ms  3.02% 28.84%      130ms  3.02%  github.com/panjf2000/ants/v2/pkg/sync.(*spinLock).Unlock
+     130ms  3.02% 31.86%      390ms  9.07%  internal/sync.(*Mutex).Lock (inline)
+     130ms  3.02% 34.88%      130ms  3.02%  time.runtimeNow
+     110ms  2.56% 37.44%      110ms  2.56%  runtime.nanotime (inline)
+     110ms  2.56% 40.00%      500ms 11.63%  runtime.schedule
+     100ms  2.33% 42.33%      170ms  3.95%  runtime.chanrecv
+      90ms  2.09% 44.42%      360ms  8.37%  runtime.chansend
+      90ms  2.09% 46.51%      270ms  6.28%  runtime.selectgo
+      80ms  1.86% 48.37%       90ms  2.09%  github.com/jiaqinglv/wsx/internal/pkg/pool.(*ShardedPool).shardForNext
+      70ms  1.63% 50.00%     1360ms 31.63%  github.com/panjf2000/ants/v2.(*goWorker).run.func1
+      70ms  1.63% 51.63%      130ms  3.02%  internal/sync.(*Mutex).Unlock (inline)
+      60ms  1.40% 53.02%     1650ms 38.37%  github.com/jiaqinglv/wsx/internal/pkg/pool.(*Pool).submit
+      60ms  1.40% 54.42%      430ms 10.00%  github.com/panjf2000/ants/v2.(*goWorker).inputFunc
+      60ms  1.40% 55.81%       70ms  1.63%  github.com/panjf2000/ants/v2.(*workerStack).detach

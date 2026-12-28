@@ -1,0 +1,29 @@
+File: connect.test
+Build ID: 64d7c8093200452393130842cc2a976d8ab2ebaa
+Type: cpu
+Time: 2026-12-27 15:51:44 CST
+Duration: 1.79s, Total samples = 2.15s (119.98%)
+Showing nodes accounting for 1.57s, 73.02% of 2.15s total
+Dropped 70 nodes (cum <= 0.01s)
+Showing top 20 nodes out of 170
+      flat  flat%   sum%        cum   cum%
+     0.92s 42.79% 42.79%      0.92s 42.79%  internal/runtime/syscall/linux.Syscall6
+     0.11s  5.12% 47.91%      0.13s  6.05%  runtime.lock2
+     0.07s  3.26% 51.16%      0.07s  3.26%  runtime.futex
+     0.06s  2.79% 53.95%      0.06s  2.79%  runtime.nanotime (inline)
+     0.05s  2.33% 56.28%      0.06s  2.79%  runtime.unlock2
+     0.04s  1.86% 58.14%      0.04s  1.86%  sync/atomic.(*Int32).Add (inline)
+     0.03s  1.40% 59.53%      0.03s  1.40%  runtime.(*timer).unlock (inline)
+     0.03s  1.40% 60.93%      0.03s  1.40%  runtime.memclrNoHeapPointers
+     0.03s  1.40% 62.33%      0.03s  1.40%  runtime.procyieldAsm
+     0.03s  1.40% 63.72%      0.15s  6.98%  runtime.selectgo
+     0.02s  0.93% 64.65%      0.05s  2.33%  _.goready.func1
+     0.02s  0.93% 65.58%      0.89s 41.40%  github.com/jiaqinglv/wsx/connect.(*ClientConnect).asyncWorkerLoop
+     0.02s  0.93% 66.51%      0.35s 16.28%  github.com/jiaqinglv/wsx/connect.(*ClientConnect).enqueueAsyncDataContext
+     0.02s  0.93% 67.44%      0.39s 18.14%  github.com/jiaqinglv/wsx/connect.(*ClientConnect).enqueueAsyncDataOwnedContextWithTrigger
+     0.02s  0.93% 68.37%      0.08s  3.72%  github.com/jiaqinglv/wsx/connect.(*sendQueue).grantWaitersLocked
+     0.02s  0.93% 69.30%      0.02s  0.93%  internal/poll.(*fdMutex).rwunlock
+     0.02s  0.93% 70.23%      0.02s  0.93%  runtime.(*spanInlineMarkBits).init
+     0.02s  0.93% 71.16%      0.02s  0.93%  runtime.acquirem (inline)
+     0.02s  0.93% 72.09%      0.02s  0.93%  runtime.casgstatus
+     0.02s  0.93% 73.02%      0.02s  0.93%  runtime.madvise
