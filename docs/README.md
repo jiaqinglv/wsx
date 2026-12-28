@@ -169,7 +169,7 @@
 | [`design_issues_fix_plan_round5.md`](design/design_issues_fix_plan_round5.md) | 第五轮问题修改方案（F1–F9 批次：握手安全边界、协议配置契约、关闭/重连、所有权/异步广播/Space、internal 原语、TLS/代理、门禁工具链、测试稳定性、文档证据） |
 | [`post_v2_release_readiness_2026-12-27.md`](design/post_v2_release_readiness_2026-12-27.md) | v2 发布前本地可落地评估与签核清单（`Server.Task`/`LegacySelfCallDetection`/脱敏解包/lockgraph unresolved/benchstat 基线兼容性评估；生产 shadow、mTLS-SNI 长稳、专项 profile、正式评审签核清单） |
 | [`migration_rollback_review_2026-12-27.md`](design/migration_rollback_review_2026-12-27.md) | v2 迁移/回滚复核清单（汇总 `v2_breaking_changes.md`/`defaultization_evidence.md` §6/`p6_profiling.md` §9/`CHANGELOG.md` 资产；回滚开关、本地核对命令与“本地已核对 vs 正式评审签核待办”清单；不构成批准/签核） |
-| [`release_signoff_preprod_gray_soak_2026-12-28.md`](design/release_signoff_preprod_gray_soak_2026-12-28.md) | 生产前灰度/长稳本地验证记录（本地 shadow ramp、TLS/mTLS/SNI 库级 12/12 race、证书热更新 16 次 soak、回滚 §3 复跑、历史 50k 10m soak r3 已 PASS；当前提交 50k soak 运行中、CI faultinject 修复待新 CI；ubuntu-latest 基线/生产 shadow/部署侧 mTLS-SNI 长稳/正式独立评审仍未完成；与 `release_signoff_v2.1.0.md` §5 对应） |
+| [`release_signoff_preprod_gray_soak_2026-12-28.md`](design/release_signoff_preprod_gray_soak_2026-12-28.md) | 生产前灰度/长稳本地验证记录（本地 shadow ramp、TLS/mTLS/SNI 库级 12/12 race、证书热更新 16 次 soak、回滚 §3 复跑、历史 50k 10m soak r3 已 PASS；当前提交 50k soak 已 PASS（修正 `-server-duration 780s` 重跑）；CI run `52328910217` 9/9 全通过（含 `faultinject`/`leak` 修复）；ubuntu-latest 基线/生产 shadow/部署侧 mTLS-SNI 长稳/正式独立评审仍未完成；与 `release_signoff_v2.1.0.md` §5 对应） |
 
 ### 性能优化（`docs/performance/`）
 

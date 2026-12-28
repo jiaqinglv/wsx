@@ -58,9 +58,9 @@
 - 历史 50k 10 分钟 soak r3：**PASS**（100% echo/广播、`WriteErrors/WriteCloseErrors=0`、RSS 稳定，见 `docs/performance/writer_pool_soak_50k_r3_2026-12-27.md`）；
 - 当前提交 `508eafd` 50k 10 分钟 soak：**PASS**（修正 `-server-duration 780s` 重跑：50,000 连接、echo/广播 100%、错误 0、清理完成，证据与 hash 见 `docs/design/release_signoff_preprod_gray_soak_2026-12-28.md` §3.8；首轮因服务端提前到期判定无效并已如实记录）。
 
-### 5.2 待回填项
+### 5.2 已关闭项
 
-- CI faultinject 根因修复：**已定位并修复根因、随本次提交纳入，新 CI 结果待推送/回填**（尚未在远端跑完，不视为已通过）。
+- CI `faultinject` 死锁与 `leak` 基线竞态已修复；远端 CI run `52328910217`（提交 `b1eb529`/`3c8e200`）全部 9 个 job 通过（含 `faultinject`、`leak`、覆盖率、基准 smoke、漏洞检查）。
 
 ### 5.3 仍未完成 / 剩余外部项
 

@@ -103,6 +103,6 @@ go run scripts/lockgraph/main.go -check -baseline docs/design/lock_graph.json
 | 固定环境 `ubuntu-latest` benchstat 基线来源 | **待办（阻塞正式 signoff）** | 当前 go.mod Go 1.26.12 基线文件为 `testdata/bench/1.26.12-linux-amd64-wsx.txt`（N100 本地基线），结构兼容但非 `ubuntu-latest` 正式环境；`ubuntu-latest` 正式基线仍未完成，需在干净发布 commit 真实重生成（不伪造） |
 | 生产长期 shadow 与 mTLS/SNI 部署侧长稳 | **待办（阻塞正式 signoff）** | 仅有本地短采样/矩阵测试；见 `post_v2_release_readiness_2026-12-27.md` §6 |
 | 剩余风险接受（opt-in 保持关闭、`StopNotifyDropped` 收尾现象、`errors.As` 原文日志约束、writer 池完整 5–10% 慢消费者矩阵/长稳） | **待评审确认/记录豁免** | 相关问题已记录、未掩盖；是否可带风险发布需正式评审明确 |
-| 发布门禁全绿与 `v2.0.0` 标签推送 | **待办（由发布执行者操作）** | 需完整 CI/release gate、`releasecheck`、lockgraph `-check`、覆盖率/泄漏/漏洞/benchstat 与签核通过后再推送；本任务不执行推送/签核 |
+| 发布门禁全绿与 `v2.0.0` 标签推送 | **CI 已全绿；标签推送仍待发布执行者操作** | CI run `52328910217` 9/9 job 通过（含覆盖率/泄漏/漏洞/bench/faultinject），`releasecheck`、lockgraph `-check` 通过；`ubuntu-latest` 正式 benchstat 基线与正式签核仍待办；标签推送由发布执行者操作 |
 
-**结论**：迁移/回滚资产主体齐全，§3 可执行命令已于 2026-12-28 在基线 commit `508eafd` 本地复跑全部通过（§3.3 旧实现代码回滚演练按只读约束未执行，仅基准命令通过；`TestPayloadLeaseFramepoolTerminalPaths` 已补充在 `internal/framepool` 单独通过）；**正式独立评审签核（`release_signoff_v2.1.0.md` 仅记录本地门禁与豁免）、`ubuntu-latest` 正式基线（当前 `1.26.12-linux-amd64-wsx.txt` 仍为 N100 本地基线）、生产 shadow、mTLS/SNI 部署长稳与发布门禁仍为待办，当前不具备正式 release signoff 结论。**
+**结论**：迁移/回滚资产主体齐全，§3 可执行命令已于 2026-12-28 在基线 commit `508eafd` 本地复跑全部通过（§3.3 旧实现代码回滚演练按只读约束未执行，仅基准命令通过；`TestPayloadLeaseFramepoolTerminalPaths` 已补充在 `internal/framepool` 单独通过）；**CI run `52328910217` 已全绿、本地 §3 核对已通过；正式独立评审签核（`release_signoff_v2.1.0.md` 仅记录本地门禁与豁免）、`ubuntu-latest` 正式基线（当前 `1.26.12-linux-amd64-wsx.txt` 仍为 N100 本地基线）、生产 shadow 与 mTLS/SNI 部署长稳仍为待办，当前不具备正式 release signoff 结论。**

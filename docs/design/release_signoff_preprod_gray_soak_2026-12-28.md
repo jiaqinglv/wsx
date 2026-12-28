@@ -1,7 +1,7 @@
 # 生产前灰度与长稳签核记录（2026-12-28）
 
 > 日期：**2026-12-28**。代码基线：`508eafd`（`main` / `origin/main` 当前提交）；模块声明 `go 1.26.12`。
-> 状态：**本地证据汇总 / 待外部签核（非正式签核，不含独立评审）**。本文件如实汇总本轮已完成的本地灰度、TLS 静态与证书热更新长稳、回滚核对、TLS/mTLS/SNI 库测试、CI `faultinject` 根因定位与本地修复验证、以及历史长稳证据，并单独列出仍需在预发/生产、CI 与正式评审中完成的项目。本文件不构成独立评审结论、生产部署验收或 CI 全绿声明，禁止将未完成项伪造成 PASS 或代签。
+> 状态：**本地证据汇总 / 待外部签核（非正式签核，不含独立评审）**。本文件如实汇总本轮已完成的本地灰度、TLS 静态与证书热更新长稳、回滚核对、TLS/mTLS/SNI 库测试、CI `faultinject`/`leak` 修复与远端 CI 全绿（run `52328910217`，9/9 job 通过）、以及历史长稳证据，并单独列出仍需在预发/生产与正式评审中完成的项目。本文件不构成独立评审结论、生产部署验收或正式签核声明，禁止将未完成项伪造成 PASS 或代签。
 > 归档路径：`docs/design/release_signoff_preprod_gray_soak_2026-12-28.md`。
 
 ## 1. 结论
@@ -12,14 +12,14 @@
   - 本地 TLS 证书热更新 soaking：`require_tls=true`、`tls_reload_interval_seconds=5`，共完成 **16 次证书轮换**；driver `50/100` 两档 PASS，echo/广播完整率 100%，错误均为 0；server `auth_ok=100`、`auth_errors=0`、`callback_errors=0`、`bcast_errors=0`，停止方式 `stop_reason=signal`，结束时 `Clients=0 / Spaces=0`。此前一次失败是 loadtest `-server-duration` 在 driver 结束前到期导致服务端提前退出，**不是 TLS 热更新 bug**（`scripts/loadtest/README.md` 已补充说明）。本地 loadtest 运行使用 `GOTOOLCHAIN=go1.26.12`。
   - 回滚核对 §3 全部可执行命令本地复跑通过（报告见 `/tmp/rollback_rerun_report.md`）；`TestPayloadLeaseFramepoolTerminalPaths` 位于 `internal/framepool`，已在该包单独运行通过；§3.3“临时恢复旧实现”的代码回滚演练未执行，仅运行了基准命令。该报告执行环境为本地 `go1.27.5-X:nodwarf5 linux/amd64`。
   - TLS/mTLS/SNI 库级相关 race 测试 **12/12 通过**（`-race -count=1`，含 §6 矩阵 6 项；报告 `/tmp/tls_tests_report.md`），无 DATA RACE。该报告执行环境为本地 `go1.27.5-X:nodwarf5 linux/amd64`。
-  - CI `faultinject`（`ws_faultinject`）根因已定位并完成本地修复验证：`internal/pkg/pool/lock_sample_test.go` 的 `TestPoolLockSampleContentionDeterministicWithFakeClock` 在 `unlock` 前 `close(done)`，导致测试在 `Stats->lock` 路径阻塞死锁；已修复为 `unlock` 后 `close(done)`。本地 `count=500` 压力通过、完整 `ws_faultinject` race 复跑通过；`callback_control_test.go` 增加诊断循环后本地亦通过。**修复已随本次提交纳入、待推送后重跑远端 CI，在新 run 通过前不能写成 CI 已全绿。**
+  - CI `faultinject`（`ws_faultinject`）根因已定位并完成修复：`internal/pkg/pool/lock_sample_test.go` 的 `TestPoolLockSampleContentionDeterministicWithFakeClock` 在 `unlock` 前 `close(done)`，导致测试在 `Stats->lock` 路径阻塞死锁；已修复为 `unlock` 后 `close(done)`。本地 `count=500` 压力通过、完整 `ws_faultinject` race 复跑通过；`callback_control_test.go` 增加诊断循环后本地亦通过。修复随提交 `b1eb529` 推送；**远端 CI run `52328910217` 全部 9 个 job 通过（lint/test-race/coverage/fuzz-smoke/bench-smoke-pr/leak/faultinject/faultinject-stress/vulncheck）**。
+  - CI `leak` 首轮（run `52327699330`，提交 `b1eb529`）暴露既有测试基线竞态：`connect/connection_goroutines_test.go` 的 `TestConnectClientPerConnectionGoroutines` 在前序测试协程尚未完全退出时采样基线，导致期望计数漂移；修复为启动每个子测试前等待 connect 协程计数归零，`-count=100` 压力通过并随提交 `3c8e200` 推送，上述 run `52328910217` 的 `leak` job 已通过。
   - 历史 50k 10 分钟 soak r3（提交 `019f8e5`）证据保留且已 PASS：并发 50,000、10 分钟 hold、pool4，echo 100%、广播 100%、活跃写错误 0、RSS 稳定于 1.07–1.327GiB；该证据属于历史提交，**不是当前 `508eafd` 的重跑结果**。
   - 当前提交 `508eafd` 的 50k 10 分钟 soak 已完成并 PASS（修正 `-server-duration 780s` 的重跑）：50,000 连接、10 分钟 hold、pool4；driver echo 15,007,736/15,007,736=**100%**、广播 30,000,000/30,000,000=**100%**、`echo_errs=bcast_errors=callback_errors=connect_errors=auth_send_errors=0`、关闭 `close_ms=2498`、`goroutines_after=5`、`fds=7`、`server_clients=0/server_spaces=0`；server `duration_ms=780146`、`stop_reason=duration`、`auth_ok=50000`、`auth_errors=0`、`server_echo_errors=0`、`callback_errors=0`、`broadcast_errors=0`、`WriterPoolWriteErrors=0`、`WriterPoolWriteTimeouts=0`、`WriterPoolDrainTimeouts=0`、`WriterPoolForceClosed=0`、`WriterPoolPanics=0`；稳定段 RSS 1.096–1.314GiB、heap 峰值 0.995GiB；结束时 `Clients=0/Spaces=0/StopRemainingClients=0`。首轮运行因 `-server-duration 660s` 早于 driver 结束到期（`stop_reason=duration`，`echo_complete_pct=99.62`、`echo_errs=508469`、`callback_errors=50001`）判定无效，不作为结论。
 - **尚不能得出的结论**：
-  - CI run `52310633935` 除 `faultinject`（`ws_faultinject`）外已通过；`faultinject` 根因已定位并本地修复验证，**修复已提交待推送、远端 CI 尚未重跑关闭**，不能声明 CI 全绿。
   - 固定环境 `ubuntu-latest` benchstat 正式基线仍为缺口；当前 `1.26.12` 基线为 N100 本地 provenance。
   - 正式独立评审、生产/外部部署验证、部署侧 mTLS/SNI 长稳、生产长期 shadow 观察均未完成。
-- **整体判定**：本地证据可支持进入外部验证/正式评审准备阶段；**不具备将本记录作为生产发布最终签核的条件**（正式 signoff 仍未完成）。
+- **整体判定**：本地证据与远端 CI（run `52328910217`，9/9）可支持进入外部验证/正式评审准备阶段；**不具备将本记录作为生产发布最终签核的条件**（正式 signoff 仍未完成）。
 
 | 检查面 | 当前结论 | 证据性质 |
 |---|---|---|
@@ -28,10 +28,10 @@
 | 本地 TLS 证书热更新 soaking（16 次轮换） | PASS | 本地 loopback `wss`，driver 两档，`GOTOOLCHAIN=go1.26.12` |
 | 回滚 §3 本地核对 | PASS（旧实现代码回滚未执行） | 只读测试/门禁复跑，`go1.27.5-X` |
 | TLS/mTLS/SNI 库测试 | PASS（12/12，`-race`） | 本地测试矩阵，不含部署侧长稳，`go1.27.5-X` |
-| CI `faultinject` 根因与本地修复验证 | 本地 PASS（修复已提交待推送，远端 CI 未重跑） | 根因已定位、本地压力/race 通过；修复随本次提交推送后重跑远端 CI |
+| CI `faultinject` 根因修复与远端验证 | PASS（CI run `52328910217`） | 死锁根因已定位并修复（`b1eb529`），本地压力/race 与远端 `faultinject` 均通过 |
 | 50k 10m soak r3 | 历史 PASS（`019f8e5`） | 历史提交、本地 loopback，非当前提交 |
 | 当前 `508eafd` 50k 10m soak | PASS | 本地 loopback，10 分钟 hold，pool4，`GOTOOLCHAIN=go1.26.12`，已归档 hash |
-| CI run `52310633935` | 部分通过，`faultinject` 待远端重跑关闭 | 远端 CI 结果待完成 |
+| CI run `52328910217`（`b1eb529` + `3c8e200`） | 全部门禁通过（9/9） | 远端 GitHub Actions：lint/test-race/coverage/fuzz-smoke/bench-smoke-pr/leak/faultinject/faultinject-stress/vulncheck |
 | 生产外部部署、长期 shadow、mTLS/SNI 长稳、独立评审 | 未完成 | 外部/正式签核缺口 |
 
 ## 2. 基线与证据口径
@@ -44,7 +44,7 @@
   - 正式签核前仍需评审确认上述环境差异及适用范围。
 - 本地证据均为单机 loopback/本地工具链结果，**不是生产网络 RTT、TLS 或 SLA 证据**。
 - 文中 hash 均为 SHA-256，直接内嵌在本文表格中作为持久记录。本轮使用的临时清单（`/tmp/preprod-wsx/shadow.sha256`、`/tmp/preprod-wsx/tls-static.sha256`、`/tmp/preprod-wsx/tls-reload.sha256`）位于 `/tmp`，不随仓库持久化，仅可用于本轮 `sha256sum -c` 交叉核对；正式归档以本文内嵌 hash 为准。
-- `testdata/bench/` 下本轮新增的 shadow 4 个文件、TLS 静态 4 个文件、TLS 热更新 5 个文件（含配置）、当前提交 50k 10m soak 4 个文件当前工作树均为未跟踪（`??`），提交签核文档时需一并 `git add`；`/tmp/rollback_rerun_report.md`、`/tmp/tls_tests_report.md` 为临时本地报告，建议正式归档时复制到仓库证据目录或评审附件。
+- `testdata/bench/` 下本轮新增的 shadow 4 个文件、TLS 静态 4 个文件、TLS 热更新 5 个文件（含配置）、当前提交 50k 10m soak 4 个文件已随提交 `b1eb529` 归档；`/tmp/rollback_rerun_report.md`、`/tmp/tls_tests_report.md` 为临时本地报告，建议正式归档时复制到仓库证据目录或评审附件。
 - **原则**：§4 中所有外部/待办项必须由实际执行产生原始 JSON/TXT/CI 日志与 hash，或由正式评审明确记录豁免；不得填写推测数值、占位 PASS 或伪造签名。
 
 ## 3. 已完成本地项（含证据、hash 与命令）
@@ -225,12 +225,12 @@ go test -race -count=1 -v -run 'TestTLSReloadSlotHelpersAndDefaultOff|TestReload
 
 > 说明：这是本地 loopback 短时 TLS 证书热更新 soaking（最高 100 连接、16 次轮换），不覆盖 mTLS/SNI/部署代理链路、证书过期窗口或重启恢复，也不替代部署侧长稳。
 
-### 3.6 CI `faultinject` 根因定位与本地修复验证
+### 3.6 CI `faultinject` 根因修复与 `leak` 基线竞态修复（远端 CI 已通过）
 
 - 根因：CI run `52310633935` 的 `faultinject`（`ws_faultinject`）中，`internal/pkg/pool/lock_sample_test.go` 的 `TestPoolLockSampleContentionDeterministicWithFakeClock` 在 `unlock` 之前执行 `close(done)`，测试主 goroutine 收到 `done` 后调用 `Stats()` 并在 `Stats->lock` 阻塞，与持锁方形成测试死锁（本地复现超时堆栈已确认）。
 - 修复：调整为先 `p.unlock()` 再 `close(done)`；本地独立运行该测试通过，`-count=500` 压力通过（`/tmp/faultinject_repro/locksample_stress.txt`），完整 `ws_faultinject` race 复跑通过。
 - `callback_control_test.go` 同时增加了诊断循环（记录未稳定时的 `ServerStats`），本地通过。
-- **状态边界**：以上修复与验证均为本地结果，**修复已随本次提交纳入、待推送后重跑远端 CI**；因此在新 run 全部门禁通过前不能写成 CI 已全绿，CI 项仍为未完成（见 §4、§5）。
+- **远端验证**：`b1eb529` 与 `3c8e200` 推送后，CI run `52328910217` 全部 9 个 job 通过；run `52327699330` 的 `leak` 失败已定位为 `TestConnectClientPerConnectionGoroutines` 采样基线竞态并由 `3c8e200` 修复（`count=100` 本地压力通过）。
 
 ### 3.7 历史 50k 10 分钟 soak r3（`019f8e5`，非当前提交）
 
@@ -335,7 +335,7 @@ GOTOOLCHAIN=go1.26.12 go build -o /tmp/loadtest-wsx ./scripts/loadtest
 
 | 项目 | 当前状态 | 缺口/原因 | 所需动作与证据要求 | 对正式签核的阻塞性 |
 |---|---|---|---|---|
-| CI run `52310633935` `faultinject` 与远端 CI | 除 `faultinject` 外已通过；根因已定位并本地修复验证，**修复已提交待推送、远端 CI 尚未重跑** | 远端 CI 尚未全绿；不能以本地结果替代远端 CI | 推送 `lock_sample_test.go` 修复（及 `callback_control_test.go` 诊断改进），重跑并保存通过日志；确认后续 run 全部门禁通过 | **阻塞发布门禁**（待新 run 关闭） |
+| CI run `52328910217` 全门禁 | **已关闭（PASS）**：9/9 job 全部通过（含 `faultinject`/`leak`） | 首轮 `faultinject` 死锁与 `leak` 基线竞态均已修复（`b1eb529`/`3c8e200`） | 已保存通过 run；无需额外动作 | 已关闭（不再阻塞） |
 | 当前提交 `508eafd` 的 50k 10m soak 重跑 | **PASS**（§3.8，已归档 hash） | 已完成修正 run；首轮因 `-server-duration 660s` 提前到期无效 | 无需额外动作；保留证据与 hash，首轮无效说明已记录 | 当前提交长稳结论已关闭（仅本地 loopback 10 分钟） |
 | `ubuntu-latest` 固定环境 benchstat 基线 | 未完成 | 当前 1.26.12 基线为 N100 本地 provenance，非 CI 固定环境 | 在 `ubuntu-latest` + 与 `go.mod` 一致的 Go 版本 + 干净发布提交上真实生成基线并跑通 nightly benchstat/allocs 门禁；保留旧证据，不覆盖伪造 | **阻塞正式 release signoff** |
 | 生产/预发长期 shadow 观察 | 未完成 | 仅有本地约 160s、最高 2000 连接的 loopback shadow ramp | 以生产等价配置运行有界长期流量，归档 `HeartbeatShadowChecks/Mismatches`、`SpaceManagerShadowMismatches`、版本 shadow 指标及失配解释；记录环境/时长/流量/配置 | **阻塞正式 release signoff** |
@@ -357,10 +357,10 @@ GOTOOLCHAIN=go1.26.12 go build -o /tmp/loadtest-wsx ./scripts/loadtest
 | 本地 TLS | TLS 证书热更新 soaking，16 次轮换，`require_tls=true` | [x] | §3.5，driver 两档 PASS，echo/广播 100%；server `auth_ok=100/auth_errors=0/callback_errors=0`，`stop_reason=signal`；此前失败为 `-server-duration` 到期所致，非 TLS 热更新 bug（README 已补充） |
 | 本地回归 | 回滚 §3.1–§3.5 可执行命令复跑 | [x] | §3.2，全部退出码 0；旧实现代码回滚未执行；`go1.27.5-X` |
 | 本地回归 | TLS/mTLS/SNI 库级 race 测试 | [x] | §3.3，12/12 PASS，无 DATA RACE；`go1.27.5-X` |
-| 本地回归 | CI `faultinject` 根因定位与本地修复验证 | [x] | §3.6，根因 `lock_sample_test.go` 死锁，修复后本地 `count=500` 与完整 `ws_faultinject` race 通过；**仅本地，不代表远端 CI 通过** |
+| 本地回归 | CI `faultinject` 根因修复与本地验证 | [x] | §3.6，根因 `lock_sample_test.go` 死锁，修复后本地 `count=500` 与完整 `ws_faultinject` race 通过；远端 run `52328910217` 已通过 |
 | 长稳 | 历史 50k 10m soak r3（`019f8e5`） | [x] | §3.7，历史 PASS；仅 10 分钟，非当前提交 |
 | 长稳 | 当前 `508eafd` 50k 10m soak（修正 `-server-duration 780s` 重跑） | [x] | §3.8，PASS：50,000 连接、echo/广播 100%、错误 0、清理完成；首轮因服务端提前到期无效已记录；证据 4 文件归档并含 hash |
-| CI | CI run `52310633935` 全门禁 | [ ] | `faultinject` 根因已定位、本地修复验证且修复已提交；待推送后重跑远端 CI，**尚未全绿** |
+| CI | CI run `52328910217` 全门禁 | [x] | 9/9 job 全通过（含 `faultinject`、`leak`）；`leak` 首轮基线竞态已由 `3c8e200` 修复 |
 | 基线 | `ubuntu-latest` 固定环境 benchstat 基线 | [ ] | §4；当前 N100 本地 provenance，需 CI 真实生成 |
 | 外部灰度 | 预发/生产长期 shadow 观察与失配解释 | [ ] | §4；本地 160s/2000 连接不替代 |
 | 外部 TLS | 部署侧 mTLS/SNI 长稳与 reload 失败/回滚观测 | [ ] | §4；本地 TLS 静态/热更新 soaking 为 loopback 短时证据，且 loadtest 当前无 mTLS client cert/ClientCAs/SNI 支持 |
@@ -375,7 +375,7 @@ GOTOOLCHAIN=go1.26.12 go build -o /tmp/loadtest-wsx ./scripts/loadtest
 
 - **本地证据边界**：shadow ramp 仅约 160s、最高 2000 连接、loopback；本地 TLS 静态/热更新 soaking 最高 100 连接、每档 25s、loopback，且不覆盖 mTLS/SNI/代理；当前提交 50k soak 为 10 分钟本地 loopback 单次运行（历史 r3 为 `019f8e5` 的 10 分钟本地证据）。这些都不是生产网络、真实 TLS/代理、独立 driver 主机或 SLA 结论。
 - **当前提交长稳范围**：`508eafd` 的 50k 10m soak 已完成并 PASS（§3.8），但仅为本地单机 loopback 10 分钟、单次运行；不构成 30 分钟/1 小时或生产网络长稳结论。
-- **CI 待重跑关闭**：run `52310633935` 的 `faultinject` 根因已定位、本地修复验证并随本次提交提交；在推送并重跑远端 CI 全部门禁通过前，不能声明发布门禁全绿。
+- **CI 已关闭**：run `52328910217` 全部 9 个 job 通过；`faultinject` 死锁与 `leak` 基线竞态均已修复（`b1eb529`/`3c8e200`）。
 - **环境 Provenance 差异**：已如实区分——loadtest 灰度/长稳证据使用 `GOTOOLCHAIN=go1.26.12`，回滚与 TLS 库级测试报告使用本地 `go1.27.5-X`；正式评审需确认该差异对证据适用范围的影响。
 - **TLS 部署验证缺口**：库级测试及本地 TLS 静态/热更新 soaking 通过，不等于部署侧 mTLS/SNI/证书轮换/代理链路长期稳定；loadtest 当前不支持所需 mTLS/SNI 参数。
 - **基线来源风险**：N100 本地产出的 benchstat 基线不能替代 `ubuntu-latest` 固定环境基线；不同机器/工作树差异可能导致不可比 delta。
@@ -405,6 +405,6 @@ GOTOOLCHAIN=go1.26.12 go build -o /tmp/loadtest-wsx ./scripts/loadtest
 |---|---|---|
 | 本地验证汇总（起草） | 2026-12-28（本地验证记录汇总） | 仅汇总本地证据；**不是独立评审** |
 | 独立评审人 | 待填（未完成） | 待评审 §4 外部项与残余风险 |
-| 发布负责人 | 待填（未完成） | 待 CI/外部验证/评审完成后签核 |
+| 发布负责人 | 待填（未完成） | 待外部验证/评审完成后签核 |
 
 > 本记录为 2026-12-28 起草稿。任何对外发布或正式签核前，必须完成 §4 中阻塞项并补充真实证据/hash；禁止伪造独立评审签名、外部观测数据或未执行命令的结果。
