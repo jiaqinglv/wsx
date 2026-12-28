@@ -3,7 +3,7 @@
 > **当前状态（2026-12-24，基线 `87e3c4a`，B16–B23 已完成）**：本规划 B16–B23 已全部完成并提交推送；以下各批“状态（2026-12-24，已完成）”为最终落地记录。当前残余/范围外见 [`remaining_batches_blockers.md`](remaining_batches_blockers.md)，v2 迁移与回滚见 [`v2_breaking_changes.md`](v2_breaking_changes.md)，默认化证据见 [`defaultization_evidence.md`](defaultization_evidence.md)。
 
 - 日期：2026-12-23（2026-12-24 最终文档/状态/基线同步）
-- 当前基线：代码 `522b690`（已提交并推送 origin/main）；B16–B23 实现与文档收尾已通过全量测试/gofmt/vet/releasecheck/lockgraph 门禁
+- 当前基线：代码 `35c88bc`（已提交并推送 origin/main）；B16–B23 实现与文档收尾已通过全量测试/gofmt/vet/releasecheck/lockgraph 门禁
 - 依据：[`remaining_batches_blockers.md`](remaining_batches_blockers.md)、[`v2_breaking_changes.md`](v2_breaking_changes.md)、[`defaultization_evidence.md`](defaultization_evidence.md)、[`unfrozen_plans_replan.md`](unfrozen_plans_replan.md)、[`../performance/remaining_plans_status.md`](../performance/remaining_plans_status.md)
 - 适用范围：继续推进剩余兼容/opt-in 切片、v2 主版本破坏性变更、P7 默认化评审/切换与 P8 收尾。服务端 AUTH ACK/会话恢复、每 IP 限流、严格 `wss` 默认、`Origin` 白名单仍属范围外，不纳入本规划。
 - 核心约束：
