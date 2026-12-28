@@ -9,7 +9,7 @@
 | 路径 | 说明 |
 |---|---|
 | [`README.md`](../README.md) | 项目主文档：配置、API、错误模型、安全默认、测试与 CI 门禁 |
-| [`release_signoff_v2.1.0.md`](design/release_signoff_v2.1.0.md) | v2.1.0 发布签核记录（2026-12-27 直接发布授权、本地门禁结果与已知残余/豁免清单；不伪造外部环境签核） |
+| [`release_signoff_v2.1.0.md`](design/release_signoff_v2.1.0.md) | v2.1.0 发布签核记录（2026-12-27 直接发布授权、本地门禁结果与已知残余/豁免清单；§5 追加生产前灰度/长稳本地验证进展，指向 `release_signoff_preprod_gray_soak_2026-12-28.md`；不伪造外部环境签核） |
 | [`CHANGELOG.md`](../CHANGELOG.md) | 变更日志（当前正式版本 `v2.1.0`（2026-12-27）；`Unreleased` 用于后续版本；Breaking/Added/Fixed/迁移回滚/门禁摘要；B16–B23 与第五轮 F1–F9 修复摘要已同步） |
 | `LICENSE` / `NOTICE` | 许可证与第三方来源/修改声明（NOTICE 已定稿：`internal/pkg/pool`/`internal/pkg/idgen` 按本地项目代码，上游来源无法核实，保留 MIT/版权文本与归档说明） |
 | `go.mod` / `go.sum` | Go 模块与依赖锁定（Go 1.26.12） |
@@ -169,6 +169,7 @@
 | [`design_issues_fix_plan_round5.md`](design/design_issues_fix_plan_round5.md) | 第五轮问题修改方案（F1–F9 批次：握手安全边界、协议配置契约、关闭/重连、所有权/异步广播/Space、internal 原语、TLS/代理、门禁工具链、测试稳定性、文档证据） |
 | [`post_v2_release_readiness_2026-12-27.md`](design/post_v2_release_readiness_2026-12-27.md) | v2 发布前本地可落地评估与签核清单（`Server.Task`/`LegacySelfCallDetection`/脱敏解包/lockgraph unresolved/benchstat 基线兼容性评估；生产 shadow、mTLS-SNI 长稳、专项 profile、正式评审签核清单） |
 | [`migration_rollback_review_2026-12-27.md`](design/migration_rollback_review_2026-12-27.md) | v2 迁移/回滚复核清单（汇总 `v2_breaking_changes.md`/`defaultization_evidence.md` §6/`p6_profiling.md` §9/`CHANGELOG.md` 资产；回滚开关、本地核对命令与“本地已核对 vs 正式评审签核待办”清单；不构成批准/签核） |
+| [`release_signoff_preprod_gray_soak_2026-12-28.md`](design/release_signoff_preprod_gray_soak_2026-12-28.md) | 生产前灰度/长稳本地验证记录（本地 shadow ramp、TLS/mTLS/SNI 库级 12/12 race、证书热更新 16 次 soak、回滚 §3 复跑、历史 50k 10m soak r3 已 PASS；当前提交 50k soak 运行中、CI faultinject 修复待新 CI；ubuntu-latest 基线/生产 shadow/部署侧 mTLS-SNI 长稳/正式独立评审仍未完成；与 `release_signoff_v2.1.0.md` §5 对应） |
 
 ### 性能优化（`docs/performance/`）
 

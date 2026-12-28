@@ -44,3 +44,32 @@
 - `go test -tags ws_faultinject -race -count=1 -timeout=12m -shuffle=on ./...`：通过。
 - `go test -tags ws_faultinject -race -count=3 -timeout=15m -shuffle=on . ./connect ./internal/pkg/pool`：通过（其中 root `-count=3` 经两次竞态测试稳定性修复：`callback_control_test.go`/`round3_core_test.go` 增加失败路径 release cleanup 与槽位归零等待；生产代码未改）。
 - 说明：上述为本机 N100 4 核/Go 1.27.5 本地门禁；`release.yml` 远端 CI 由标签推送触发，若 runner 结果不同需以远端结果为准。
+
+## 5. 生产前灰度/长稳本地验证进展（2026-12-28 后续，追加记录）
+
+本节为发布后追加的生产前灰度/长稳本地验证进展汇总，**不覆盖 §4 既有本地门禁记录**；逐项原始记录见 [`release_signoff_preprod_gray_soak_2026-12-28.md`](release_signoff_preprod_gray_soak_2026-12-28.md)。
+
+### 5.1 本地验证已完成项（PASS）
+
+- 本地 shadow ramp：**PASS**；
+- TLS/mTLS/SNI 库级矩阵：**12/12 竞态测试 PASS**（`-race`）；
+- TLS 静态/重载本地长稳 soak：**PASS**（证书热更新 16 次成功；loadtest `server-duration` 口径问题已定位并排除，非库缺陷）；
+- 回滚 §3 复跑：**PASS**（迁移/回滚本地核对清单见 `docs/design/migration_rollback_review_2026-12-27.md`）；
+- 历史 50k 10 分钟 soak r3：**PASS**（100% echo/广播、`WriteErrors/WriteCloseErrors=0`、RSS 稳定，见 `docs/performance/writer_pool_soak_50k_r3_2026-12-27.md`）；
+- 当前提交 `508eafd` 50k 10 分钟 soak：**PASS**（修正 `-server-duration 780s` 重跑：50,000 连接、echo/广播 100%、错误 0、清理完成，证据与 hash 见 `docs/design/release_signoff_preprod_gray_soak_2026-12-28.md` §3.8；首轮因服务端提前到期判定无效并已如实记录）。
+
+### 5.2 待回填项
+
+- CI faultinject 根因修复：**已定位并修复根因、随本次提交纳入，新 CI 结果待推送/回填**（尚未在远端跑完，不视为已通过）。
+
+### 5.3 仍未完成 / 剩余外部项
+
+以下项仍未完成，**不构成生产签核或独立评审通过**：
+
+- `ubuntu-latest` 固定环境 benchstat 基线；
+- 生产长期 shadow；
+- 部署侧 mTLS/SNI 长稳观测；
+- 正式独立评审（外部 reviewer 签核）；
+- `release.yml` 远端 CI 结果需以远端 runner 实际结果复核。
+
+本节仅如实记录本地验证状态；除上述 PASS 项外，不声称独立评审或外部生产环境签核已完成。

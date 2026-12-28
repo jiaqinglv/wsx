@@ -1,8 +1,8 @@
-# v2 迁移与回滚复核清单（2026-12-27）
+# v2 迁移与回滚复核清单（2026-12-27，2026-12-28 本地复跑更新）
 
-> 状态：**本地复核/核对清单（未签核）**。本文汇总仓库现有迁移/回滚资产、回滚开关与本地核对命令，区分“本地已有验证记录/本轮文档核对”与“仍需正式评审签核”的项。**本文不创建 `release_signoff_v2.0.0.md`，不构成批准或正式签核，也不声明已具备发布条件。**
+> 状态：**本地复核/核对清单（未签核）**。本文汇总仓库现有迁移/回滚资产、回滚开关与本地核对命令，区分“本地已有验证记录/本轮文档核对”与“仍需正式评审签核”的项。**2026-12-28 已在基线 commit `508eafd`（go1.27.5-X:nodwarf5 linux/amd64，Intel N100）本地复跑 §3 全部可执行命令，退出码均为 0、全部通过；其中 §3.3 的旧实现代码回滚演练（临时恢复 `Range` 为 `SnapshotInto(nil)`）按只读约束未执行，仅运行了文档基准命令并通过；§3.4 的 `TestPayloadLeaseFramepoolTerminalPaths` 实际位于 `internal/framepool`（不在根包），已单独运行通过。本文不构成批准或正式签核，也不声明已具备发布条件。** 正式发布签核记录已有 `docs/design/release_signoff_v2.1.0.md`（历史 `v2.0.0` 已由 `v2.1.0` 取代/记录），但其中的外部项（`ubuntu-latest` 正式基线、生产 shadow、mTLS/SNI 部署侧长稳、正式独立评审签核）仍如实为未完成/待办。
 >
-> 基线：代码基线 `18d3db2`；本轮仅做文档交叉核对与命令/链接整理，**未重跑基准或全量测试**。历史本地演练结果引用自 `defaultization_evidence.md` §6、`p6_profiling.md` §9 与 `CHANGELOG.md` 记录，正式评审前建议按 §3 复跑并归档。
+> 基线：代码基线 `508eafd`（2026-12-28 本地复跑）；基准基线见 `testdata/bench/1.26.12-linux-amd64-wsx.txt`（对应 `go.mod` Go 1.26.12，仍为 N100 本地基线，非 `ubuntu-latest` 正式基线）。历史本地演练结果引用自 `defaultization_evidence.md` §6、`p6_profiling.md` §9 与 `CHANGELOG.md` 记录。
 
 ## 1. 现有迁移/回滚资产
 
@@ -12,7 +12,7 @@
 | [`defaultization_evidence.md`](defaultization_evidence.md) §6（兼 §1–§5） | B22 逐项最终结论、默认值、回滚方式、实际演练命令与结果；根包组合回滚演练命令；`Map.Range` 独立回滚演练记录；继续 opt-in 清单与已默认切换项清单 | 2026-12-24 本地记录：根包组合回滚命令通过（`ok github.com/jiaqinglv/wsx 0.047s`），`Map.Range` 回滚演练后恢复测试/基准通过；仍缺 `ubuntu-latest` CI benchstat、生产长期观测与正式评审签核 |
 | [`p6_profiling.md`](../performance/p6_profiling.md) §9（兼 §10） | `Map.Range` 内部有界缓冲复用（`sync.Pool`，上限 16384）实现、前后基准、引用清理/超限丢弃/panic/重入测试、回滚为 `SnapshotInto(nil)` 的操作与演练结果 | 无公开 API/行为/配置变化；可独立 revert；本地短采样非 CI 固定门禁基线 |
 | [`CHANGELOG.md`](../../CHANGELOG.md)（v2.0.0 与 Unreleased） | 当前默认与兼容边界、V2 迁移/回滚要点、第五轮 F1–F9 行为迁移提示、B16–B23 实现与门禁摘要、2026-12-27 优化项（含 writer pool 默认 opt-in、配置变更如 `max_concurrent_on_connect=1024`） | 行为迁移提示需随发布评审同步到使用方；`v2.0.0` 标签推送仍属发布执行者操作 |
-| [`post_v2_release_readiness_2026-12-27.md`](post_v2_release_readiness_2026-12-27.md) §6 | 发布流程可执行签核清单（生产 shadow、mTLS/SNI 长稳、专项 profile、迁移/回滚评审、正式门禁） | 均保持“待办/阻塞正式 signoff”，缺正式评审记录与 `docs/design/release_signoff_v2.0.0.md` |
+| [`post_v2_release_readiness_2026-12-27.md`](post_v2_release_readiness_2026-12-27.md) §6 | 发布流程可执行签核清单（生产 shadow、mTLS/SNI 长稳、专项 profile、迁移/回滚评审、正式门禁） | 均保持“待办/阻塞正式 signoff”；已有 [`release_signoff_v2.1.0.md`](release_signoff_v2.1.0.md) 记录 v2.1.0 本地门禁与豁免（历史 `v2.0.0` 已由 `v2.1.0` 取代/记录），但正式独立评审/外部环境项仍未完成 |
 
 ## 2. 回滚开关与操作面
 
@@ -30,7 +30,7 @@
 
 ## 3. 本地核对清单与命令（建议复跑）
 
-> 以下命令均为只读/本地测试或门禁检查；本轮文档复核未执行基准与全量测试，正式评审前应由评审/发布执行者复跑并记录结果。
+> 以下命令均为只读/本地测试或门禁检查；2026-12-28 已在基线 commit `508eafd` 按只读约束复跑 §3 全部可执行命令，退出码均为 0、全部通过（详见 §4）。其中 §3.3 旧实现临时回退的代码改动演练未执行，仅运行了基准命令并通过。
 
 ### 3.1 默认值与 opt-in 契约
 
@@ -68,12 +68,16 @@ go test -cover ./internal/pkg/concurrentmap
 GOMAXPROCS=4 go test -run '^$' -bench 'BenchmarkMapBufferRange/n=1000/Map.Range$' -benchmem -benchtime=100ms -count=3 ./internal/pkg/concurrentmap
 ```
 
+> 2026-12-28 本地复跑：普通测试、`-race` 与覆盖率（**100.0%**）均通过；基准命令通过（`Map.Range/n=1000` 3 次均 0 allocs/op）。**“临时恢复 `Range` 为 `SnapshotInto(nil)` 旧实现”的代码改动演练按只读约束未执行**，仅运行了上述基准命令，未做新旧实现对比。
+
 ### 3.4 所有权发送/帧池与 TLS opt-in 回滚核对
 
 ```bash
 GIN_MODE=release go test -count=1 -run '^(TestOwnedSendFramePoolBoundedNoEarlyReuse|TestOwnedSendWrappersAndServerSync|TestOwnedPayloadHelpersAndFramePool|TestPayloadLeaseFramepoolTerminalPaths)$' .
 GIN_MODE=release go test -count=1 -run '^(TestTLSReloadKeepsRequireTLSSemantics|TestTLSReloadSlotHelpersAndDefaultOff|TestServerRequireTLSRejectsPlaintextUpgrade)$' .
 ```
+
+> 2026-12-28 本地复跑：根包命令匹配并通过 3 个测试（`TestOwnedPayloadHelpersAndFramePool`、`TestOwnedSendWrappersAndServerSync`、`TestOwnedSendFramePoolBoundedNoEarlyReuse`），TLS 3 个测试通过。**补充：`TestPayloadLeaseFramepoolTerminalPaths` 位于 `internal/framepool`（`lease_integration_test.go`）而非根包，根包模式会静默跳过；已通过 `go test -count=1 -run '^TestPayloadLeaseFramepoolTerminalPaths$' ./internal/framepool` 单独运行并通过。**
 
 ### 3.5 静态与发布门禁
 
@@ -89,16 +93,16 @@ go run scripts/lockgraph/main.go -check -baseline docs/design/lock_graph.json
 
 | 项目 | 当前状态 | 说明 |
 |---|---|---|
-| 迁移/回滚文档资产与链接一致性 | **本地已核对（本轮）** | 已交叉核对 `v2_breaking_changes.md`、`defaultization_evidence.md` §6、`p6_profiling.md` §9、`CHANGELOG.md` 与 `post_v2_release_readiness_2026-12-27.md`；修正过期的 writer pool P3/pool8/慢消费者/关闭类写错误状态与 141/143、旧 HEAD 引用；新增本文并由 `docs/README.md` 索引 |
-| 默认关闭与组合回滚本地演练 | **已有历史本地记录，本轮未重跑** | `defaultization_evidence.md` §6（2026-12-24）记录根包组合回滚命令通过；`p6_profiling.md` §9 记录 `Map.Range` 临时回退旧实现后测试/100% 覆盖/基准对比并恢复通过；writer 池默认关闭/配置契约测试见 `CHANGELOG.md` 2026-12-27 记录。正式评审前按 §3 复跑确认 |
-| `Map.Range` 无行为变化与可独立回退 | **本地已有实现/测试/演练记录** | 公开 API/并发/panic/重入语义不变；`internal/pkg/concurrentmap` 覆盖率 100%、`-race` 通过（历史记录）；无配置开关，回退为代码 revert |
-| Writer 池默认关闭与开关回退 | **本地已有契约/测试记录** | `writer_pool_enabled=false` 默认路径不创建池/worker；配置校验/默认/关闭路径测试存在；全部性能收益与容量证据（P3 50k pool4、pool8 10k/20k、慢消费者 3/3 + 压力 2/2）不等于默认启用批准，仍保持 opt-in |
-| v1 wire/畸形帧/未认证控制帧/TLS 配置回退 | **已有测试与本地记录** | `TestProtocolDefaultE2E`（显式 v1、默认 v2 E2E）、`TestMalformedFramePolicies`、`TestServerRequireTLSRejectsPlaintextUpgrade`、`internal/protocol` 测试在既有记录中通过；本轮仅核对命令/文档 |
+| 迁移/回滚文档资产与链接一致性 | **本地已核对（2026-12-27 文档核对；2026-12-28 复跑通过）** | 已交叉核对 `v2_breaking_changes.md`、`defaultization_evidence.md` §6、`p6_profiling.md` §9、`CHANGELOG.md` 与 `post_v2_release_readiness_2026-12-27.md`；修正过期的 writer pool P3/pool8/慢消费者/关闭类写错误状态与 141/143、旧 HEAD 引用；新增本文并由 `docs/README.md` 索引；2026-12-28 复跑 `releasecheck`/`lockgraph -check` 均 OK |
+| 默认关闭与组合回滚本地演练 | **本地已复跑通过（2026-12-28）** | §3.1（默认契约/根包组合回滚/Writer 池默认关闭/废弃字段）、§3.2（协议 v1/畸形帧/`internal/protocol`/`connect`）、§3.4（所有权发送/帧池与 TLS opt-in）、§3.5（gofmt/vet/diff check/releasecheck/lockgraph）退出码均为 0；§3.3 `Map.Range` 普通测试/`-race`/覆盖率（100.0%）/基准命令通过，但“临时恢复旧实现”代码演练按只读约束未执行；`defaultization_evidence.md` §6 2026-12-24 记录保留作历史参考 |
+| `Map.Range` 无行为变化与可独立回退 | **本地已复跑验证（2026-12-28）** | 公开 API/并发/panic/重入语义不变；`internal/pkg/concurrentmap` 2026-12-28 复跑覆盖率 100.0%、`-race` 通过、基准 0 allocs/op；旧实现回退对比演练未执行（只读约束）；无配置开关，回退为代码 revert |
+| Writer 池默认关闭与开关回退 | **本地已有契约/测试记录（2026-12-28 复跑通过）** | `writer_pool_enabled=false` 默认路径不创建池/worker；配置校验/默认/关闭路径测试存在且 2026-12-28 复跑通过；全部性能收益与容量证据（P3 50k pool4、pool8 10k/20k、慢消费者 3/3 + 压力 2/2）不等于默认启用批准，仍保持 opt-in |
+| v1 wire/畸形帧/未认证控制帧/TLS 配置回退 | **已有测试与本地复跑记录（2026-12-28）** | `TestProtocolDefaultE2E`（显式 v1、默认 v2 E2E）、`TestMalformedFramePolicies`、`TestServerRequireTLSRejectsPlaintextUpgrade`、`internal/protocol` 与 `connect` 全量测试在 2026-12-28 复跑中全部通过 |
 | API 破坏性变更迁移与回退边界 | **文档已明确，评审待确认** | 编译期/行为变更不可同 API 双轨；需评审确认“整体回退 v2 提交或 v1 标签/分支”的发布操作路径与使用方迁移窗口 |
-| 正式迁移/回滚评审记录 | **待办（阻塞正式 signoff）** | 缺评审人/日期/逐项结论与豁免记录；需在 `docs/design/release_signoff_v2.0.0.md` 中签核，本文不代替 |
-| 固定环境 `ubuntu-latest` benchstat 基线来源 | **待办（阻塞正式 signoff）** | 当前 `testdata/bench/1.25.0-linux-amd64-410ee6f.txt` 结构兼容但来源为 N100/旧 commit(+working tree)，需在干净发布 commit 真实重生成（不伪造） |
+| 正式迁移/回滚评审记录 | **待办（正式独立评审仍未完成）** | 已有 [`release_signoff_v2.1.0.md`](release_signoff_v2.1.0.md) 记录 v2.1.0 本地门禁与已知残余/豁免（历史 `v2.0.0` 已由 `v2.1.0` 取代/记录），但缺独立评审人/日期/逐项迁移回滚结论与豁免确认；本文不代替正式评审 |
+| 固定环境 `ubuntu-latest` benchstat 基线来源 | **待办（阻塞正式 signoff）** | 当前 go.mod Go 1.26.12 基线文件为 `testdata/bench/1.26.12-linux-amd64-wsx.txt`（N100 本地基线），结构兼容但非 `ubuntu-latest` 正式环境；`ubuntu-latest` 正式基线仍未完成，需在干净发布 commit 真实重生成（不伪造） |
 | 生产长期 shadow 与 mTLS/SNI 部署侧长稳 | **待办（阻塞正式 signoff）** | 仅有本地短采样/矩阵测试；见 `post_v2_release_readiness_2026-12-27.md` §6 |
 | 剩余风险接受（opt-in 保持关闭、`StopNotifyDropped` 收尾现象、`errors.As` 原文日志约束、writer 池完整 5–10% 慢消费者矩阵/长稳） | **待评审确认/记录豁免** | 相关问题已记录、未掩盖；是否可带风险发布需正式评审明确 |
 | 发布门禁全绿与 `v2.0.0` 标签推送 | **待办（由发布执行者操作）** | 需完整 CI/release gate、`releasecheck`、lockgraph `-check`、覆盖率/泄漏/漏洞/benchstat 与签核通过后再推送；本任务不执行推送/签核 |
 
-**结论**：迁移/回滚资产主体齐全、本地核对清单与回滚命令已汇总并可由评审复跑；**正式评审签核、固定环境基线、生产 shadow、mTLS/SNI 部署长稳与发布门禁仍为待办，当前不具备正式 release signoff 结论。**
+**结论**：迁移/回滚资产主体齐全，§3 可执行命令已于 2026-12-28 在基线 commit `508eafd` 本地复跑全部通过（§3.3 旧实现代码回滚演练按只读约束未执行，仅基准命令通过；`TestPayloadLeaseFramepoolTerminalPaths` 已补充在 `internal/framepool` 单独通过）；**正式独立评审签核（`release_signoff_v2.1.0.md` 仅记录本地门禁与豁免）、`ubuntu-latest` 正式基线（当前 `1.26.12-linux-amd64-wsx.txt` 仍为 N100 本地基线）、生产 shadow、mTLS/SNI 部署长稳与发布门禁仍为待办，当前不具备正式 release signoff 结论。**

@@ -34,7 +34,7 @@ go run ./scripts/loadtest -profile security \
 # 终端 A：只运行服务端与空间广播（固定间隔输出 SERVER_SNAPSHOT，结束时输出 SERVER_FINAL + JSON）
 go run ./scripts/loadtest -role server -profile performance \
   -config example/config.performance.json \
-  -listen 127.0.0.1:18080 -server-duration 15s \
+  -listen 127.0.0.1:18080 -server-duration 60s \
   -stats-interval 1s -broadcast-interval 1s \
   -out /tmp/loadtest-server.json
 
@@ -48,7 +48,7 @@ go run ./scripts/loadtest -role client -profile performance \
 # 安全档位：server/client 均通过 -cert/-key 运行期注入证书（server 用于 TLS 监听，client 用于 RootCAs）
 go run ./scripts/loadtest -role server -profile security \
   -config example/config.security.json -cert /tmp/cert.pem -key /tmp/key.pem \
-  -listen 127.0.0.1:18443 -server-duration 15s -stats-interval 1s
+  -listen 127.0.0.1:18443 -server-duration 60s -stats-interval 1s
 
 go run ./scripts/loadtest -role client -profile security \
   -config example/config.security.json -cert /tmp/cert.pem -key /tmp/key.pem \
@@ -65,12 +65,12 @@ go run ./scripts/loadtest -role client -profile security \
 # writer 池 A/B：同一配置分别以 perconn / pool 运行（不修改配置文件）
 go run ./scripts/loadtest -role server -profile performance \
   -config example/config.performance.json \
-  -listen 127.0.0.1:18080 -server-duration 15s -stats-interval 1s \
+  -listen 127.0.0.1:18080 -server-duration 60s -stats-interval 1s \
   -write-model perconn -write-workers 4 -out /tmp/server-perconn.json
 
 go run ./scripts/loadtest -role server -profile performance \
   -config example/config.performance.json \
-  -listen 127.0.0.1:18080 -server-duration 15s -stats-interval 1s \
+  -listen 127.0.0.1:18080 -server-duration 60s -stats-interval 1s \
   -write-model pool -write-workers 4 -out /tmp/server-pool.json
 
 # 单进程 all 角色 A/B：RAMP_START/CONFIG 行会带 write_model/write_pool_workers 标识
@@ -82,7 +82,7 @@ go run ./scripts/loadtest -profile performance \
 # 慢消费者隔离：10% 连接 stall（停止读取制造真实背压），其余 fast 连接正常压测
 go run ./scripts/loadtest -role server -profile performance \
   -config example/config.performance.json \
-  -listen 127.0.0.1:18080 -server-duration 15s -stats-interval 1s \
+  -listen 127.0.0.1:18080 -server-duration 60s -stats-interval 1s \
   -write-model pool -write-workers 8 -out /tmp/server-pool-slow.json
 
 go run ./scripts/loadtest -role client -profile performance \
@@ -97,7 +97,7 @@ go run ./scripts/loadtest -role client -profile performance \
 
 `-write-model` 为空时不覆盖配置文件中的 `writer_pool_enabled`；`perconn`/`pool` 分别强制关闭/开启 writer 池，`-write-workers` 在 1..64 时覆盖 `writer_pool_workers`（`0` 不覆盖）。`server`/`all` 角色会应用到加载后的 `WSConfig`；`client` 角色也允许设置，但仅用于输出/配置一致性，不改变连接 URL。当前配置仅支持 `writer_pool_enabled`/`writer_pool_workers`，未提供 batch/overflow 参数透传。
 
-`-role server` 默认一直运行直到收到 `SIGINT`/`SIGTERM`，设置 `-server-duration` 可在指定时长后自行退出（`stop_reason=duration`）。服务端会每隔 `-stats-interval` 输出一行 `SERVER_SNAPSHOT` 并在 JSON 的 `server.snapshots` 中保留快照；退出时输出 `SERVER_FINAL`、`# ServerStats selected:` 与完整 JSON。
+`-role server` 默认一直运行直到收到 `SIGINT`/`SIGTERM`，设置 `-server-duration` 可在指定时长后自行退出（`stop_reason=duration`）。**注意：`-server-duration` 从服务端启动即开始计时，必须大于「client 启动延迟 + 全部 stages 的 ramp/auth/settle/hold 总时长」（或保持默认 `0`，driver 结束后用 `SIGINT`/`SIGTERM` 优雅停止）；否则服务端会在 driver 某一档 hold 中优雅停止并关闭全部连接，导致 driver 出现 `echo_errs`/`callback_errors` 且服务端最后快照仍显示 `server_clients>0`（这是服务端到期退出，不是 TLS 证书热更新中断既有连接）。** 服务端会每隔 `-stats-interval` 输出一行 `SERVER_SNAPSHOT` 并在 JSON 的 `server.snapshots` 中保留快照；退出时输出 `SERVER_FINAL`、`# ServerStats selected:` 与完整 JSON。
 
 服务端广播耗时分布（`server_bcast_*`）口径：每次 `broadcastOnce()` 记录一条样本，`-role server` 从启动即开始（含无客户端/idle 期广播与启动期首次广播），`-role all` 则按 load 窗口/ramp 档位在 `resetTraffic()` 时重置、仅统计当前窗口。同步模式 `SendAllSpace` 测提交调用耗时；异步模式 `SendAllSpaceAsync` 从提交前开始计时至 `task.Wait` 返回（含队列等待、worker 派发与入队），若提交失败或 `task.Wait` 超时/返回错误仍记录该次耗时并计入 `bcast_errors`。字段为 `server_bcast_calls`、`server_bcast_p50_us`、`server_bcast_p95_us`、`server_bcast_p99_us`、`server_bcast_max_us`（单位微秒）。`-stats-interval` 快照中的这些值为服务端进程启动以来的累计分布；`SERVER_FINAL`/`server` JSON 汇总为结束时累计值，客户端角色无服务端广播样本，字段为 0。该指标与 driver 端 `broadcast_*`（客户端发送到收到的同机端到端时间）独立，可用于区分服务端 fanout 耗时与 driver 调度/端到端延迟。
 

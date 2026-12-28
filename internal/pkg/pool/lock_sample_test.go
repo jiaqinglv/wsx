@@ -150,8 +150,8 @@ func TestPoolLockSampleContentionDeterministicWithFakeClock(t *testing.T) {
 		done := make(chan struct{})
 		go func() {
 			p.lock()
-			close(done)
 			p.unlock()
+			close(done)
 		}()
 		select {
 		case <-gc.entered:

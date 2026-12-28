@@ -223,10 +223,18 @@ func TestCallbackControlOnHandshakeTimeoutAndClose(t *testing.T) {
 		t.Fatalf("OnHandshake timeout returned too early: %v", elapsed)
 	}
 	<-started
-	waitForCondition(t, 5*time.Second, func() bool {
-		st := srv.Stats()
-		return st.CallbackTimeouts == 1 && st.CallbackResidual == 1 && st.CallbackActive == 1 && st.CallbackAcquired == 1
-	}, "OnHandshake timeout stats did not settle")
+	var lastStats ServerStats
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		lastStats = srv.Stats()
+		if lastStats.CallbackTimeouts == 1 && lastStats.CallbackResidual == 1 && lastStats.CallbackActive == 1 && lastStats.CallbackAcquired == 1 {
+			break
+		}
+		if !time.Now().Before(deadline) {
+			t.Fatalf("OnHandshake timeout stats did not settle: %+v", lastStats)
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
 	releaseFn()
 	waitForCondition(t, 2*time.Second, func() bool {
 		st := srv.Stats()
