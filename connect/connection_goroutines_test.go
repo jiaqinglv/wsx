@@ -77,9 +77,17 @@ func TestConnectClientPerConnectionGoroutines(t *testing.T) {
 		}
 	}
 
+	waitZeroBaseline := func(t *testing.T) map[string]int {
+		t.Helper()
+		waitFor(t, 5*time.Second, func() bool {
+			got := countClientGoroutines()
+			return got["watchContext"] == 0 && got["reciveData"] == 0 && got["Heartbeat"] == 0
+		}, "baseline connect goroutines did not clear")
+		return map[string]int{"watchContext": 0, "reciveData": 0, "Heartbeat": 0}
+	}
 	t.Run("background context skips watchContext", func(t *testing.T) {
 		ts := newTestWSServer(t, nil)
-		base := countClientGoroutines()
+		base := waitZeroBaseline(t)
 		clients := make([]*ClientConnect, 0, clientCount)
 		for i := 0; i < clientCount; i++ {
 			c, err := NewWebSocketClientWithContext(context.Background(), &ClientConfig{
@@ -119,7 +127,7 @@ func TestConnectClientPerConnectionGoroutines(t *testing.T) {
 	runCancelableContextCase := func(t *testing.T, newCtx func() (context.Context, func())) {
 		t.Helper()
 		ts := newTestWSServer(t, nil)
-		base := countClientGoroutines()
+		base := waitZeroBaseline(t)
 		ctx, cancel := newCtx()
 		defer cancel()
 		clients := make([]*ClientConnect, 0, clientCount)
