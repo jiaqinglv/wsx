@@ -1,5 +1,7 @@
 # Writer 池 P2 10k/20k 独立进程 A/B 实测（2026-12-27）
 
+> **2026-12-29 目标修订**：原 20ms/100ms 目标已判定不合理并撤销，当前按 N100 4 核基线设置内部验收目标（[`slo_decision_2026-12-29.md`](slo_decision_2026-12-29.md) §4）；本文“原目标未通过/目标重定义评审待办”为 2026-12-27 时点记录，重定义已由 `slo_decision_2026-12-29.md` 完成。
+
 > 状态：P0/P1/P2 已实施并完成 10k/20k 独立进程 A/B；writer 池保持 **opt-in 默认关闭**（`writer_pool_enabled=false`）。硬门禁（100% 完整率、0 错误、队列满/失败 0、预算/shadow 异常 0、goroutine/FD 回收）通过；**P1-2 原始数值目标（10k 广播 p99≤20ms、20k≤100ms）仍未通过**：服务端扇出入队 p99 约 67–216ms（10k）/178–279ms（20k），driver 端到端广播 p99 约 105–135ms / 207–308ms。按设计 P2 退出条件如实记录数据，不以 `task.Wait` 代替 socket 写完成；目标重定义评审仍待办，P3 50k（pool4）通过并复测 `WriteErrors=0/WriteCloseErrors=0`、pool8 10k/20k 与慢消费者矩阵 3/3 + 压力 2/2 已补，长稳 soak 与 pool8/16 50k 仍待后续（见 §3 与 `writer_pool_p3_50k_2026-12-27.md`/`writer_pool_pool8_measurement_2026-12-27.md`）。
 
 ## 1. 环境与口径

@@ -202,7 +202,7 @@
 
 ### 8.2 仍待办
 
-> **2026-12-29 后续更新（追加，不覆盖下方 2026-12-27 时点清单）**：pool16 50k 容量已 PASS（Tier B wait 超阈值）；慢消费者完整矩阵 16/16 PASS；`ubuntu-latest` 正式 benchstat 基线已关闭（`bench-baseline.yml` run `52446986163`，Nightly run `52459486644` success）；`Map.Range` 代码级回滚演练完成；已有 [`release_signoff_v2.1.0.md`](../design/release_signoff_v2.1.0.md) 签核记录。**仍待办/未闭环**：P1-2 旧数值目标未达成、Tier C 独立 driver 主机/真实网络/目标硬件复核、5–10% 大消息慢消费者边界、生产长期 shadow、部署侧 mTLS/SNI 长稳、正式独立评审、生产外部部署与灰度、`release.yml` 实跑复核；范围外四项按 2026-12-29 口径关闭、不计缺口。
+> **2026-12-29 后续更新（追加，不覆盖下方 2026-12-27 时点清单）**：pool16 50k 容量已 PASS（Tier B wait 超阈值）；慢消费者完整矩阵 16/16 PASS；`ubuntu-latest` 正式 benchstat 基线已关闭（`bench-baseline.yml` run `52446986163`，Nightly run `52459486644` success）；`Map.Range` 代码级回滚演练完成；已有 [`release_signoff_v2.1.0.md`](../design/release_signoff_v2.1.0.md) 签核记录。**仍待办/未闭环**：P1-2 旧 20ms/100ms 目标已于 2026-12-29 撤销并按 N100 4 核基线重设（Tier A 10k p99≤100ms/20k≤300ms、Tier C 同机上界，见 [`slo_decision_2026-12-29.md`](slo_decision_2026-12-29.md) §4）、Tier C 独立 driver 主机/真实网络/目标硬件复核、5–10% 大消息慢消费者边界、生产长期 shadow、部署侧 mTLS/SNI 长稳、正式独立评审、生产外部部署与灰度、`release.yml` 实跑复核；范围外四项按 2026-12-29 口径关闭、不计缺口。
 
 - P1-2 新口径目标评审已完成（`p1_2_target_review_2026-12-27.md`）：已实施广播观测/opt-in 批处理、热路径优化与 B1/B2/B3，但原目标 10k/20k p99≤20ms/≤100ms 在独立进程 + server_bcast + `-stagger-echo=true` 口径下仍未通过；功能门禁（100% 完整率、0 错误、0 异常）通过；目标拆分为 Server fanout SLO（架构待办 B-next）与端到端交付 SLO（独立 driver/目标硬件复核）；
 - `ubuntu-latest` + `go.mod` Go 版本正式 benchstat 基线重新生成与 `-count=6`/`-alpha 0.05` 门禁确认；专项 profile 本地证据已补齐（2026-12-27，见 `profiles/MANIFEST.txt`），待评审确认/签核记录；

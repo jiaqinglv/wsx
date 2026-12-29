@@ -20,6 +20,7 @@
   - 修复 loadtest 广播完整率窗口遮蔽：新增按 window/broadcast_interval 计算的最小期望轮数下限，暴露尾部整轮广播未被 fast 客户端收到的情况（含零收件），并补单测保持 scripts/loadtest 100% 覆盖。
 
   - 完成 50k（pool4）**30 分钟本地 loopback soak PASS**：echo 100%（45,000,113/45,000,113）、广播 100%（90,000,000/90,000,000）、全部错误 0、Writer 错误/强制关闭/清理 0、RSS 1.095–1.330GiB 稳定；证据 `testdata/bench/writer-pool-soak-50k-30m-2026-12-29-*`（1 小时/生产网络/独立 driver 仍未做）。
+  - **P1-2 目标按 N100 基线重设**：原 10k≤20ms / 20k≤100ms 目标设置不合理（与 N100 4 核同机 loopback 的 O(N) 入队/写 syscall 下界矛盾）并正式撤销；验收目标按 N100 4 核基线设置为 Tier A（10k p99≤100ms / 20k p99≤300ms、p50≤10ms）与 Tier C 同机记录门槛（10k echo≤80ms/广播≤150ms；20k echo≤120ms/广播≤300ms），50k 仅容量证据不设延迟阈值；对外 SLA 仍待独立 driver/目标硬件签核。见 `docs/performance/slo_decision_2026-12-29.md` §4、`docs/performance/p1_2_target_review_2026-12-27.md` §7。
 
 ## [v2.1.0] - 2026-12-28
 

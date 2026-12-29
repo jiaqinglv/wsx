@@ -20,7 +20,7 @@
 | 连接爬坡 / 容量 | 100→50,000 连接（独立 server/client 进程）；10k/20k 独立进程复测；50k 上限评估 100→50,000 | 单机 loopback、单次运行；不代表多机/生产网络容量或生产长稳 SLA | [`../performance/performance_config_50k_upper_bound_2026-12-27.md`](../performance/performance_config_50k_upper_bound_2026-12-27.md)、[`../performance/independent_process_observation_2026-12-27.md`](../performance/independent_process_observation_2026-12-27.md) |
 | 50k 长稳（当前提交 `508eafd`） | 50,000 连接、10 分钟 hold（`-server-duration 780s`）；pool4 | **仅 10 分钟本地 loopback 单次运行**；不是 30 分钟/1 小时长稳，不是生产网络或独立 driver 主机结论 | [`release_signoff_preprod_gray_soak_2026-12-28.md`](release_signoff_preprod_gray_soak_2026-12-28.md) §3.8 |
 | 50k 长稳（历史提交 `019f8e5`） | 50,000 连接、10 分钟 hold；pool4 | 历史提交证据保留，**不是当前提交重跑结果**；同样仅 10 分钟本地 loopback | [`../performance/writer_pool_soak_50k_r3_2026-12-27.md`](../performance/writer_pool_soak_50k_r3_2026-12-27.md)、[`release_signoff_preprod_gray_soak_2026-12-28.md`](release_signoff_preprod_gray_soak_2026-12-28.md) §3.7 |
-| **30 分钟本地 / 10 分钟历史** | 2026-12-29 完成 50k/pool4 **30 分钟本地 loopback soak PASS**（echo/广播 100%、0 错误、RSS 1.095–1.330GiB 稳定、清理归零）；历史 50k pool4 10 分钟 soak r3 PASS；历史 30 分钟 soak 曾 OOM（证据保留） | **30 分钟通过不等于 1 小时/生产网络稳定**；1 小时长稳、真实网络/TLS、独立 driver 与目标硬件仍未做；不得以 30m 冒充 1h/生产 SLA | [`writer_pool_soak_50k_30m_2026-12-29.md`](../performance/writer_pool_soak_50k_30m_2026-12-29.md)、[`writer_pool_soak_50k_r3_2026-12-27.md`](../performance/writer_pool_soak_50k_r3_2026-12-27.md)、[`writer_pool_soak_50k_2026-12-27.md`](../performance/writer_pool_soak_50k_2026-12-27.md) |
+| **30 分钟本地 / 1 小时未做** | 2026-12-29 完成 50k/pool4 **30 分钟本地 loopback soak PASS**（echo/广播 100%、0 错误、RSS 1.095–1.330GiB 稳定、清理归零）；历史 50k pool4 10 分钟 soak r3 PASS；历史 30 分钟 soak 曾 OOM（证据保留） | **30 分钟通过不等于 1 小时/生产网络稳定**；1 小时长稳、真实网络/TLS、独立 driver 与目标硬件仍未做；不得以 30m 冒充 1h/生产 SLA | [`writer_pool_soak_50k_30m_2026-12-29.md`](../performance/writer_pool_soak_50k_30m_2026-12-29.md)、[`writer_pool_soak_50k_r3_2026-12-27.md`](../performance/writer_pool_soak_50k_r3_2026-12-27.md)、[`writer_pool_soak_50k_2026-12-27.md`](../performance/writer_pool_soak_50k_2026-12-27.md) |
 | 本地 shadow ramp | `100/300/1000/2000` 四档、每档 hold 30s，约 160s；最高 2000 连接 | 仅本地短时 shadow；不替代生产长期 shadow 观察（心跳 index/shadow、SpaceManager shadow、版本 shadow 均缺生产长期数据） | [`release_signoff_preprod_gray_soak_2026-12-28.md`](release_signoff_preprod_gray_soak_2026-12-28.md) §3.1、[`release_signoff_preprod_gray_soak_2026-12-28.md`](release_signoff_preprod_gray_soak_2026-12-28.md) §4 |
 | 本地 TLS 静态 soaking | 50/100 连接、每档 hold 25s（driver 两档共约 50s）；loopback 自签证书 | 不覆盖 mTLS/SNI/代理/生产 TLS 链路；不是部署侧长稳 | [`release_signoff_preprod_gray_soak_2026-12-28.md`](release_signoff_preprod_gray_soak_2026-12-28.md) §3.4 |
 | 本地 TLS 热更新 soaking | 50/100 连接、每档 25s、证书热更新 16 次；服务端约 65s | 不覆盖证书过期窗口/重启恢复/部署侧 mTLS/SNI；此前失败为 `-server-duration` 到期而非 TLS 缺陷 | [`release_signoff_preprod_gray_soak_2026-12-28.md`](release_signoff_preprod_gray_soak_2026-12-28.md) §3.5/§6.1 |
@@ -45,7 +45,7 @@
 
 ## 4. 非生产 SLA / 非正式签核声明
 
-- **非生产 SLA/SLO**：本地基准、profile、loadtest 与长稳证据不对应任何生产 SLA/SLO；P1-2 原 10k/20k 广播尾延迟数值目标**未通过**，已拆分 SLO 提案并待正式评审（[`../performance/p1_2_target_review_2026-12-27.md`](../performance/p1_2_target_review_2026-12-27.md)、[`release_signoff_v2.1.0.md`](release_signoff_v2.1.0.md) §3）。本地 loopback 无真实网络 RTT、真实部署证书/代理、外部负载与线上流量。
+- **非生产 SLA/SLO**：本地基准、profile、loadtest 与长稳证据不对应任何生产 SLA/SLO；原 P1-2 的 10k/20k 广播尾延迟数值目标（≤20ms/≤100ms）已于 2026-12-29 判定不合理并撤销，当前按 N100 4 核基线设置内部验收目标（Tier A 10k p99≤100ms/20k p99≤300ms+p50≤10ms；Tier C 同机上界 10k echo≤80ms/广播≤150ms、20k echo≤120ms/广播≤300ms），对外 SLA 仍须独立 driver/目标硬件签核（[`../performance/slo_decision_2026-12-29.md`](../performance/slo_decision_2026-12-29.md) §4、[`../performance/p1_2_target_review_2026-12-27.md`](../performance/p1_2_target_review_2026-12-27.md) §7、[`release_signoff_v2.1.0.md`](release_signoff_v2.1.0.md) §3）。本地 loopback 无真实网络 RTT、真实部署证书/代理、外部负载与线上流量。
 - **未完成的外部/正式项**（均不得写成已完成/PASS）：
   - `ubuntu-latest` 固定环境 `benchstat -alpha 0.05` 正式基线（当前 `1.27.5-linux-amd64-wsx.txt` 为 N100 本地 provenance）；
   - 生产长期 shadow（心跳 index/shadow、SpaceManager shadow、版本 shadow）；
@@ -73,7 +73,7 @@
 | 历史 30 分钟 soak 失败（OOM）记录 | [`../performance/writer_pool_soak_50k_2026-12-27.md`](../performance/writer_pool_soak_50k_2026-12-27.md) |
 | 50k 容量上限评估 | [`../performance/performance_config_50k_upper_bound_2026-12-27.md`](../performance/performance_config_50k_upper_bound_2026-12-27.md) |
 | 独立进程观测与容量估算 | [`../performance/independent_process_observation_2026-12-27.md`](../performance/independent_process_observation_2026-12-27.md) |
-| P1-2 目标评审（原目标未通过、SLO 拆分） | [`../performance/p1_2_target_review_2026-12-27.md`](../performance/p1_2_target_review_2026-12-27.md) |
+| P1-2 目标评审与 N100 基线重设（旧 20ms/100ms 已撤销） | [`../performance/p1_2_target_review_2026-12-27.md`](../performance/p1_2_target_review_2026-12-27.md)、[`../performance/slo_decision_2026-12-29.md`](../performance/slo_decision_2026-12-29.md) §4 |
 | 残余/阻塞与版本声明更新 | [`remaining_batches_blockers.md`](remaining_batches_blockers.md)、[`../../CHANGELOG.md`](../../CHANGELOG.md) |
 | 文档总索引 | [`../README.md`](../README.md) |
 

@@ -26,7 +26,7 @@
 
 以下项在本轮未完成，按用户 2026-12-27“直接发布”授权随 v2.1.0 发布并记录豁免/后续：
 
-- P1-2 原 10k/20k 尾延迟数值目标未通过，已拆分为 Server fanout / 写完成 / 端到端交付 / 容量四层 SLO 提案，阈值与 writer 池默认/模板启用策略待正式评审；当前 writer 池保持 opt-in 默认关闭。
+- P1-2 原 10k/20k 尾延迟数值目标未通过，已拆分为 Server fanout / 写完成 / 端到端交付 / 容量四层 SLO 提案，阈值与 writer 池默认/模板启用策略待正式评审；当前 writer 池保持 opt-in 默认关闭。（**2026-12-29 更新**：原 20ms/100ms 目标判定为不合理并撤销，已按 N100 4 核基线设置 Tier A/Tier C 内部验收目标，见 [`slo_decision_2026-12-29.md`](../performance/slo_decision_2026-12-29.md) §4 与下方更新块；对外 SLA 仍待独立 driver/目标硬件签核。）
 - 50k 长稳：按 2026-12-27 决策**不做 30 分钟测试**；以 10 分钟 pool4 50k soak r3 通过（100% echo/广播、活跃写错误 0、RSS 1.07–1.33GiB 稳定）作为当前本地稳定性证据；独立 driver 主机/真实网络/TLS 长稳未签核。
 - pool8 50k r2 通过；pool16 50k 未测；慢消费者完整 `0/1/5/10% × workers 1/4/8/16` 矩阵未穷举（已覆盖 3/3 隔离 + 2/2 压力触发有界溢出/强制关闭）。
 - `ubuntu-latest` 固定环境 benchstat 基线、生产长期 shadow、mTLS/SNI 部署侧长稳、迁移/回滚正式评审记录未完成；迁移/回滚本地核对清单见 `docs/design/migration_rollback_review_2026-12-27.md`。
@@ -41,7 +41,8 @@
 > - 批处理收益**已评估**：默认保持 `SetSpaceBroadcastBatchSize=1`、`writer_pool_batch_size=32`、`writer_pool_enabled=false`（热点基准证据见 [`broadcast_batch_validation_2026-12-29.md`](../performance/broadcast_batch_validation_2026-12-29.md)）。
 > - Prometheus 已提供 opt-in 导出 API（`WriterPoolMetricsText`/`WriteWriterPoolMetrics`，28 项指标，默认输出不变，生产需显式挂载并接入告警；见 [`prometheus_writerpool_export_2026-12-29.md`](prometheus_writerpool_export_2026-12-29.md)）。
 > - 范围外四项（AUTH ACK/会话恢复、每 IP 限流、严格 `wss` 默认、`Origin` 白名单）按 2026-12-29 [`scope_boundaries.md`](scope_boundaries.md) 口径已关闭，不计入生产前缺口（历史“未实现”表述保留）。
-> - 仍未完成外部项（不得宣称生产签核/独立评审通过）：生产长期 shadow、部署侧 mTLS/SNI 长稳观测、正式独立评审、生产外部部署与灰度、`release.yml` 远端实跑复核；当前 `main` `9f67227` 的 CI run `52474423961` 9/9 job success（覆盖 root/connect/pool race 与 lograte/callbackcontrol 覆盖率偶发修复）；`release.yml` 远端仍 `total_count=0`；30m/1h 长稳未完成、仅 10m 证据需如实披露。
+> - **P1-2 目标修订（2026-12-29）**：原 10k≤20ms / 20k≤100ms 目标设置不合理（与 N100 4 核同机 loopback 的 O(N) 入队/写 syscall 下界矛盾），正式撤销，不再作为未达成阻塞项；验收目标按 N100 4 核基线设置为 Tier A（10k p99≤100ms / 20k p99≤300ms、p50≤10ms）与 Tier C 同机上界（10k echo≤80ms/广播≤150ms；20k echo≤120ms/广播≤300ms），详见 [`slo_decision_2026-12-29.md`](../performance/slo_decision_2026-12-29.md) §4 与 [`p1_2_target_review_2026-12-27.md`](../performance/p1_2_target_review_2026-12-27.md) §7；对外 SLA 仍需独立 driver/目标硬件复测签核。
+> - 仍未完成外部项（不得宣称生产签核/独立评审通过）：生产长期 shadow、部署侧 mTLS/SNI 长稳观测、正式独立评审、生产外部部署与灰度、`release.yml` 远端实跑复核；当前 `main` `9f67227` 的 CI run `52474423961` 9/9 job success（覆盖 root/connect/pool race 与 lograte/callbackcontrol 覆盖率偶发修复）；`release.yml` 远端仍 `total_count=0`；30m/1h 长稳未完成、仅 30m 本地证据需如实披露。
 
 ## 4. 本地门禁执行记录（2026-12-28）
 

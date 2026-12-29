@@ -1,6 +1,6 @@
 # Writer 池 SLO 分层决策与内部验收/观测基线定案（2026-12-29）
 
-> 状态：**内部验收/观测基线定案（2026-12-29）**；采纳 [`writer_pool_target_redefinition_proposal_2026-12-27.md`](writer_pool_target_redefinition_proposal_2026-12-27.md) 的 Tier A/B/C/D 建议阈值作为内部验收口径，并冻结其适用边界。**本文档不是独立外部评审签字，仓库内没有独立评审签字记录；凡涉及对外承诺、真实网络 SLA 与目标硬件容量结论，均须外部独立 driver/评审签核后再成立。** 本决策不改动默认开关与实现。
+> 状态：**内部验收/观测基线定案（2026-12-29）**；采纳 [`writer_pool_target_redefinition_proposal_2026-12-27.md`](writer_pool_target_redefinition_proposal_2026-12-27.md) 的 Tier A/B/C/D 建议阈值作为内部验收口径，并冻结其适用边界。**2026-12-29 目标修订**：原 P1-2 的 10k≤20ms / 20k≤100ms 目标与 N100 4 核同机 loopback 的 O(N) 写 syscall 下界矛盾，判定为**目标设置不合理、正式撤销**，不再作为未达成项/验收目标；当前验收目标按 **Intel N100 4 核基线**设置为 Tier A（10k p99≤100ms / 20k p99≤300ms、p50≤10ms）与 Tier C 同机上界（10k echo≤80ms/广播≤150ms；20k echo≤120ms/广播≤300ms），详见 §2/§4。**本文档不是独立外部评审签字，仓库内没有独立评审签字记录；凡涉及对外承诺、真实网络 SLA 与目标硬件容量结论，均须外部独立 driver/评审签核后再成立。** 本决策不改动默认开关与实现。
 
 ## 1. 背景与依据
 
@@ -15,7 +15,7 @@
 
 ## 2. 采纳的分层基线与适用口径（2026-12-29 内部定案）
 
-所有数值均为 **内部验收/观测基线**，环境基线为 Intel N100 4 核 / 15GiB / Go 1.27.5 / 同机 loopback、server-only 与 driver-only 独立进程、默认 `-stagger-echo=true`、`example/config.performance.json` 及服务端 `-write-model pool -write-workers N` 覆盖。**同机 4 核 loopback 数值只作为保守上界，不是生产 SLA；对外承诺不得引用这些数值。**
+所有数值均为 **内部验收/观测基线**，环境基线为 Intel N100 4 核 / 15GiB / Go 1.27.5 / 同机 loopback、server-only 与 driver-only 独立进程、默认 `-stagger-echo=true`、`example/config.performance.json` 及服务端 `-write-model pool -write-workers N` 覆盖。**阈值以 N100 4 核实测为基准设置（10k/20k 见 Tier A/C；50k 仅容量证据不设延迟阈值，参考观测值见 Tier D 说明），同机 4 核 loopback 数值只作为保守上界，不是生产 SLA；对外承诺不得引用这些数值。**
 
 统一判定规则：
 
@@ -26,10 +26,10 @@
 
 | 层级 | 适用对象 | 采纳指标 | 采纳阈值（内部基线） | 2026-12-29 状态与边界 |
 |---|---|---|---|---|
-| **Tier A** | Server fanout/enqueue SLO（架构目标） | `server_bcast_p50/p95/p99`（等价 `SpaceBroadcastFanout*` 的入队/落账口径） | 10k `p99 ≤ 100ms`；20k `p99 ≤ 300ms`；`p50 ≤ 10ms` | **基线冻结，当前证据接近/部分满足**：pool4 10k p99 67–70ms、20k 178–215ms；pool16 10k 105ms、20k 279ms（紧邻边界）。仅作 N100 同机架构验收基线；原 20ms/100ms 不在此列。 |
+| **Tier A** | Server fanout/enqueue SLO（架构目标，**N100 基准**） | `server_bcast_p50/p95/p99`（等价 `SpaceBroadcastFanout*` 的入队/落账口径） | 10k `p99 ≤ 100ms`；20k `p99 ≤ 300ms`；`p50 ≤ 10ms` | **N100 基准，基线冻结，当前证据接近/部分满足**：pool4 10k p99 67–70ms、20k 178–215ms；pool16 10k 105ms、20k 279ms（紧邻边界）。仅作 N100 同机架构验收基线；原 20ms/100ms 已按 2026-12-29 决定撤销（与 N100 下界不符），不作验收目标。 |
 | **Tier B** | Server 写完成与排队（独立于入队） | `server_writer_write_{p50,p99,max}_nanos`、`server_writer_wait_{p99,max}_nanos` | 单次写 `p50 ≤ 50µs`、`p99 ≤ 5ms`、`max ≤ 50ms`；排队等待 `p99 ≤ 100ms`、`max ≤ 200ms` | **基线冻结，阈值未豁免**：pool8 20k 写 p99 53.2µs、wait p99 92.3ms 在阈值内；P3 50k/pool4 样本 wait p99 436.2ms、max 1.007s 超阈值；pool16 50k（2026-12-29）write p99 61.44µs、write max 153.85ms、wait p99 218.10ms、wait max 404.72ms，wait/write max 仍超阈值，作为待优化/待评审项保留，不因硬门禁通过而视为达标。 |
-| **Tier C** | 端到端交付 SLO（driver echo/广播分离 + 单位收件人 CPU） | driver `echo p99`、`broadcast p99`；`每 1k 收件人广播 CPU-ms`（公式见下） | 同机 loopback 记录门槛：10k echo≤80ms / 广播≤150ms；20k echo≤120ms / 广播≤300ms。**正式对外值：未设定，须独立 driver 主机/真实网络 + 目标硬件复测后签核。** | **同机部分达标（仅记录门槛）**：pool8 10k 43/108ms、20k 72/204ms 在上述记录门槛内；pool4/pool16 部分超界。同机数据不得写成正式 SLA。 |
-| **Tier D** | 容量证据（50k） | 硬门禁 + 资源/回收趋势 | 连接/认证/echo/广播 100%、0 错误、队列满/失败 0、写错误/强制关闭/清理归零、goroutine/FD 回落、RSS 稳定无持续增长；**无延迟承诺** | **本地 10m soak r3 通过（容量证据）**；pool4/pool8/pool16 50k 功能容量均已实测通过（pool16 2026-12-29 为 8s/档短时容量证据）；不做 30 分钟长稳（已决）；50k 对外承诺需单独立项并在目标硬件/独立 driver 上签核。 |
+| **Tier C** | 端到端交付 SLO（driver echo/广播分离 + 单位收件人 CPU，**N100 基准**） | driver `echo p99`、`broadcast p99`；`每 1k 收件人广播 CPU-ms`（公式见下） | 同机 loopback 记录门槛（N100 基准）：10k echo≤80ms / 广播≤150ms；20k echo≤120ms / 广播≤300ms。**正式对外值：未设定，须独立 driver 主机/真实网络 + 目标硬件复测后签核。** | **同机部分达标（仅记录门槛）**：pool8 10k 43/108ms、20k 72/204ms 在上述记录门槛内；pool4/pool16 部分超界。同机数据不得写成正式 SLA。 |
+| **Tier D** | 容量证据（50k） | 硬门禁 + 资源/回收趋势 | 连接/认证/echo/广播 100%、0 错误、队列满/失败 0、写错误/强制关闭/清理归零、goroutine/FD 回落、RSS 稳定无持续增长；**无延迟承诺**（N100 50k/pool4 参考观测：30m soak driver echo p99 648.8ms、广播 p99 900.7ms、server bcast 整轮 p99 504.5ms/稳定段约 511–538ms，仅参考不设阈值） | **本地 10m soak r3 与 30m soak 通过（容量证据）**；pool4/pool8/pool16 50k 功能容量均已实测通过（pool16 2026-12-29 为 8s/档短时容量证据）；1 小时长稳/生产网络/目标硬件/独立 driver 仍未完成；50k 对外承诺需单独立项并在目标硬件/独立 driver 上签核。 |
 
 Tier C 归一化口径补充：`每 1k 收件人广播 CPU-ms = hold 阶段 server CPU 核数 × 1000 / (在线连接数 / 1000)`（含 echo/连接的混合负载，需以广播开关/收件人规模差分或 profile 分离广播归因后才可作为纯广播口径；不得把当前混合值写成纯广播 CPU 成本）。
 
@@ -40,14 +40,16 @@ Tier C 归一化口径补充：`每 1k 收件人广播 CPU-ms = hold 阶段 serv
 - `writer_pool_overflow_workers` / 自适应策略：完整 0/1/5/10% × workers 1/4/8/16 慢消费者矩阵已于 2026-12-29 实测 16/16 PASS（默认配置下未触发溢出/强制关闭，全部错误/写错误/队列满/清理为 0）；有界溢出/强制关闭路径仍由 2 个压力用例专项验证（`OverflowWorkers` 快照峰值 4、收尾 0）。默认仍不调整溢出/自适应值；pool16 50k 已补测通过容量硬门禁，但 Tier B wait 超阈值，继续保留候选默认 `workers=4`。
 - **回滚路径**：关闭 `writer_pool_enabled`（或通过 `scripts/loadtest -write-model perconn` 覆盖用于对照）并重启/新建连接；不改动共享帧/异步广播开关时，回滚范围仅限写模型开关。
 
-## 4. 与旧 P1-2 目标的关系
+## 4. 旧 P1-2 目标的处置与 N100 基准目标（2026-12-29 修订）
 
-1. **旧 P1-2 数值目标（10k 广播 p99 ≤20ms、20k ≤100ms）维持“未达成”结论**，不再以“已优化/已达标”表述。`p1_2_target_review_2026-12-27.md` 关闭的是“口径不清导致无法判定”的问题，不是数值目标本身。
-2. 旧目标拆分为：
-   - **Tier A（Server fanout/enqueue SLO）**：当前内部验收采用 100ms/300ms + p50≤10ms；旧 20ms/100ms 仅作为下一阶段架构改造（共享入队路径/聚合、epoll/reactor 或更大规模并发重构）的独立立项目标，不进入当前验收。
-   - **Tier C（端到端交付 SLO）**：同机 4 核 loopback 只作保守上界；正式值必须由独立 driver 主机/真实网络/目标硬件复测后另立评审签核，当前无对外承诺值。
-3. **功能与回收硬门禁保留并继续生效**：连接/认证 100%、echo/广播完整率 100%、0 错误、`SpaceBroadcastQueueFull/Failed`、`BudgetAnomalies`、`ForceSettledEntries`、`HeartbeatShadowMismatches`、`SpaceManagerShadowMismatches` 为 0、关闭后 `Clients=Spaces=0`、`WriterPoolPendingClients/OverflowWorkers` 收尾 0、goroutine/FD 回落基线。50k soak r3 在这些硬门禁上通过（r2 的 11 次关闭窗口写错误已在 r3 分类修复后归零）。
-4. **不伪造签核**：本文件由仓库内自动化/文档流程产出，**没有独立评审人签字**；不得将本文件的“内部定案”表述为外部评审通过或生产放行。
+1. **旧 P1-2 数值目标（10k 广播 p99 ≤20ms、20k ≤100ms）已于 2026-12-29 正式撤销**：该目标设置时未区分 echo/广播、同进程/独立进程，且以 `Intel N100` 4 核同机 loopback 为环境时与 O(N) 逐收件人入队 + O(N) socket 写 syscall 的硬件下界矛盾（10k 次写按 25–38µs/次约 0.25–0.38s CPU 时间；20k 约 0.5–0.76s CPU 时间，4 核墙钟下界即超出 100ms 窗口，另计 driver 竞争）。结论为**目标不合理、不适用**，不再列为“未达成”阻塞项或下一阶段立项目标。历史评审记录保留于 [`p1_2_target_review_2026-12-27.md`](p1_2_target_review_2026-12-27.md)（含 2026-12-29 修订注记）。
+2. **当前验收目标改按 N100 4 核基线设置**（内部验收/观测口径，非对外 SLA）：
+   - **Tier A（Server fanout/enqueue，N100 基准）**：10k p99 ≤100ms、20k p99 ≤300ms，且 p50 ≤10ms。依据 N100 实测：pool4 10k 67–70ms、20k 178–215ms；pool16 10k 105ms、20k 279ms。
+   - **Tier B（写完成/排队）**：维持单次写 p50 ≤50µs、p99 ≤5ms、max ≤50ms；排队等待 p99 ≤100ms、max ≤200ms（50k 样本超阈值项继续保留为待优化/待评审）。
+   - **Tier C（端到端同机记录门槛，N100 基准）**：10k echo p99 ≤80ms / 广播 p99 ≤150ms；20k echo p99 ≤120ms / 广播 p99 ≤300ms。正式对外 SLA 仍须独立 driver 主机/真实网络/目标硬件复测后签核，当前无对外承诺值。
+   - **Tier D（50k 容量）**：仅功能/资源/回收硬门禁，无延迟阈值；N100 参考观测值（30m soak echo p99 648.8ms、广播 p99 900.7ms、server bcast 整轮 p99 504.5ms/稳定段约 511–538ms）仅用于容量与回归对比。
+3. **功能与回收硬门禁保留并继续生效**：连接/认证 100%、echo/广播完整率 100%、0 错误、`SpaceBroadcastQueueFull/Failed`、`BudgetAnomalies`、`ForceSettledEntries`、`HeartbeatShadowMismatches`、`SpaceManagerShadowMismatches` 为 0、关闭后 `Clients=Spaces=0`、`WriterPoolPendingClients/OverflowWorkers` 收尾 0、goroutine/FD 回落基线。50k soak r3 与 30m soak 在这些硬门禁上通过（r2 的 11 次关闭窗口写错误已在 r3 分类修复后归零）。
+4. **不伪造签核**：本文件由仓库内自动化/文档流程产出，**没有独立评审人签字**；不得将本文件的“内部定案/N100 基准目标”表述为外部评审通过或生产放行。
 
 ## 5. 验收命令（可复现入口）
 

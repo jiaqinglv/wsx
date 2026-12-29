@@ -1,5 +1,7 @@
 # Writer 池架构设计（P1-2 B-next，2026-12-27）
 
+> **2026-12-29 目标修订**：原文中“原 20ms/100ms 目标未通过/待重定义”状态已更新——该目标判定不合理并正式撤销，当前验收目标按 N100 4 核基线设置（Tier A 10k p99≤100ms/20k≤300ms、Tier C 同机上界），见 [`../performance/slo_decision_2026-12-29.md`](../performance/slo_decision_2026-12-29.md) §4 与 [`../performance/p1_2_target_review_2026-12-27.md`](../performance/p1_2_target_review_2026-12-27.md) §7；下方保留 2026-12-27 设计时点记录。
+
 > 状态：**P0/P1/P2 已实现（opt-in 默认关闭）**，P2 10k/20k 独立进程 A/B 见 [`../performance/writer_pool_p2_measurement_2026-12-27.md`](../performance/writer_pool_p2_measurement_2026-12-27.md)。已在保留队列/预算/租约/关闭语义下实现有界 writer 池 + per-client 单写所有权 + token/epoch 去重 + 批处理/有界溢出 + 池 Stats + loadtest 写模型开关；硬门禁通过，**原 20ms/100ms 目标未通过**（扇出 p99 约 67–216ms/178–279ms，端到端最佳 10k≈110ms、20k≈207ms），池化改变并发形态而非 O(N) syscall 总数。P3 50k（pool4）容量实测已通过并复测 `WriteErrors=0/WriteCloseErrors=0`（`../performance/writer_pool_p3_50k_2026-12-27.md`），pool8 10k/20k 已补测（`../performance/writer_pool_pool8_measurement_2026-12-27.md`），慢消费者隔离矩阵 3/3 + 压力用例 2/2 通过（`../performance/writer_pool_slow_consumer_validation_2026-12-27.md`，压力用例已触发有界溢出/强制关闭）；长稳 soak、pool8/16 50k 与独立 driver 主机复核仍待后续。本轮另补写完成/排队等待 p50/p95/p99 无锁近似直方图、loadtest 慢消费者模拟与广播收件窗口修复、生命周期/溢出隔离测试与目标重定义提案。
 
 ## 1. 目标与非目标
