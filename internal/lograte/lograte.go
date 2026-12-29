@@ -104,28 +104,17 @@ func allowWindow(last *atomic.Int64, now time.Time, window time.Duration, tolera
 				if uint64(nano)-uint64(cur) < uint64(window) {
 					return false
 				}
-				if last.CompareAndSwap(cur, nano) {
-					return true
+			} else {
+				// nano < cur: either a genuine clock rollback or another goroutine
+				// advanced cur concurrently. Never overwrite cur backwards after a
+				// failed CAS, or for deltas within the jitter tolerance.
+				backward := uint64(cur) - uint64(nano)
+				if casFailed || backward <= tolerance {
+					return false
 				}
-				casFailed = true
-				cur = last.Load()
-				continue
 			}
-			// nano < cur: either a genuine clock rollback or another goroutine
-			// advanced cur concurrently. Never overwrite cur backwards after a
-			// failed CAS, or for deltas within the jitter tolerance.
-			backward := uint64(cur) - uint64(nano)
-			if casFailed || backward <= tolerance {
-				return false
-			}
-			if last.CompareAndSwap(cur, nano) {
-				return true
-			}
-			casFailed = true
-			cur = last.Load()
-			continue
 		}
-		if last.CompareAndSwap(0, nano) {
+		if last.CompareAndSwap(cur, nano) {
 			return true
 		}
 		casFailed = true

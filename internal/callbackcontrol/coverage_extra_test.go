@@ -103,3 +103,58 @@ func TestCoverageWorkerTimerLosesIdleSlot(t *testing.T) {
 		t.Fatal("worker did not exit after nil task")
 	}
 }
+
+func TestCoveragePendingQueueEnqueueAndDequeue(t *testing.T) {
+	c, err := New(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+
+	// 模拟 worker 容量已满且无空闲 worker，enqueueTask 走有界 pending 入队分支。
+	c.poolMu.Lock()
+	c.workers = c.capacity
+	c.poolMu.Unlock()
+
+	tk := acquireTask(c, nil, func() {}, releaseHook{})
+	c.enqueueTask(tk)
+	c.poolMu.Lock()
+	if len(c.pending) != 1 || c.pending[0] != tk {
+		c.poolMu.Unlock()
+		t.Fatalf("pending after enqueue = %+v, want single task", c.pending)
+	}
+	c.poolClosed = true
+	c.poolMu.Unlock()
+
+	// executeTask 会释放一个槽位；预先占用匹配的 Gate 槽位。
+	if err := c.gate.acquire(context.Background(), nil); err != nil {
+		t.Fatal(err)
+	}
+	w := &worker{ctrl: c, tasks: make(chan *task, 1)}
+	done := make(chan struct{})
+	go func() {
+		w.run(nil)
+		close(done)
+	}()
+	select {
+	case err := <-tk.done:
+		if err != nil {
+			t.Fatalf("pending task err = %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("worker did not dequeue pending task")
+	}
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("worker did not exit after poolClosed and pending drained")
+	}
+	c.poolMu.Lock()
+	pending := len(c.pending)
+	workers := c.workers
+	c.poolMu.Unlock()
+	if pending != 0 || workers != 0 {
+		t.Fatalf("after drain pending=%d workers=%d, want 0/0", pending, workers)
+	}
+	recycleTask(tk)
+}
