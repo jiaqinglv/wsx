@@ -66,6 +66,49 @@ func assertNoExtendedMetrics(t *testing.T, st Stats) {
 	}
 }
 
+// waitErrChanAdvancingFakeClock 等待错误结果；准入成功后底层 ants worker 归还
+// 存在瞬态过载窗口，任务可能进入 retry 等待，而注入的 fake clock 不会自动推进。
+// 观察到 RetryWaiting > 0 时推进一个最大退避周期触发重试定时器，避免测试在
+// 并发/race 调度下因重试定时器未触发而超时（该推进发生在准入等待结束后，不影响
+// AdmitWait 指标断言）。
+func waitErrChanAdvancingFakeClock(t *testing.T, ch <-chan error, shard *Pool, fake *clock.Fake, timeout time.Duration, desc string) error {
+	t.Helper()
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	for {
+		select {
+		case err := <-ch:
+			return err
+		default:
+		}
+		shard.mu.Lock()
+		if shard.stateWatch == nil {
+			shard.stateWatch = make(chan struct{})
+		}
+		watch := shard.stateWatch
+		retryWaiting := shard.retryWaiting
+		shard.mu.Unlock()
+		if retryWaiting > 0 {
+			fake.Advance(defaultMaxBackoff)
+			select {
+			case err := <-ch:
+				return err
+			case <-watch:
+			case <-timer.C:
+				t.Fatalf("等待%s超时", desc)
+			}
+			continue
+		}
+		select {
+		case err := <-ch:
+			return err
+		case <-watch:
+		case <-timer.C:
+			t.Fatalf("等待%s超时", desc)
+		}
+	}
+}
+
 func TestPoolExtendedMetricsDisabledNoClockCallsAndZeroStats(t *testing.T) {
 	base := clock.NewFake(time.Unix(10, 0).UTC())
 	cc := &countingClock{Clock: base}
@@ -186,7 +229,7 @@ func TestPoolExtendedMetricsAdmissionWaits(t *testing.T) {
 	waitForWait(done)
 	fake.Advance(5 * time.Millisecond)
 	close(gate)
-	if err := waitErrChan(t, done, time.Second, "successful admission waiter"); err != nil {
+	if err := waitErrChanAdvancingFakeClock(t, done, p, fake, time.Second, "successful admission waiter"); err != nil {
 		t.Fatal(err)
 	}
 	waitConverged()
@@ -198,7 +241,7 @@ func TestPoolExtendedMetricsAdmissionWaits(t *testing.T) {
 	waitForWait(done)
 	fake.Advance(2 * time.Millisecond)
 	close(gate)
-	if err := waitErrChan(t, done, time.Second, "second admission waiter"); err != nil {
+	if err := waitErrChanAdvancingFakeClock(t, done, p, fake, time.Second, "second admission waiter"); err != nil {
 		t.Fatal(err)
 	}
 	waitConverged()
@@ -675,7 +718,7 @@ func TestShardedPoolExtendedMetricsAggregation(t *testing.T) {
 	})
 	fake.Advance(5 * time.Millisecond)
 	close(gate0)
-	if err := waitErrChan(t, done0, time.Second, "shard 0 waiter"); err != nil {
+	if err := waitErrChanAdvancingFakeClock(t, done0, sp.shards[0], fake, time.Second, "shard 0 waiter"); err != nil {
 		t.Fatal(err)
 	}
 	waitState(t, sp.shards[0], time.Second, "shard 0 converged", func() bool {
@@ -689,7 +732,7 @@ func TestShardedPoolExtendedMetricsAggregation(t *testing.T) {
 	})
 	fake.Advance(2 * time.Millisecond)
 	close(gate1)
-	if err := waitErrChan(t, done1, time.Second, "shard 1 waiter"); err != nil {
+	if err := waitErrChanAdvancingFakeClock(t, done1, sp.shards[1], fake, time.Second, "shard 1 waiter"); err != nil {
 		t.Fatal(err)
 	}
 	waitState(t, sp.shards[1], time.Second, "shard 1 converged", func() bool {
