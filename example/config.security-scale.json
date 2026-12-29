@@ -23,9 +23,9 @@
   "auth_timeout_seconds": 30,
   "connect_timeout_seconds": 10,
   "max_connections": 10000,
-  "max_queued_bytes": 67108864,
+  "max_queued_bytes": 2097152,
   "max_total_queued_bytes": 268435456,
-  "slow_consumer_max_drops": 64,
+  "slow_consumer_max_drops": 1,
   "server_clients_shards": 16,
   "space_broadcast_async_enabled": false,
   "event_name_whitelist": [

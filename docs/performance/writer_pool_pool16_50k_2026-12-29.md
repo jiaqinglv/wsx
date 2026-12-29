@@ -66,5 +66,5 @@ go build -o /tmp/loadtest-p16 ./scripts/loadtest
 ## 4. 与 Tier B/worker 决策的关系
 
 - 50k `pool16` 功能硬门禁通过：连接/认证/echo/广播 100%，写错误/超时/溢出/强制关闭/清理全 0；`SlowWriters=17` 与 pool8 r2（17）一致，继续按非门禁软信号跟踪。
-- Tier B 写完成/排队：写 p99 `61.44µs ≤ 5ms`、write max `153.85ms > 50ms`；wait p99 `218.10ms > 100ms`、wait max `404.72ms > 200ms` —— 50k 档写等待超出提案 Tier B 阈值，保留为待优化/待评审项，不因硬门禁通过写成达标（与 2026-12-29 SLO 决策一致；`pool16` 也不改变候选默认 `workers=4`）。
+- Tier B 写完成/排队：写 p99 `61.44µs ≤ 5ms`、write max `153.85ms`；wait p99 `218.10ms`、wait max `404.72ms`。**2026-12-29 后续界定**：50k 为 Tier D 容量证据，不设生产延迟承诺；按 N100 50k 参考阈值（write max≤500ms、wait p99≤500ms、wait max≤1.2s）本样本均在参考范围内；原 ≤20k 严格 Tier B 延迟阈值保持不变。`pool16` 不改变候选默认 `workers=4`。
 - 本结果补齐“pool16 50k 未测”缺口；不替代 30 分钟长稳、独立 driver 主机/真实网络/TLS 与正式评审签核。

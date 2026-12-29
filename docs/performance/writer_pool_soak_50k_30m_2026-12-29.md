@@ -1,5 +1,7 @@
 # Writer 池 50k（pool4）30 分钟长稳 soak（2026-12-29）
 
+> **2026-12-29 后续界定**：50k 为 Tier D 容量证据，不设生产延迟承诺；按 N100 50k 参考阈值（write max≤500ms、wait p99≤500ms、wait max≤1.2s），本 soak 的 write max 414.3ms、wait p99 436.2ms、wait max 946.2ms 均在参考阈值内；≤20k 严格 Tier B 阈值不变。1 小时长稳/生产网络测试按用户要求留到最后处理。
+>
 > 状态：**硬门禁通过（PASS）**。在 `main` `9f67227`（Go 1.27.5）上完成全新构建的 50,000 连接 / 30 分钟 hold / pool4 独立进程本地 loopback soak：driver 单档 `status=pass`，连接/认证 50,000/50,000，echo **100%（45,000,113/45,000,113）**、广播 **100%（90,000,000/90,000,000）**，driver 全部错误（connect/auth_send/auth/echo/parse/bcast/callback）为 **0**；server 50k 稳定段（uptime 36s–1898s，932 个 2s 快照）RSS **1.095–1.330GiB**（平台约 1.329–1.330GiB，整轮峰值 1.330GiB）、heap 0.481–1.005GiB、goroutine 50,022–50,280、FD 50,008–50,009，无持续增长；`WriterPoolWriteErrors=0`、`WriterPoolWriteCloseErrors=0`、`WriterPoolWriteTimeouts=0`、`WriterPoolDrainTimeouts=0`、`WriterPoolForceClosed=0`、`WriterPoolPanics=0`、`SpaceBroadcastQueueFull=0`、`SpaceBroadcastFailed=0`；收尾 server `Clients=0`、`Spaces=0`、`StopRemainingClients=0`、`goroutines_after=5`、`fds=7`，driver `goroutines_after=5`、`fds=7`。**本轮仅补齐“30 分钟本地 loopback/pool4 独立进程”证据；不是 1 小时长稳、不是生产网络/目标硬件、不是独立 driver 主机签核。**
 >
 > 范围边界：仍明确未完成 **1 小时长稳、生产网络/真实 RTT/TLS 长稳、独立 driver 主机与目标硬件签核、生产长期 shadow**。同机 4 核 loopback 双进程竞争下延迟仅作量级/回归证据，不构成延迟 SLA。

@@ -1,5 +1,7 @@
 # 5–10% 大消息慢消费者隔离边界评估（2026-12-29）
 
+> **2026-12-29 后续处置（当前状态）**：三个生产模板（`example/config.performance.json`、`config.security.json`、`config.security-scale.json`）已统一收紧为 `max_queued_bytes=2MiB`、`slow_consumer_max_drops=1`；按新 performance 模板复跑 1MiB/10%/pool4 实测 fast echo/广播 100%（8995/8995、9000/9000，fast p99 1.97s/1.92s）。另测 512KiB 预算可把 10%/pool4/128KiB fast p99 降至约 1.7s，但无法容纳 ~1MiB 单帧；4MiB 预算升至 8.7s。剩余边界：隔离瞬态 fast p99 仍为 1.8–4.7s，且单帧超过队列预算需同步提高 `max_queued_bytes`。详见 §9。
+>
 > 状态：**评估完成（16 组受控实验，串行、独立进程、1000 clients、N100 4 核 loopback）。** 结论：
 > 1. **默认 `example/config.performance.json`（`max_queued_bytes=128MiB`、`slow_consumer_max_drops=128`）下，5%/10% 大消息慢消费者隔离不成立**：慢 echo 128KiB/1MiB 在 50–100 个慢连接下会占满 base+overflow 全部 writer（pool4 共 8 个、pool16 共 20 个），快速 cohort echo 完整率降至 **26.95%–72.38%**，写完成/排队最大耗时接近 `write_timeout=10s`；属于**配置/资源饱和触发**，不是数据竞争或消息损坏。
 > 2. **小队列压力配置（`max_queued_bytes=2MiB`、`slow_consumer_max_drops=1`）下，5%/10% × pool4/pool16 × 128KiB/1MiB 全部 8 组快速 cohort echo/广播完整率 100%**；慢连接在首次入队超预算时被异步隔离（有界 `WriteErrors`/`DrainTimeouts`/`ForceClosed`，全部只对应慢连接），清理零残留。但隔离瞬态期间 fast p99 仍达到 **1.8–4.7s**（完整性 100% ≠ 延迟达标）。
@@ -191,3 +193,17 @@ python3 .github/scripts/run_slow_consumer_matrix.py \
 > **已评估（本地 16 组受控实验，2026-12-29；证据 `testdata/bench/slow-consumer-large-message-2026-12-29-*`）**：默认 performance 配置（128MiB/128 drops）下 5%/10% × pool4/16 × 128KiB/1MiB 全部饱和，fast echo 26.95–72.38%、广播轮次吞吐坍塌（1MiB 10s 仅 2 轮/128KiB 15s 仅 5 轮），写超时 8/20、无 ForceClosed；小队列配置（2MiB/1 drop）下 8/8 组 fast echo/广播 100%、慢连接有界隔离并清理归零，但 fast p99 瞬态 1.8–4.7s。结论：大消息慢消费者需按 payload 收紧 `max_queued_bytes`/`slow_consumer_max_drops`（必要时评估更短写超时/更多溢出 worker），默认配置不得外推隔离成立；延迟 SLO 与生产默认化仍需独立 driver/目标硬件复核。
 
 未解决项可从“待评估”细化为“配置/容量边界待生产化与独立 driver 复核”（见 §6）。
+
+
+## 9. 2026-12-29 后续处置与复测
+
+1. **模板收紧**：`example/config.performance.json`、`example/config.security.json`、`example/config.security-scale.json` 统一修改为 `max_queued_bytes=2097152`（2MiB）、`slow_consumer_max_drops=1`，即本报告 §3 已验证的小队列配置（2MiB/1 drop）；默认 `max_message_size` 与 `max_total_queued_bytes` 等其余字段保持原模板值。若业务单帧超过约 2MiB，需同步提高 `max_queued_bytes`（建议 ≥2× 最大单帧/消息；预算越大隔离越慢）。
+2. **新模板复测（实际文件 `example/config.performance.json`，非临时配置）**：
+   - 1MiB 慢 echo、10% stall、pool4、1000 clients、hold 10s：fast echo 8995/8995 = **100%**，fast broadcast 9000/9000 = **100%**，fast echo p99 **1.97s** / broadcast p99 **1.92s**；慢连接有界隔离（`WriterPoolWriteErrors=100`、`ForceClosed=81`，均为慢连接），server RSS 290MB；严格矩阵门禁因期望隔离计数非零仍为 FAIL（边界语义，不伪造 PASS）。
+3. **预算边界调参实验（10% stall / pool4 / 1000 clients / 128KiB 慢 echo）**：
+   - 2MiB/1 drop（原 smallq 配置）：fast 100%，fast echo p99 **4.63–4.73s**、broadcast p99 **3.9–4.0s**，RSS 402–411MiB。
+   - 512KiB/1 drop：fast 100%，fast echo p99 **1.72–1.73s**、broadcast p99 **0.99–1.00s**，RSS≈130MiB；但 512KiB 预算无法容纳 1MiB 单帧，不能作为通用默认。
+   - 4MiB/1 drop：fast 100%，fast echo p99 **8.74s**、broadcast p99 **7.99s**（128KiB）；1MiB 慢 echo 10s case fast p99 3.97s/3.90s，RSS 714MiB——预算越大隔离越慢。
+   - 写超时 2s 相对 10s 对上述 fast p99 无明显改善；溢出 worker 8 相对默认 4 亦无明显改善（128KiB/512KiB 预算下 fast p99 约 1.72s）。
+4. **证据归档**：本轮模板复测与调参 summary 归档于 `testdata/bench/slow-consumer-large-message-2026-12-29-tuning/`（含 `verify-new-perf-1m-summary.json`、`exp-*-summary.json` 与 `matrix-newperf-summary.json`，`sha256.txt` 清单）。
+5. **结论更新**：默认生产模板现已具备大消息慢消费者有界隔离（fast 完整率 100%，慢连接有界关闭并清理归零）；隔离瞬态 fast p99 1.8–4.7s 仍显著高于 Tier C 同机门槛，属于当前 worker 阻塞模型的容量边界（需独立 driver/目标硬件复核或后续架构优化），不再属于“默认配置隔离不成立”的阻塞项。16 组 64B 慢消费者矩阵已在新模板下回归验证：**16/16 PASS**（`r00/r01/r05/r10 × workers 1/4/8/16`，10k 连接、5s hold；summary 归档 `testdata/bench/slow-consumer-large-message-2026-12-29-tuning/matrix-newperf-summary.json`）。
