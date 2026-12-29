@@ -840,8 +840,8 @@ func TestFinalizeTrafficSnapshotMinRounds(t *testing.T) {
 	// connected=2, no slow consumer => fast=2; window 5s / interval 1s => minRounds=5.
 	var snap trafficSnapshot
 	e.finalizeTrafficSnapshot(&snap, 2, 5*time.Second, time.Second)
-	if snap.bcastRecv != 4 || snap.bcastExpected != 10 {
-		t.Fatalf("finalize minRounds recv/expected=%d/%d, want 4/10", snap.bcastRecv, snap.bcastExpected)
+	if snap.bcastRecv != 4 || snap.bcastExpected != 8 {
+		t.Fatalf("finalize minRounds recv/expected=%d/%d, want 4/8", snap.bcastRecv, snap.bcastExpected)
 	}
 	// window/interval invalid => minRounds=0; rounds observed 2 => expected 4.
 	var snap2 trafficSnapshot

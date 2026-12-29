@@ -1492,7 +1492,11 @@ func (e *env) finalizeTrafficSnapshot(snap *trafficSnapshot, connected int, wind
 	fast := e.fastConnectedCount(connected)
 	var minRounds uint64
 	if window > 0 && broadcastInterval > 0 {
-		minRounds = uint64(window / broadcastInterval)
+		if rounds := uint64(window / broadcastInterval); rounds > 0 {
+			// 任意长度 window 的周期广播至少到达 floor(window/interval)-1 轮
+			// （边界相位可能少一轮，保留一轮容差避免误报）。
+			minRounds = rounds - 1
+		}
 	}
 	if rounds := e.ctr.broadcastRounds(); (rounds > 0 || minRounds > 0) && fast > 0 {
 		snap.bcastRecv, snap.bcastExpected = e.ctr.broadcastWindowStatsMinRounds(uint64(fast), minRounds)
