@@ -42,6 +42,9 @@ jobs:
           fi
           echo "base=${base}" >> "$GITHUB_OUTPUT"
 
+      - name: Download Go modules
+        run: go mod download
+
       - name: Run releasecheck
         env:
           RELEASE_BASE: ${{ steps.base.outputs.base }}
