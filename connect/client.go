@@ -66,6 +66,7 @@ type ClientConnect struct {
 	closeErr             error                           // 首个 Close 的错误聚合结果
 	closeReason          error                           // 最近一次会话关闭原因（读/心跳错误等）
 	finishOnce           sync.Once                       // 确保关闭清理只执行一次
+	asyncFinishOnce      sync.Once                       // 确保超时/取消后的异步收尾协程只启动一次
 	rawURL               string                          // 连接 URL，用于错误脱敏
 	traceID              string                          // 当前会话握手出站 traceparent 的 trace-id（解析成功后不可变）
 	spanID               string                          // 当前会话握手出站 traceparent 的 parent-id（解析成功后不可变）
@@ -1578,20 +1579,22 @@ func (c *ClientConnect) runCloseContext(ctx context.Context, st closeState) (ret
 func (c *ClientConnect) scheduleAsyncFinish(st closeState, errs []error) {
 	snapshot := append([]error(nil), errs...)
 	q := c.sendQueue
-	go func() {
-		if q != nil {
-			q.mu.Lock()
-			done := q.workerDone
-			q.mu.Unlock()
-			if done != nil {
-				<-done
+	c.asyncFinishOnce.Do(func() {
+		go func() {
+			if q != nil {
+				q.mu.Lock()
+				done := q.workerDone
+				q.mu.Unlock()
+				if done != nil {
+					<-done
+				}
 			}
-		}
-		gid := currentGoroutineID()
-		c.closingGID.Store(gid)
-		_ = c.finishClose(st, snapshot)
-		c.closingGID.CompareAndSwap(gid, 0)
-	}()
+			gid := currentGoroutineID()
+			c.closingGID.Store(gid)
+			_ = c.finishClose(st, snapshot)
+			c.closingGID.CompareAndSwap(gid, 0)
+		}()
+	})
 }
 
 // finishClose 完成状态迁移、事件清理、用户 OnClose 与内部 hook，并关闭 closeDone。

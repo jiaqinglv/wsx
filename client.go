@@ -3829,17 +3829,18 @@ func (c *Client) invokeAuth(s *Server, data *[]byte) (error, error) {
 		res := authCallbackResult{cbErr: cbErr, panicErr: panicErr}
 		mu.Lock()
 		finished = true
-		if abandoned {
-			// 超时分支已裁决并记入残留；回调退出时回收残留并释放槽位。
+		wasAbandoned := abandoned
+		if wasAbandoned {
+			// 超时分支已裁决并记入残留；回调退出时回收残留。
 			s.authResidual.Add(-1)
-			mu.Unlock()
-			releaseSlot()
+		}
+		mu.Unlock()
+		if wasAbandoned {
 			return
 		}
-		// 在锁内提交完成结果，保证 timeout 与完成由同一临界区裁决。
-		done <- res
-		mu.Unlock()
+		// 先释放槽位再投递完成结果，保证调用方返回时容量已归还。
 		releaseSlot()
+		done <- res
 	}()
 	select {
 	case res := <-done:

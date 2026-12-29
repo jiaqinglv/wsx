@@ -295,6 +295,12 @@ func TestAsyncBoundedCloseWaitTimeoutRetryAndConvergence(t *testing.T) {
 		if err := c.CloseContext(retryCtx); !errors.Is(err, context.DeadlineExceeded) {
 			t.Fatalf("retry CloseContext err=%v, want DeadlineExceeded", err)
 		}
+		// 再次以已取消 ctx 重试：不得派生第二个异步收尾协程覆盖首轮关闭错误。
+		canceledCtx, cancelCanceled := context.WithCancel(context.Background())
+		cancelCanceled()
+		if err := c.CloseContext(canceledCtx); !errors.Is(err, context.Canceled) {
+			t.Fatalf("extra canceled CloseContext err=%v, want context.Canceled", err)
+		}
 		close(workerDone)
 		waitFor(t, 2*time.Second, func() bool {
 			_, status := c.getConn()

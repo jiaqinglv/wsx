@@ -332,6 +332,53 @@ func TestRound4OnConnectNilRequestSlotRecoveryAndPanic(t *testing.T) {
 	if err := srv2.invokeOnConnect(req2, nil); err != nil {
 		t.Fatalf("invoke after panic: %v", err)
 	}
+
+	// 返回前必须已归还槽位/在途计数：单槽位下立即连续调用不得因释放滞后被拒绝。
+	for i := 0; i < 100; i++ {
+		srv2.OnConnect = func(*http.Request, *Client) error { panic("connect panic") }
+		if err := srv2.invokeOnConnect(req2, nil); err == nil {
+			t.Fatalf("panic OnConnect iter %d should return error", i)
+		}
+		if st := srv2.Stats(); st.OnConnectActive != 0 || st.OnConnectResidual != 0 {
+			t.Fatalf("panic OnConnect iter %d leaked slot: %+v", i, st)
+		}
+		srv2.OnConnect = func(*http.Request, *Client) error { return nil }
+		if err := srv2.invokeOnConnect(req2, nil); err != nil {
+			t.Fatalf("invoke after panic iter %d: %v", i, err)
+		}
+	}
+
+	// invokeAuth 完成返回前同样归还认证槽位：单槽位下连续调用均须成功。
+	authSrv := covManualServer()
+	authSrv.MaxConcurrentOnConnect = 1
+	authSrv.OnAuth = func(*Client, *[]byte) error { return nil }
+	authClient := covNewClient(4055, nil, authSrv)
+	authClient.setAuthDeadline(time.Now().Add(30 * time.Second))
+	for i := 0; i < 100; i++ {
+		if cbErr, panicErr := authClient.invokeAuth(authSrv, nil); cbErr != nil || panicErr != nil {
+			t.Fatalf("invokeAuth iter %d: cbErr=%v panicErr=%v", i, cbErr, panicErr)
+		}
+	}
+
+	// 回调取消请求上下文后立即返回：完成与超时同刻就绪时不得泄漏槽位/残留。
+	raceSrv := covManualServer()
+	for i := 0; i < 200; i++ {
+		reqCtx, reqCancel := context.WithCancel(context.Background())
+		raceReq := httptest.NewRequest(http.MethodGet, "http://example.com/", nil).WithContext(reqCtx)
+		raceSrv.OnConnect = func(*http.Request, *Client) error {
+			reqCancel()
+			return nil
+		}
+		err := raceSrv.invokeOnConnect(raceReq, nil)
+		reqCancel()
+		if err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("cancel race iter %d err = %v", i, err)
+		}
+	}
+	waitForCondition(t, time.Second, func() bool {
+		st := raceSrv.Stats()
+		return st.OnConnectActive == 0 && st.OnConnectResidual == 0
+	}, "cancel race OnConnect slots not released")
 }
 
 func TestRound4OnAuthTimeoutConcurrencyAndStopConvergence(t *testing.T) {

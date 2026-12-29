@@ -317,8 +317,10 @@ func TestPoolExtendedMetricsRetrySuccess(t *testing.T) {
 	waitState(t, p, time.Second, "retry waiter", func() bool {
 		return p.RetryWaiting() == 1 && p.Stats().OverloadRetry == 1
 	})
-	fake.Advance(7 * time.Millisecond)
+	// 先清除注入过载再推进假时钟，避免定时器到期唤醒的重试协程与测试写入
+	// overload 标志竞争而再次进入无人推进时钟的等待。
 	overload.Store(false)
+	fake.Advance(7 * time.Millisecond)
 	close(gate)
 	if err := waitErrChan(t, done, time.Second, "retry success waiter"); err != nil {
 		t.Fatal(err)

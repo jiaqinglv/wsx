@@ -1374,25 +1374,27 @@ func (s *Server) invokeOnConnect(r *http.Request, client *Client) error {
 	finished := false
 	abandoned := false
 	go func() {
-		defer func() {
-			mu.Lock()
-			if abandoned {
-				s.onConnectResidual.Add(-1)
-			}
-			finished = true
-			mu.Unlock()
-			releaseSlot()
-			releaseInFlight()
-		}()
 		gid := s.callbackGoroutines.enter()
 		defer s.callbackGoroutines.leave(gid)
 		cbErr, panicErr := runUserCallbackErr(s.loggerOrDefault(), "Server.OnConnect", func() error {
 			return s.OnConnect(r, client)
 		})
 		if panicErr != nil {
-			done <- panicErr
+			cbErr = panicErr
+		}
+		mu.Lock()
+		wasAbandoned := abandoned
+		finished = true
+		if wasAbandoned {
+			s.onConnectResidual.Add(-1)
+		}
+		mu.Unlock()
+		if wasAbandoned {
 			return
 		}
+		// 先释放槽位与在途计数再投递结果，保证调用方返回时资源已归还。
+		releaseSlot()
+		releaseInFlight()
 		done <- cbErr
 	}()
 	select {
@@ -1400,11 +1402,14 @@ func (s *Server) invokeOnConnect(r *http.Request, client *Client) error {
 		return err
 	case <-ctx.Done():
 		mu.Lock()
-		if !finished {
-			abandoned = true
-			s.onConnectTimeouts.Add(1)
-			s.onConnectResidual.Add(1)
+		if finished {
+			// 回调已完成并提交结果（仅余释放/投递）：等待同一结果而非误报超时。
+			mu.Unlock()
+			return <-done
 		}
+		abandoned = true
+		s.onConnectTimeouts.Add(1)
+		s.onConnectResidual.Add(1)
 		mu.Unlock()
 		releaseSlot()
 		releaseInFlight()
