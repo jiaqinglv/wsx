@@ -1,0 +1,217 @@
+{
+  "schema": "wsx-mtls-sni-reload-soak/v1",
+  "generated_at": "2026-12-29T04:11:10.511552+00:00",
+  "environment": {
+    "go_version": "go version go1.27.5-X:nodwarf5 linux/amd64",
+    "openssl_version": "OpenSSL 4.1.1 1 Dec 2026 (Library: OpenSSL 4.1.1 1 Dec 2026)",
+    "python_version": "3.14.10",
+    "hostname": "mini-0"
+  },
+  "parameters": {
+    "port": 18458,
+    "sni": "mtls.wsx.test",
+    "stages": [
+      50,
+      100
+    ],
+    "hold": "15s",
+    "send_interval": "2s",
+    "broadcast_interval": "1s",
+    "stats_interval": "2s",
+    "ramp_workers": 8,
+    "tls_reload_interval_seconds": 2,
+    "reload_count": 3,
+    "reload_interval": "5s",
+    "reload_start_delay": "2s",
+    "server_duration_seconds": 60,
+    "allow_reload_not_applied": false
+  },
+  "pki": {
+    "ca": {
+      "serial": "7550268CC0FD1CBC32AB0EF7B6255BBD78F80D5A",
+      "serial_normalized": "7550268cc0fd1cbc32ab0ef7b6255bbd78f80d5a",
+      "subject": "CN=wsx-loadtest-mtls-ca",
+      "fingerprint_sha256": "36:89:20:D0:AD:A3:CB:BD:CE:E7:B5:4D:92:0D:E9:B6:51:F1:20:BE:E2:3F:57:A0:56:43:BA:B3:75:74:67:FD",
+      "sha256": "600fd4bd3b579d6b0aa5f32599ce84964ccd9b2911f3b5f07299e5441372c566"
+    },
+    "client": {
+      "serial": "1003",
+      "serial_normalized": "1003",
+      "subject": "CN=wsx-loadtest-client",
+      "fingerprint_sha256": "5B:C7:53:EF:D8:EB:44:1B:F4:D6:4B:F1:0E:1A:62:23:0C:F9:77:19:ED:7C:1A:0F:3C:35:2A:78:EE:83:75:58",
+      "sha256": "e2a1e8456e32dc6770ec892d6a54c0a5b8063a105006186ffed32e6561d9a9e2"
+    },
+    "server1": {
+      "serial": "1001",
+      "serial_normalized": "1001",
+      "subject": "CN=mtls.wsx.test",
+      "fingerprint_sha256": "A8:50:34:98:5A:8C:12:42:58:CF:86:13:72:18:92:3D:D7:6C:81:81:33:7E:02:5E:7D:09:26:0E:DD:95:9A:BB",
+      "sha256": "0ad41a75de6359bb2f10a147a8ee06ba292f2498803bd7d1cebb535c1c41bd46"
+    },
+    "server2": {
+      "serial": "1002",
+      "serial_normalized": "1002",
+      "subject": "CN=mtls.wsx.test",
+      "fingerprint_sha256": "10:D2:D4:A6:E8:23:5F:32:4E:A7:C9:01:CF:E3:23:83:59:2C:E3:6E:4E:32:A8:B9:E2:63:12:4D:0E:A1:12:EE",
+      "sha256": "e311a4a4b790cf3783bbb83deca26f89f42b3c6532f560d710f0dfccbad527b7"
+    },
+    "sni": "mtls.wsx.test",
+    "san": [
+      "DNS:localhost",
+      "IP:127.0.0.1",
+      "DNS:mtls.wsx.test"
+    ]
+  },
+  "commands": {
+    "build": [
+      "go",
+      "build",
+      "-o",
+      "/tmp/wsx-mtls-sni-soak-qg07uz8d/loadtest",
+      "./scripts/loadtest"
+    ],
+    "server": [
+      "/tmp/wsx-mtls-sni-soak-qg07uz8d/loadtest",
+      "-role",
+      "server",
+      "-profile",
+      "security",
+      "-config",
+      "/tmp/wsx-mtls-sni-soak-qg07uz8d/config.json",
+      "-cert",
+      "/tmp/wsx-mtls-sni-soak-qg07uz8d/server.crt",
+      "-key",
+      "/tmp/wsx-mtls-sni-soak-qg07uz8d/server.key",
+      "-mtls",
+      "-client-ca",
+      "/tmp/wsx-mtls-sni-soak-qg07uz8d/ca.crt",
+      "-listen",
+      "127.0.0.1:18458",
+      "-server-duration",
+      "60s",
+      "-stats-interval",
+      "2s",
+      "-broadcast-interval",
+      "1s",
+      "-out",
+      "/data/code/git/ws/testdata/bench/preprod-mtls-sni-reload-2026-12-29-server.json"
+    ],
+    "driver": [
+      "/tmp/wsx-mtls-sni-soak-qg07uz8d/loadtest",
+      "-role",
+      "client",
+      "-profile",
+      "security",
+      "-config",
+      "/tmp/wsx-mtls-sni-soak-qg07uz8d/config.json",
+      "-client-ca",
+      "/tmp/wsx-mtls-sni-soak-qg07uz8d/ca.crt",
+      "-client-cert",
+      "/tmp/wsx-mtls-sni-soak-qg07uz8d/client.crt",
+      "-client-key",
+      "/tmp/wsx-mtls-sni-soak-qg07uz8d/client.key",
+      "-server-name",
+      "mtls.wsx.test",
+      "-server-url",
+      "wss://127.0.0.1:18458/",
+      "-mode",
+      "ramp",
+      "-stages",
+      "50,100",
+      "-hold",
+      "15s",
+      "-send-interval",
+      "2s",
+      "-broadcast-interval",
+      "1s",
+      "-ramp-workers",
+      "8",
+      "-out",
+      "/data/code/git/ws/testdata/bench/preprod-mtls-sni-reload-2026-12-29-driver.json"
+    ]
+  },
+  "exit_codes": {
+    "server": 0,
+    "driver": 0
+  },
+  "baseline_probe": {
+    "serial": "1001",
+    "serial_normalized": "1001",
+    "subject": "CN=mtls.wsx.test",
+    "fingerprint_sha256": "A8:50:34:98:5A:8C:12:42:58:CF:86:13:72:18:92:3D:D7:6C:81:81:33:7E:02:5E:7D:09:26:0E:DD:95:9A:BB",
+    "tls_version": "TLSv1.3",
+    "cipher": "TLS_AES_128_GCM_SHA256"
+  },
+  "baseline_probe_error": null,
+  "entries": [
+    {
+      "index": 1,
+      "timestamp": "2026-12-29T04:10:12.628572+00:00",
+      "elapsed_since_driver_start_s": 2.035,
+      "source_set": "server2",
+      "expected_serial": "1002",
+      "expected_fingerprint_sha256": "10:D2:D4:A6:E8:23:5F:32:4E:A7:C9:01:CF:E3:23:83:59:2C:E3:6E:4E:32:A8:B9:E2:63:12:4D:0E:A1:12:EE",
+      "target_cert_sha256": "e311a4a4b790cf3783bbb83deca26f89f42b3c6532f560d710f0dfccbad527b7",
+      "replace_ms": 0.31,
+      "reload_applied": true,
+      "expected_serial_matches": true,
+      "cert_changed": true,
+      "previous_observed_serial": "1001",
+      "probe_error": null,
+      "observed_serial": "1002",
+      "observed_fingerprint_sha256": "10:D2:D4:A6:E8:23:5F:32:4E:A7:C9:01:CF:E3:23:83:59:2C:E3:6E:4E:32:A8:B9:E2:63:12:4D:0E:A1:12:EE",
+      "observed_subject": "CN=mtls.wsx.test",
+      "observed_tls_version": "TLSv1.3",
+      "observed_cipher": "TLS_AES_128_GCM_SHA256",
+      "reload_failure_detected": false
+    },
+    {
+      "index": 2,
+      "timestamp": "2026-12-29T04:10:17.628845+00:00",
+      "elapsed_since_driver_start_s": 7.035,
+      "source_set": "server1",
+      "expected_serial": "1001",
+      "expected_fingerprint_sha256": "A8:50:34:98:5A:8C:12:42:58:CF:86:13:72:18:92:3D:D7:6C:81:81:33:7E:02:5E:7D:09:26:0E:DD:95:9A:BB",
+      "target_cert_sha256": "0ad41a75de6359bb2f10a147a8ee06ba292f2498803bd7d1cebb535c1c41bd46",
+      "replace_ms": 1.058,
+      "reload_applied": true,
+      "expected_serial_matches": true,
+      "cert_changed": true,
+      "previous_observed_serial": "1002",
+      "probe_error": null,
+      "observed_serial": "1001",
+      "observed_fingerprint_sha256": "A8:50:34:98:5A:8C:12:42:58:CF:86:13:72:18:92:3D:D7:6C:81:81:33:7E:02:5E:7D:09:26:0E:DD:95:9A:BB",
+      "observed_subject": "CN=mtls.wsx.test",
+      "observed_tls_version": "TLSv1.3",
+      "observed_cipher": "TLS_AES_128_GCM_SHA256",
+      "reload_failure_detected": false
+    },
+    {
+      "index": 3,
+      "timestamp": "2026-12-29T04:10:22.629147+00:00",
+      "elapsed_since_driver_start_s": 12.036,
+      "source_set": "server2",
+      "expected_serial": "1002",
+      "expected_fingerprint_sha256": "10:D2:D4:A6:E8:23:5F:32:4E:A7:C9:01:CF:E3:23:83:59:2C:E3:6E:4E:32:A8:B9:E2:63:12:4D:0E:A1:12:EE",
+      "target_cert_sha256": "e311a4a4b790cf3783bbb83deca26f89f42b3c6532f560d710f0dfccbad527b7",
+      "replace_ms": 1.019,
+      "reload_applied": true,
+      "expected_serial_matches": true,
+      "cert_changed": true,
+      "previous_observed_serial": "1001",
+      "probe_error": null,
+      "observed_serial": "1002",
+      "observed_fingerprint_sha256": "10:D2:D4:A6:E8:23:5F:32:4E:A7:C9:01:CF:E3:23:83:59:2C:E3:6E:4E:32:A8:B9:E2:63:12:4D:0E:A1:12:EE",
+      "observed_subject": "CN=mtls.wsx.test",
+      "observed_tls_version": "TLSv1.3",
+      "observed_cipher": "TLS_AES_128_GCM_SHA256",
+      "reload_failure_detected": false
+    }
+  ],
+  "summary": {
+    "rotations_attempted": 3,
+    "rotations_applied": 3,
+    "rotations_not_applied": 0,
+    "probe_errors": 0
+  }
+}

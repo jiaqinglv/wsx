@@ -1,0 +1,116 @@
+# 生产使用前未关闭缺口独立核对审计（2026-12-29）
+
+> 审计性质：**仓库内只读核对 + 本审计文档新建**；不修改其他文件、不提交、不推送。本文不构成正式独立评审签字或生产放行结论，所有“未完成/阻塞”项保持原状态；不伪造 PASS、数值或签名。
+>
+> 审计日期：2026-12-29
+>
+> 基线：用户指定 `main` 基线 `78f5693`（已推送；远端 CI run `52443455194` 即该提交）。审计启动时工作区实际 `HEAD = 7bbaa1a`（`78f5693` 之上 1 个 docs-only 提交，仅修改 `docs/design/release_signoff_preprod_gray_soak_2026-12-28.md` 4 行），工作区 `git status --short` 为空。本文同时记录 `78f5693` 与 `7bbaa1a` 的差异影响；未假设其他并行代理的未落盘改动。
+>
+> 核对范围：`docs/performance/slo_decision_2026-12-29.md` §6、`docs/design/release_signoff_preprod_gray_soak_2026-12-28.md` §4/§5/§7、`testdata/bench/` 证据、GitHub Actions 远端 API 结果、文档内部一致性 grep。
+
+## 0. 远端 API 与本地门禁核对记录
+
+| 核对对象 | 执行/查询 | 结果 |
+|---|---|---|
+| CI run `52443455194` | `curl -s https://api.github.com/repos/jiaqinglv/wsx/actions/runs/52443455194` 与 `/jobs?per_page=100` | `status=completed`、`conclusion=success`、`head_sha=78f5693...`；9/9 job 均 `success`：`vulncheck`、`test-race`、`faultinject-stress`、`leak`、`coverage`、`bench-smoke-pr`、`lint`、`faultinject`、`fuzz-smoke` |
+| Nightly run `52428671798` | 同上查询 `/actions/runs/52428671798` 与 `/jobs` | `status=completed`、`conclusion=failure`、`head_sha=c5980c4...`；1 个 job `nightly` 失败，**step 4 `Benchmark nightly - benchstat time/allocs gate` = `failure`**；后续 `Fuzz nightly`/`Goleak nightly`/`Loadtest nightly smoke` 均 `skipped` |
+| `release.yml` 运行记录 | `curl -s 'https://api.github.com/repos/jiaqinglv/wsx/actions/workflows/release.yml/runs?per_page=1'` | `total_count=0`、`workflow_runs=[]`；该 workflow 由 `v*` tag push 或 `workflow_dispatch` 触发（`.github/workflows/release.yml:11-15`） |
+| 固定 benchstat 基线头 | `head -30 testdata/bench/1.27.5-linux-amd64-wsx.txt` | 第 1 行明确 `local N100 provenance`；`cpu: Intel(R) N100`，非 `ubuntu-latest` 固定 runner 基线 |
+| 新基线生成 workflow | `ls .github/workflows`、`grep -rn "baseline\|benchstat" .github/workflows .github/scripts` | 仅有 `ci.yml`/`nightly.yml`/`release.yml`；**审计时未出现**其他代理新增的基线生成 workflow，不假设已生成 |
+| `lockgraph -check` | `go run scripts/lockgraph/main.go -check -baseline docs/design/lock_graph.json` | 退出码 0：`lockgraph: OK (80 nodes, 42 edges, 143 unresolved)` |
+| shadow 证据扫描 | `find testdata docs -iname '*shadow*'` | 无 `shadow-prod*` / 生产 shadow 文件；仅有 `b19b-shadow-2026-12-24-...` 与 `preprod-shadow-ramp-performance-2026-12-28-linux-amd64-go1.26.12-{server,driver}-only.{json,txt}`（本地 ramp） |
+| 新文档门禁 | `go run scripts/releasecheck/main.go` | 见文末 §5 回填结果 |
+
+## 1. 外部阻塞项核对
+
+| 缺口 | 状态 | 证据（file:line / 路径 / 命令 / API） | 是否阻塞 | 建议动作 | 责任边界 |
+|---|---|---|---|---|---|
+| 生产/预发长期 shadow 观察 | **未完成** | `find testdata docs -iname '*shadow*'` 无 `shadow-prod*`；仅本地 `testdata/bench/preprod-shadow-ramp-performance-2026-12-28-linux-amd64-go1.26.12-{server,driver}-only.{json,txt}`（100/300/1000/2000、30s/档、约 160s、loopback，见 `docs/design/release_signoff_preprod_gray_soak_2026-12-28.md:54-105`）；§4 表 `:343` 与 checklist `:367` 为未完成/`[ ]` | **是**（阻塞正式 release signoff） | 在生产等价配置/真实流量下运行有界长期 shadow，归档 `HeartbeatShadowChecks/Mismatches`、`SpaceManagerShadowMismatches`、版本 shadow 指标与失配解释及环境/时长/流量/配置 | 外部生产/预发环境与发布负责人；仓库内无法本地补齐 |
+| 部署侧 mTLS/SNI 长稳 | **未完成（本地 harness 前置已完成）** | 本地 harness 证据已出现并核对：`docs/performance/mtls_sni_harness_soak_2026-12-29.md:1-3,80-120`；`testdata/bench/preprod-mtls-sni-2026-12-29-stages-50-100-{server,client}.json` 存在（server sha256 `5e9ee395...`、client `a83c6139...`，与文档 §4 一致）；50/100 两档、每档 hold 15s、wss 本地自签、loopback；部署侧仍缺见 `release_signoff_preprod_gray_soak_2026-12-28.md:344,368`（`[ ]`） | **是**（阻塞部署侧/TLS 生产签核） | 在真实部署环境（代理/证书链/DNS/SNI/reload 窗口）长跑并记录握手/认证错误、reload 失败/回滚、goroutine/FD/RSS、过期窗口与重启恢复 | 部署/运维与外部 TLS 环境；本地 harness 不能替代 |
+| `ubuntu-latest` 固定环境 benchstat 基线 | **未完成；nightly 门禁当前失败** | `testdata/bench/1.27.5-linux-amd64-wsx.txt:1` 为 `local N100 provenance`、`:4` `cpu: Intel(R) N100`；nightly run `52428671798` step 4 失败（API 核对，见 §0）；`release_signoff_preprod_gray_soak_2026-12-28.md:342`；`.github/workflows/nightly.yml:37-171` 要求同 runner/同 Go 版本唯一基线并通过 benchstat/allocs 门禁；当前无新基线生成 workflow | **是**（阻塞正式 release signoff；且 nightly 持续失败） | 在 `ubuntu-latest` + `go.mod` Go 1.27.5 + 干净发布提交上真实生成基线并提交，使 nightly benchstat/allocs 门禁通过；保留 N100 历史证据，不伪造数值；可另立受审 workflow 生成基线 | CI/发布流程维护者；需 GitHub Actions 与仓库写权限 |
+| 正式独立评审 | **未完成（签核栏待填）** | `docs/design/release_signoff_preprod_gray_soak_2026-12-28.md:404-412` 独立评审人/发布负责人均为“待填（未完成）”；`docs/performance/slo_decision_2026-12-29.md:117`；`docs/design/evidence_boundaries_2026-12-29.md:56` | **是**（阻塞正式签核） | 由独立 reviewer 复核外部项、证据边界、残余风险与豁免，逐项给出结论/姓名/日期；不得由仓库文档代签 | 外部独立评审人 + 发布负责人 |
+| 生产外部部署与灰度 | **未完成** | `docs/design/release_signoff_preprod_gray_soak_2026-12-28.md:346`；checklist `:370` 为 `[ ]`；无生产线上指标/告警/回滚演练记录 | **是**（阻塞生产发布） | 按发布流程完成预发/生产部署、灰度放量与观察，归档线上指标、告警、回滚预案演练结果 | 发布/运维/业务方 |
+| `release.yml` 实跑复核 | **未触发** | API `release.yml/runs` `total_count=0`（见 §0）；`release_signoff_preprod_gray_soak_2026-12-28.md:37` 列“远端 release.yml 实跑复核”仍未关闭；`.github/workflows/release.yml:1-15` 仅 tag/手动触发 | **是**（发布前/发布门禁复核阻塞，不能假设已跑通） | 在受控发布 tag 或 `workflow_dispatch` 上实跑并确认 `release-gate`/`lockgraph`/`coverage`/`leak`/`vulncheck` 结果；保存 run 链接 | 发布执行者/CI 维护者 |
+
+## 2. 性能与 SLO 未关闭项核对（对照 `slo_decision_2026-12-29.md` §6）
+
+| 项 | 状态 | 证据（file:line / 路径 / 命令） | 是否阻塞 | 建议动作 | 责任边界 |
+|---|---|---|---|---|---|
+| 独立外部评审签字 | **未完成** | `docs/performance/slo_decision_2026-12-29.md:117`；签核栏 `release_signoff_preprod_gray_soak_2026-12-28.md:404-412` 待填 | **是**（正式 signoff/对外承诺） | 外部独立评审逐项签核；当前仅内部定案 | 外部独立评审人 |
+| Tier C 独立 driver 主机 / 真实网络 / 目标硬件复测 | **未完成** | `slo_decision_2026-12-29.md:31,48,118`；Tier C 同机记录门槛仅 pool8 10k 43/108ms、20k 72/204ms 在门槛内，pool4/pool16 部分超界；现有证据全部单机 N100 loopback（`evidence_boundaries_2026-12-29.md:11-14`） | **是**（阻塞对外 SLA/承诺值） | 在独立 driver 主机 + 真实网络 + 目标硬件复测 echo/广播 p99 与每 1k 收件人 CPU-ms（先做纯广播归因），另立签核 | 外部压测/目标硬件环境 |
+| 生产目标硬件基线登记 | **未完成** | `slo_decision_2026-12-29.md:119`；`evidence_boundaries_2026-12-29.md:12` 明确 N100 非容量规划目标硬件；无生产核数/网卡/内核登记 | **是**（阻塞容量/生产基线结论） | 登记生产核数、网卡、内核、内存/ulimit 与基线数据；据此校准监控阈值与容量规划 | 生产/基础设施负责人 |
+| 慢消费者完整矩阵（0/1/5/10% × workers 1/4/8/16） | **已完成（16/16 PASS）** | `slo_decision_2026-12-29.md:120`；`testdata/bench/writer-pool-slow-consumer-matrix-2026-12-29/summary.json` `summary={"total":16,"passed":16,"failed":0}`，16 个 case 均 `PASS`（python 读取核对）；`summary.json` sha256 `c5bccb01...`、`report.md` sha256 `5b01a951...` 与 `writer_pool_slow_consumer_matrix_2026-12-29.md:205` 一致 | 否（但见 §3/§4 边界与文档不一致） | 保持归档；不将 5s/64B 本地矩阵外推为 TLS/真实网络/大消息结论 | 本地测试已闭环；外部复测归上项 |
+| Tier B 50k 写等待/write max 超阈值 | **待优化/待评审（阈值不豁免）** | `slo_decision_2026-12-29.md:30,121`；pool4：r3 文档 `writer_pool_soak_50k_r3_2026-12-27.md:89` wait p99 `436.208ms`、wait max `1,007.284ms`、write max `221.441ms`；pool16：`writer_pool_pool16_50k_2026-12-29.md:63,69` 与 `testdata/bench/writer-pool-pool16-50k-2026-12-29-server.json` 独立抽取 `WriterPoolWriteP99Nanos=61440`（61.44µs）、`WriterPoolWriteMaxNanos=153853433`（153.85ms）、`WriterPoolWaitP99Nanos=218103808`（218.10ms）、`WriterPoolWaitMaxNanos=404715684`（404.72ms）、`WriterPoolWriteErrors=0`、`WriterPoolForceClosed=0`、`WriterPoolOverflowWorkers=0`；均超 Tier B 阈值（write max ≤50ms、wait p99 ≤100ms、wait max ≤200ms） | **是**（性能签约/默认化前评审输入；不阻塞功能硬门禁） | 作为下一轮写路径/排队/worker/溢出策略优化或评审输入；不得因硬门禁 PASS 写成 Tier B 达标 | 性能/架构负责人 + 正式评审 |
+| 旧 P1-2 原目标（10k≤20ms / 20k≤100ms） | **未达成（维持结论）** | `docs/performance/p1_2_target_review_2026-12-27.md:49,60,68` 明确“不通过（未达成）”；`slo_decision_2026-12-29.md:43-48` 已拆分为 Tier A/Tier C，未关闭数值目标本身 | **是**（旧目标未达成，不能以新口径宣称达成；新口径待外部评审） | 保持“未达成”表述；如需达成，按 Tier A/C 立项架构改造与独立 driver 复测 | 架构/性能负责人 |
+| 30 分钟 / 1 小时长稳 | **未做（已决策不做；未立项）** | `slo_decision_2026-12-29.md:32,124`；`release_signoff_preprod_gray_soak_2026-12-28.md:348,371`；现有上限 10m soak r3 与 10m 当前提交 soak；历史 30m soak 曾 OOM（`evidence_boundaries_2026-12-29.md:23`） | 否（默认待办），但**必须如实披露仅 10m**；若外部要求则阻塞相应对外承诺 | 在评审中记录接受“仅 10 分钟本地 soak”的范围；若外部签核要求 30m/1h 或 50k 延迟承诺，单独立项在目标硬件/独立 driver 执行 | 外部评审/发布负责人 |
+| 5–10% 大消息慢消费者隔离边界 | **待评估** | `slo_decision_2026-12-29.md:122`；`docs/performance/writer_pool_slow_consumer_validation_2026-12-27.md:98,149`（试跑 5% stall + 128KiB 慢 echo：快速 echo 完整率 38.89%、`send_errors=193708`；5–10% 大慢 echo 可饱和全部 worker）；`writer_pool_next_arch_evaluation_2026-12-27.md:172` 同记录；16 组矩阵为 64B 小消息，不外推 | **是**（边界风险未闭合，默认矩阵不能替代大消息评估） | 结合溢出上限/写超时/队列预算/独立 driver 做 5–10% 大消息专项评估；评审前不得用 25 慢连接压力用例或 64B 矩阵结论外推 | 性能/架构负责人 |
+| 溢出/自适应 worker 策略默认值 | **默认不调整** | `slo_decision_2026-12-29.md:123`；16 组默认矩阵未触发溢出/强制关闭（`summary.json` 16/16 PASS）；压力 2/2 有界溢出路径见 validation §5；pool16 50k 容量通过但 Tier B wait 超阈值 | 否（当前默认保持不变） | 维持 `writer_pool_enabled=false`、候选 `workers=4`；待 Tier B 优化与独立 driver 复核后再评审 | 性能/发布评审 |
+| 批处理收益验证 | **待构造场景（未关闭）** | `slo_decision_2026-12-29.md:125`；`docs/performance/broadcast_batch-2026-12-27.txt` 与 `profiles_review_2026-12-29.md:123`（batchSize=1/8/16/64 未见稳定总 fanout 收益，默认 `batchSize=1`）；但注意 `CoalescedWakes`/`BatchRequeues` 在部分既有证据**并非全为 0**：`writer_pool_p3_50k_2026-12-27.md:113` `CoalescedWakes=107,693`/`BatchRequeues=0`；`writer_pool_soak_50k_r3_2026-12-27.md:89` `CoalescedWakes=2,243,757`/`BatchRequeues=3`；2026-12-28 soak `release_signoff_preprod_gray_soak_2026-12-28.md:293` `BatchRequeues=7`（见 §4 不一致） | 否（默认 batchSize=1 不变），但收益结论未闭环 | 构造高频小消息/热点广播场景量化批处理收益与开销；修正 SLO §6 “既有负载下为 0”的限定范围 | 性能负责人 |
+| writer pool 默认启用（生产模板） | **未决（保持 opt-in false）** | `internal/config/config.go:177-181`（注释明确默认 false、workers 0→4）；`:402-403` workers 默认 4；`writer_pool_test.go:27`/`writer_pool_p1_test.go:24` 断言默认 false；`example/config.performance.json`/`example/config.security.json` 无 `writer_pool_enabled:true`；`slo_decision_2026-12-29.md:38,126` 明确保持 opt-in，启用前需独立 driver/目标硬件复核与外部签核 | **是**（默认化前需外部评审；当前默认关闭本身已闭环） | 保持 `writer_pool_enabled=false`；默认化前完成 Tier B 优化、Tier C 独立复测与正式评审 | 发布/性能评审 |
+| Prometheus 默认导出缺口（`WriterPool*`/`SpaceManagerShadowMismatches`） | **缺口（仅文档登记）** | `docs/design/observability_monitoring_2026-12-29.md:22-28,85,107,143-144`；`grep -rn "WriterPool\|SpaceManagerShadow" prometheus/` 无输出（确认默认 `prometheus.WriteMetrics` 未导出）；`slo_decision_2026-12-29.md:127` 记录本轮不改导出代码 | 否（代码/功能当前不阻塞，但阻塞生产可观测性落地与告警规则） | 另立变更在自定义 exporter 或 prometheus 包导出 `WriterPool*` 与 `SpaceManagerShadowMismatches`，再挂接告警规则；未实现前不得假设 `/metrics` 已有 | 应用/可观测性负责人 |
+| 残余非门禁观测项 | **保留观测/未关闭** | soak r3：`WriterPoolSlowWriters=13`、关闭窗口 `StopNotifyDropped=4,804`、稳定段 overflow gauge 快照 1（末值 0）、稳定段 pending 峰值 627、driver RSS 峰值 4.12GiB（`writer_pool_soak_50k_r3_2026-12-27.md:3,107-115`）；当前 508eafd soak：SlowWriters=46、BatchRequeues=7、StopNotifyDropped=306、pending 峰值 17061、overflow 快照峰值 4（`release_signoff_preprod_gray_soak_2026-12-28.md:293-294`）；pool16 50k：SlowWriters=17（`writer_pool_pool16_50k_2026-12-29.md:60,68`） | 否（非门禁） | 在生产监控中作为 P2 观察/告警校准输入；继续跟踪溢出 worker 空闲回收与关闭通知丢弃 | 性能/运维观测 |
+
+## 3. 已关闭项交叉核对
+
+| 已关闭项 | 核对结论 | 证据（file:line / 路径 / 命令） |
+|---|---|---|
+| 慢消费者矩阵 16/16 PASS | **确认** | `testdata/bench/writer-pool-slow-consumer-matrix-2026-12-29/summary.json` `summary.total=16, passed=16, failed=0`；16 个 case `r00-w1..r10-w16` 均 `PASS`（python 抽取）；`report.md` 与 `summary.json` sha256 与 `writer_pool_slow_consumer_matrix_2026-12-29.md:205` 一致；文档 `:197-226` 表 16 行全 PASS |
+| pool16 50k PASS | **确认（功能/容量硬门禁）** | `writer_pool_pool16_50k_2026-12-29.md:3,39-64,69`；`testdata/bench/writer-pool-pool16-50k-2026-12-29-{server,driver}.{json,txt}` 存在；独立抽取 server JSON：`WriterPoolWriteErrors=0`、`WriterPoolForceClosed=0`、`WriterPoolOverflowWorkers=0`；50k 档 echo/广播 100% 见文档表；Tier B wait 超阈值保留（见 §2） |
+| `Map.Range` 回滚演练文件 | **确认存在且 hash 一致** | `testdata/bench/rollback-drill-2026-12-29-maprange-{optimized,old,restored}.txt` 存在；`sha256sum` 独立核对分别为 `d03fa8ac...`（5497B）、`0aff2ae6...`（6330B）、`72e56df2...`（2210B），与 `migration_rollback_review_2026-12-27.md:142-144` 完全一致；§5 记录真实临时 worktree 回滚并恢复 |
+| profile 评审（MANIFEST 20 pprof 一致 / 19 top.txt 漂移豁免） | **确认** | `profiles_review_2026-12-29.md:38-43,73-96,127-130`；独立 python 校验 `testdata/bench/profiles/MANIFEST.txt`：20 个 `.pprof` 全部字节+sha 匹配，`.top.txt` 1 条匹配/19 条不匹配；MANIFEST sha256 `ed8607f1...`、12546B 与文档 `:34` 一致；评审记录声明不修改 MANIFEST 并按派生摘要漂移豁免 |
+| lockgraph 审计与 `-check` | **确认** | `lockgraph_unresolved_audit_2026-12-29.md:3,10-12,62,160`；实跑 `go run scripts/lockgraph/main.go -check -baseline docs/design/lock_graph.json` -> 退出码 0，`lockgraph: OK (80 nodes, 42 edges, 143 unresolved)`；未修改 `lock_graph.json` |
+| 证据边界声明 | **确认存在** | `docs/design/evidence_boundaries_2026-12-29.md:1-7,16-32,46-57` 明确本地 loopback/N100、10m≠30m、本地 harness 不替代部署侧、仓库内评审非正式签核 |
+| Go 1.27.5 统一 | **确认** | `go.mod:3` `go 1.27.5`；`evidence_boundaries_2026-12-29.md:41-44`；`release_signoff_preprod_gray_soak_2026-12-28.md:42`；`testdata/bench/1.27.5-linux-amd64-wsx.txt:1`；历史 go1.26.12 运行证据保留未篡改 |
+| 范围外四项关闭 | **确认按 2026-12-29 口径关闭** | `docs/design/scope_boundaries.md:1` 明确 AUTH ACK/会话恢复、每 IP 限流、严格 `wss` 默认、`Origin` 白名单属业务/网关职责，不属生产前缺口、已关闭；`remaining_batches_blockers.md:6` 同口径；“未实现”表述与其关闭跟踪口径并存，见 §4 |
+| CI run `52443455194` 全绿 | **确认（对应 78f5693）** | 远端 API 查询 9/9 job `success`（见 §0）；注意当前 `HEAD=7bbaa1a` 仅额外修改 1 个文档文件 4 行，未被该次 CI 覆盖，由本地 releasecheck 覆盖 |
+
+## 4. 文档内部一致性：发现的不一致/建议修正
+
+> 以下均为只读 grep/阅读发现，**本次未修改这些文件**；若其他并行代理正在处理，以最终工作区为准，可能已处理。按影响程度排序。
+
+| # | 文件:行 | 现状表述 | 不一致/问题 | 建议修正 |
+|---:|---|---|---|---|
+| 1 | `docs/performance/slo_decision_2026-12-29.md:11` | validation 引用行写“完整 0/1/5/10% × workers 1/4/8/16 矩阵**尚待补测**” | 与同文档 `:13`、`:40`、`:54`、`:120`（16/16 PASS 已完成）直接矛盾，易误读为未完成缺口 | 改为“矩阵已于 2026-12-29 实测 16/16 PASS（见 `writer_pool_slow_consumer_matrix_2026-12-29.md`）”；若保留历史引用口径需注明日期 |
+| 2 | `docs/design/release_signoff_preprod_gray_soak_2026-12-28.md:13,29,110,116,135,397,402` | 多处写“§3.3 旧实现代码回滚演练**未执行**/本轮未执行/未执行旧实现临时回退的代码级演练” | 与同文档 `:5` 顶部更新、`:37` 追加块、`:360`/`:372`（`[x]` 已完成并引 §5 证据）矛盾；当前 `HEAD 7bbaa1a` 只修正了 checklist 行，未同步正文 §1/§2/§3.2/§6.2 | 在历史记录保留前提下，对这 7 处补注“2026-12-29 已在临时 worktree 完成并归档，见 `migration_rollback_review_2026-12-27.md` §5”；或统一改为“2026-12-28 未执行，2026-12-29 已完成” |
+| 3 | `docs/design/release_signoff_preprod_gray_soak_2026-12-28.md:384` | “`pool16` 未测，慢消费者完整矩阵未穷举（按既有记录）” | 与 `pool16` 50k PASS（`writer_pool_pool16_50k_2026-12-29.md:3`）和 16/16 矩阵（`writer_pool_slow_consumer_matrix_2026-12-29.md:3`）矛盾 | 改为“pool16 50k 容量与 16 组矩阵已补测；5–10% 大消息边界与长稳仍待评估/披露” |
+| 4 | `docs/design/release_signoff_v2.1.0.md:31` | “pool8 50k r2 通过；**pool16 50k 未测**；慢消费者完整矩阵**未穷举**” | 位于 2026-12-28 §3 历史段，但未像 §5 那样追加 2026-12-29 已关闭进展，单独阅读会过期 | 追加 2026-12-29 更新注：pool16 50k 已 PASS（但 Tier B wait 超阈值），16 组矩阵 16/16 PASS；5–10% 大消息边界仍待评估 |
+| 5 | `docs/design/post_v2_release_readiness_2026-12-27.md:24,138,179` | 仍写“旧实现代码回退演练……未执行” | 引用的是 2026-12-28 复跑历史事实，但未同步 2026-12-29 §5 已完成；`:138` 还保留“建议新增 release_signoff_v2.0.0.md”（同格已有更正但仍易混淆） | 在对应行补“2026-12-29 已完成代码级演练（`migration_rollback_review_2026-12-27.md` §5）”；历史 v2.0.0 链接建议保留但明确已由 v2.1.0 取代 |
+| 6 | `docs/performance/next_optimization_plan_2026-12-24.md:3`、`docs/performance/remaining_plans_status.md:3` | “pool16 50k 与独立 driver 主机复核待后续” | pool16 50k 已 PASS；独立 driver 主机复核仍待；未区分两项状态 | 拆分表述：pool16 50k 容量已通过（Tier B wait 超阈值）；独立 driver/真实网络/30m 长稳仍待 |
+| 7 | `docs/performance/writer_pool_p3_50k_2026-12-27.md:127` | “pool8/16 50k 尚未采样” | 2026-12-27 历史文档，后续 pool8 50k r2 与 pool16 50k 已补齐（前文引用 pool8 r2 也已存在）；缺少后续注记 | 追加“2026-12-29 更新：pool8 50k r2 与 pool16 50k 已采样（见对应文档）”或明确标注为 2026-12-27 时点快照 |
+| 8 | `docs/performance/slo_decision_2026-12-29.md:125`（及 `observability_monitoring_2026-12-29.md:52`） | §6 写“批处理收益验证（`CoalescedWakes`/`BatchRequeues` 在既有负载下为 0）”；observability 写“既有 10k/20k 负载 `CoalescedWakes=0`、`BatchRequeues=0`” | 若“既有负载”被理解为全部既有证据则不成立：P3 50k `CoalescedWakes=107,693`/`BatchRequeues=0`（p3 文档 `:113`）；r3 soak `CoalescedWakes=2,243,757`/`BatchRequeues=3`（r3 文档 `:89`）；2026-12-28 soak `BatchRequeues=7`（signoff `:293`）。10k/20k 常规负载为 0 的限定可能成立，但文档未明确 | 将表述限定为“常规 10k/20k 冒烟/独立进程负载下为 0；50k soak 与慢消费者场景可观测到 CoalescedWakes/BatchRequeues 非零”，并保留“批处理稳定收益仍待构造场景验证”结论 |
+| 9 | `docs/performance/writer_pool_slow_consumer_matrix_2026-12-29.md:16,241` | “不依赖其他代理将新增的 mTLS/SNI flags”“若其他代理在本分支新增 mTLS/SNI flags…” | mTLS/SNI flags 已在本轮落地（`mtls_sni_harness_soak_2026-12-29.md`）；措辞仍为“将新增/若…新增”，易误读为尚未支持。功能结论“脚本不传这些 flags”仍正确；另已确认旧表述“loadtest 不支持 mTLS”已由 `HEAD 7bbaa1a` 在 signoff `:368` 修正，grep 无残留 | 改为“脚本仅使用现有 flags、不传 mTLS/SNI flags（loadtest 已支持这些 flags，但本矩阵为明文性能矩阵）”；保留不依赖其默认值改变的说明 |
+| 10 | `docs/design/remaining_batches_blockers.md:14,17-22` 与 `post_v2_release_readiness_2026-12-27.md:138` | 仍有“范围外四项保持未实现”“未实现（保持范围外）”及旧基线 `35c88bc`/建议 `release_signoff_v2.0.0.md` 等历史文本 | 与 `scope_boundaries.md:1`“已关闭、不属生产前缺口”及已有 `release_signoff_v2.1.0.md` 并存；属历史记录与 2026-12-29 口径叠加，非事实冲突但易误读。注意 `remaining_batches_blockers.md` 的“当前基线 commit”是 releasecheck 强校验字段，修改需与 plan 同步 | 在历史表旁追加 2026-12-29 状态列/注记说明“已按范围外关闭、不计缺口”和 v2.1.0 签核记录；修改基线字段须与 `remaining_batches_execution_plan_round2.md` 同步并过 releasecheck |
+
+## 5. 审计结论与风险摘要
+
+**确认仍阻塞的缺口（不得宣称生产放行/正式签核）**：
+
+1. 生产/预发长期 shadow（仅有本地 160s/2000 连接 ramp；无 `shadow-prod*` 证据）。
+2. 部署侧 mTLS/SNI 长稳（本地 harness 50/100 soak 已出现且 hash 核对一致，但仅 loopback/短时，不替代部署环境）。
+3. `ubuntu-latest` 固定 benchstat 基线（当前基线为 N100 本地 provenance；nightly run `52428671798` step 4 失败；无新基线生成 workflow 证据）。
+4. 正式独立评审签字（签核栏待填；SLO 为内部定案）。
+5. 生产外部部署/灰度与 `release.yml` 实跑复核（API `release.yml` `total_count=0`；checklist 相关项 `[ ]`）。
+6. 性能/SLO 未关闭风险：Tier C 独立 driver/真实网络/目标硬件、生产目标硬件基线、Tier B 50k 超阈值、5–10% 大消息边界、旧 P1-2 目标未达成、30m/1h 未做、批处理收益未验证、writer pool 默认化未决、Prometheus 默认导出缺口与残余非门禁观测（详见 §2）。
+
+**新发现的不一致/风险**：
+
+- SLO 文档自身 `:11` 仍称矩阵“尚待补测”，与同文档多处 16/16 PASS 矛盾（§4 #1）。
+- `release_signoff_preprod_gray_soak_2026-12-28.md` 正文多处仍保留“旧实现回滚未执行”“pool16 未测/矩阵未穷举”，虽 checklist/顶部追加已更新，易在评审中造成误判（§4 #2/#3）；`release_signoff_v2.1.0.md:31`、`post_v2_release_readiness_2026-12-27.md:24/138/179`、`next_optimization_plan_2026-12-24.md:3`、`remaining_plans_status.md:3`、`writer_pool_p3_50k_2026-12-27.md:127` 存在同类过期/未限定状态（§4 #4–#7）。
+- SLO §6 对 `CoalescedWakes`/`BatchRequeues` “在既有负载下为 0”的表述未限定负载类型，50k soak/P3 已出现非零值；需限定口径，避免把机制未触发误当作零观测（§4 #8）。
+- 审计启动时实际 `HEAD=7bbaa1a` 比用户给定 `78f5693` 多 1 个 docs-only 提交；CI run `52443455194` 只覆盖 `78f5693`。当前 `HEAD` 仅改文档，已由本次本地 releasecheck 复核；并行代理若继续改动工作区/提交，需重新核对。
+- 16 组矩阵使用 64B 小消息、5s hold、本地 loopback，且文档记录单源 IP 曾因 TIME_WAIT 导致 `ramp_errors` 后改用 8 源 IP（`writer_pool_slow_consumer_matrix_2026-12-29.md:199,243`）；该结果不能外推到 5–10% 大消息、真实网络、TLS 或长稳。
+
+**本次新建文档的门禁验证**：
+
+```text
+$ go run scripts/releasecheck/main.go
+==> docs baseline and links
+==> gofmt
+==> go.mod verify and immutability
+==> go vet
+==> key contract tests
+==> diff whitespace
+  committed range: HEAD^..HEAD (no base supplied)
+releasecheck: OK
+EXIT=0
+```

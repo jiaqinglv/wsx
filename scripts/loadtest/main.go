@@ -2781,6 +2781,17 @@ func buildServerMTLSConfig(certFile, keyFile, clientCAFile string) (*tls.Config,
 		ClientCAs:    pool,
 		ClientAuth:   tls.RequireAndVerifyClientCert,
 		MinVersion:   tls.VersionTLS12,
+		// 自定义 tls.Config 优先于库内文件证书 watcher（设置自定义配置时
+		// shouldWatchTLSCert 为 false、ReloadTLSCert 按约定返回冲突），因此
+		// mTLS 模式下通过 GetCertificate 每次握手按文件重新加载证书，支持
+		// 证书文件原子替换后的新连接热更新；已有连接不受影响。
+		GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
+			loaded, err := tls.LoadX509KeyPair(certFile, keyFile)
+			if err != nil {
+				return nil, fmt.Errorf("reload server cert/key: %w", err)
+			}
+			return &loaded, nil
+		},
 	}, nil
 }
 

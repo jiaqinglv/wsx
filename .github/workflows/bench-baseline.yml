@@ -1,0 +1,175 @@
+name: Bench baseline (ubuntu-latest)
+
+# 在 ubuntu-latest + go.mod 声明的 Go 版本上真实运行 nightly 同款 5 个基准，
+# 生成 testdata/bench/<go-version>-linux-amd64-wsx.txt 并推送到 ci-bench-baseline
+# 分支（不直接推 main，避免分支保护/触发循环）。人工复核后再取回该文件提交到 main。
+on:
+  push:
+    paths:
+      - '.github/workflows/bench-baseline.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  generate-baseline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: true
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Generate ubuntu-latest benchmark baseline
+        run: |
+          set -euo pipefail
+          goversion=$(go env GOVERSION)
+          go_version=${goversion#go}
+          if [ -z "${go_version}" ]; then
+            echo "ERROR: empty Go version from go env GOVERSION" >&2
+            exit 1
+          fi
+          baseline="testdata/bench/${go_version}-linux-amd64-wsx.txt"
+          mkdir -p testdata/bench artifacts/bench-baseline
+          tmp="$(mktemp)"
+          trap 'rm -f "$tmp"' EXIT
+
+          printf '# Go %s linux/x86_64 benchmark baseline (generated on ubuntu-latest)\n' "$goversion" > "$tmp"
+
+          run_bench() {
+            local pkg="$1"
+            local pattern="$2"
+            shift 2
+            local log
+            log=$(go test -run '^$' -bench "$pattern" -benchmem -benchtime=1s -count=6 -timeout=15m "$pkg" 2>&1)
+            printf '%s\n' "$log"
+            for name in "$@"; do
+              if ! printf '%s\n' "$log" | grep -Eq "^${name}(-[0-9]+)?[[:space:]]"; then
+                echo "ERROR: benchmark ${name} matched no target in ${pkg}" >&2
+                exit 1
+              fi
+            done
+            printf '%s\n' "$log" >> "$tmp"
+          }
+
+          run_bench . '^(BenchmarkCheckHeartbeat10000|BenchmarkSpaceSendAll100|BenchmarkMapRangeInto1000)$' \
+            BenchmarkCheckHeartbeat10000 BenchmarkSpaceSendAll100 BenchmarkMapRangeInto1000
+          run_bench ./connect '^BenchmarkClientConnectSendData$' BenchmarkClientConnectSendData
+          run_bench ./internal/pkg/pool '^BenchmarkPoolSubmit$' BenchmarkPoolSubmit
+
+          expected="BenchmarkCheckHeartbeat10000 BenchmarkSpaceSendAll100 BenchmarkMapRangeInto1000 BenchmarkClientConnectSendData BenchmarkPoolSubmit"
+          awk -v expected="$expected" '
+            BEGIN {
+              n = split(expected, parts, " ")
+              for (i = 1; i <= n; i++) want[parts[i]] = 1
+            }
+            /^Benchmark/ {
+              name = $1
+              sub(/-[0-9]+$/, "", name)
+              alloc = ""
+              for (i = 2; i <= NF; i++) {
+                if ($i == "allocs/op") { alloc = $(i - 1); break }
+              }
+              if (alloc == "") {
+                printf "ERROR: benchmark %s missing allocs/op in generated baseline\n", name > "/dev/stderr"
+                bad = 1
+                next
+              }
+              if (name in want) {
+                seen[name]++
+                if (!(name in max_alloc) || alloc + 0 > max_alloc[name] + 0) max_alloc[name] = alloc
+              }
+            }
+            END {
+              for (name in want) {
+                if (!(name in seen) || seen[name] == 0) {
+                  printf "ERROR: benchmark %s missing from generated baseline\n", name > "/dev/stderr"
+                  bad = 1
+                }
+              }
+              if (bad) exit 1
+              for (name in want) {
+                printf "OK: %s samples=%d max_allocs/op=%s\n", name, seen[name], max_alloc[name]
+              }
+            }
+          ' "$tmp"
+
+          cp "$tmp" "$baseline"
+          cp "$tmp" "artifacts/bench-baseline/$(basename "$baseline")"
+
+          if ! git diff --quiet -- go.mod go.sum; then
+            echo "ERROR: baseline generation modified go.mod/go.sum" >&2
+            git diff -- go.mod go.sum >&2
+            exit 1
+          fi
+
+          sha256=$(sha256sum "$baseline" | awk '{print $1}')
+          echo "Generated baseline: ${baseline}"
+          echo "SHA256: ${sha256}"
+          echo "--- content summary ---"
+          grep -E '^(#|goos:|goarch:|pkg:|cpu:)' "$baseline" || true
+          awk '/^Benchmark/ {name=$1; sub(/-[0-9]+$/, "", name); for (i=2; i<=NF; i++) { if ($i == "allocs/op") { alloc=$(i-1); break } } if (alloc != "" && (!(name in max) || alloc + 0 > max[name] + 0)) max[name] = alloc + 0; count[name]++} END {for (n in count) printf "%s lines=%d max_allocs/op=%s\n", n, count[n], max[n]}' "$baseline" | sort
+
+          {
+            echo "BASELINE_FILE=${baseline}"
+            echo "BASELINE_SHA256=${sha256}"
+          } >> "$GITHUB_ENV"
+          {
+            echo "### ubuntu-latest benchmark baseline generated"
+            echo ""
+            echo "- file: \`${baseline}\`"
+            echo "- go: \`${goversion}\`"
+            echo "- sha256: \`${sha256}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Commit and push baseline to ci-bench-baseline
+        run: |
+          set -euo pipefail
+          baseline="${BASELINE_FILE:-}"
+          if [ -z "$baseline" ] || [ ! -f "$baseline" ]; then
+            echo "ERROR: baseline file missing: ${baseline:-<empty>}" >&2
+            exit 1
+          fi
+          if ! git diff --quiet -- go.mod go.sum; then
+            echo "ERROR: go.mod/go.sum modified before commit" >&2
+            git diff -- go.mod go.sum >&2
+            exit 1
+          fi
+          mkdir -p artifacts/bench-baseline
+          cp "$baseline" "artifacts/bench-baseline/$(basename "$baseline")"
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git add "$baseline"
+          if git diff --cached --quiet -- "$baseline"; then
+            echo "Baseline file unchanged from checked-out commit; creating marker commit for branch update"
+            git commit --allow-empty -m "chore: refresh ubuntu-latest benchmark baseline (no content change)"
+          else
+            git commit -m "chore: generate ubuntu-latest benchmark baseline ($(basename "$baseline"))"
+          fi
+
+          echo "Pushing HEAD to origin ci-bench-baseline (main is not modified)"
+          echo "SHA256: ${BASELINE_SHA256:-$(sha256sum "$baseline" | awk '{print $1}')}"
+          if ! git push origin HEAD:ci-bench-baseline 2>&1 | tee artifacts/bench-baseline/push-error.log; then
+            echo "ERROR: failed to push baseline commit to branch ci-bench-baseline; download the workflow artifact for the generated baseline and push-error.log" >&2
+            exit 1
+          fi
+
+      - name: Upload baseline artifact (fallback on failure)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bench-baseline-${{ github.run_attempt }}
+          path: artifacts/bench-baseline
+          if-no-files-found: ignore
+          retention-days: 14

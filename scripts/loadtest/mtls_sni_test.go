@@ -494,3 +494,42 @@ func TestRunMTLSServerAndClientEndToEnd(t *testing.T) {
 		t.Fatalf("mTLS client run code=%d", clientCode)
 	}
 }
+
+func TestBuildServerMTLSConfigDynamicCertificateReload(t *testing.T) {
+	pki := newMTLSTestPKI(t)
+	dir := t.TempDir()
+	certPath := filepath.Join(dir, "server.crt")
+	keyPath := filepath.Join(dir, "server.key")
+	certData, err := os.ReadFile(pki.serverCert)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyData, err := os.ReadFile(pki.serverKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(certPath, certData, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(keyPath, keyData, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := buildServerMTLSConfig(certPath, keyPath, pki.caCert)
+	if err != nil {
+		t.Fatalf("build server mTLS config: %v", err)
+	}
+	if cfg.GetCertificate == nil {
+		t.Fatal("mTLS config should provide dynamic GetCertificate for file reload")
+	}
+	got, err := cfg.GetCertificate(&tls.ClientHelloInfo{ServerName: "wsx-mtls.test"})
+	if err != nil || got == nil || len(got.Certificate) == 0 {
+		t.Fatalf("GetCertificate initial load = %v, %v", got, err)
+	}
+	// 文件缺失时新连接握手取得证书应返回错误（旧连接不受影响由 TLS 层保证）。
+	if err := os.Remove(keyPath); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cfg.GetCertificate(&tls.ClientHelloInfo{ServerName: "wsx-mtls.test"}); err == nil {
+		t.Fatal("GetCertificate should fail after key file removed")
+	}
+}
