@@ -339,7 +339,7 @@ GOTOOLCHAIN=go1.26.12 go build -o /tmp/loadtest-wsx ./scripts/loadtest
 |---|---|---|---|---|
 | CI run `52328910217` 全门禁 | **已关闭（PASS）**：9/9 job 全部通过（含 `faultinject`/`leak`） | 首轮 `faultinject` 死锁与 `leak` 基线竞态均已修复（`b1eb529`/`3c8e200`） | 已保存通过 run；无需额外动作 | 已关闭（不再阻塞） |
 | 当前提交 `508eafd` 的 50k 10m soak 重跑 | **PASS**（§3.8，已归档 hash） | 已完成修正 run；首轮因 `-server-duration 660s` 提前到期无效 | 无需额外动作；保留证据与 hash，首轮无效说明已记录 | 当前提交长稳结论已关闭（仅本地 loopback 10 分钟） |
-| `ubuntu-latest` 固定环境 benchstat 基线 | 未完成 | 当前 1.27.5 基线为 N100 本地 provenance，非 CI 固定环境 | 在 `ubuntu-latest` + 与 `go.mod` 一致的 Go 版本 + 干净发布提交上真实生成基线并跑通 nightly benchstat/allocs 门禁；保留旧证据，不覆盖伪造 | **阻塞正式 release signoff** |
+| `ubuntu-latest` 固定环境 benchstat 基线 | 未完成（nightly 定时门禁当前失败） | 当前 1.27.5 基线为 N100 本地 provenance，非 CI 固定环境；2026-12-29 nightly 定时 run `52428671798`（`c5980c4`）在 step 4 `Benchmark nightly - benchstat time/allocs gate` 失败（日志需仓库 admin 权限；需重点排查固定环境基线与时间门禁） | 在 `ubuntu-latest` + 与 `go.mod` 一致的 Go 版本 + 干净发布提交上真实生成基线并跑通 nightly benchstat/allocs 门禁；保留旧证据，不覆盖伪造 | **阻塞正式 release signoff** |
 | 生产/预发长期 shadow 观察 | 未完成 | 仅有本地约 160s、最高 2000 连接的 loopback shadow ramp | 以生产等价配置运行有界长期流量，归档 `HeartbeatShadowChecks/Mismatches`、`SpaceManagerShadowMismatches`、版本 shadow 指标及失配解释；记录环境/时长/流量/配置 | **阻塞正式 release signoff** |
 | 部署侧 mTLS/SNI 长稳 | 未完成（本地 harness 已补齐） | 2026-12-29 已扩展 `scripts/loadtest` mTLS/SNI flag 并在本地 loopback 完成 50/100 两档 soak PASS（[`../performance/mtls_sni_harness_soak_2026-12-29.md`](../performance/mtls_sni_harness_soak_2026-12-29.md)）；仍缺部署环境真实证书/代理/长期观测 | 在明确证书/mTLS/SNI 与 `tls_reload_interval_seconds>0` 的部署环境长跑，记录握手/认证错误、reload 失败/回滚、goroutine/FD/RSS、证书过期窗口与重启恢复 | **阻塞部署侧/TLS 生产签核** |
 | 正式独立评审 | 未完成 | 本记录由本地验证汇总起草，不是独立评审 | 独立 reviewer 复核本记录、证据与残余风险，给出逐项结论/豁免、姓名与日期；不得由本文件代签 | **阻塞正式签核** |
@@ -357,7 +357,7 @@ GOTOOLCHAIN=go1.26.12 go build -o /tmp/loadtest-wsx ./scripts/loadtest
 | 本地灰度 | shadow 结束时资源与连接清理 | [x] | §3.1，`Clients=0/Spaces=0`，driver/server 清理完成 |
 | 本地 TLS | TLS 静态证书 soaking `50/100`，hold 25s，独立 server/driver | [x] | §3.4，两档 PASS，echo/广播 100%，错误 0；server `auth_ok=100/auth_errors=0/bcast_errors=0/stop_err=<nil>` |
 | 本地 TLS | TLS 证书热更新 soaking，16 次轮换，`require_tls=true` | [x] | §3.5，driver 两档 PASS，echo/广播 100%；server `auth_ok=100/auth_errors=0/callback_errors=0`，`stop_reason=signal`；此前失败为 `-server-duration` 到期所致，非 TLS 热更新 bug（README 已补充） |
-| 本地回归 | 回滚 §3.1–§3.5 可执行命令复跑 | [x] | §3.2，全部退出码 0；旧实现代码回滚未执行；`go1.27.5-X` |
+| 本地回归 | 回滚 §3.1–§3.5 可执行命令复跑 | [x] | §3.2，全部退出码 0；旧实现代码级回滚演练已于 2026-12-29 在临时 worktree 完成并恢复（见 [`migration_rollback_review_2026-12-27.md`](migration_rollback_review_2026-12-27.md) §5）；`go1.27.5-X` |
 | 本地回归 | TLS/mTLS/SNI 库级 race 测试 | [x] | §3.3，12/12 PASS，无 DATA RACE；`go1.27.5-X` |
 | 本地回归 | CI `faultinject` 根因修复与本地验证 | [x] | §3.6，根因 `lock_sample_test.go` 死锁，修复后本地 `count=500` 与完整 `ws_faultinject` race 通过；远端 run `52328910217` 已通过 |
 | 长稳 | 历史 50k 10m soak r3（`019f8e5`） | [x] | §3.7，历史 PASS；仅 10 分钟，非当前提交 |
@@ -365,11 +365,11 @@ GOTOOLCHAIN=go1.26.12 go build -o /tmp/loadtest-wsx ./scripts/loadtest
 | CI | CI run `52328910217` 全门禁 | [x] | 9/9 job 全通过（含 `faultinject`、`leak`）；`leak` 首轮基线竞态已由 `3c8e200` 修复 |
 | 基线 | `ubuntu-latest` 固定环境 benchstat 基线 | [ ] | §4；当前 N100 本地 provenance，需 CI 真实生成 |
 | 外部灰度 | 预发/生产长期 shadow 观察与失配解释 | [ ] | §4；本地 160s/2000 连接不替代 |
-| 外部 TLS | 部署侧 mTLS/SNI 长稳与 reload 失败/回滚观测 | [ ] | §4；本地 TLS 静态/热更新 soaking 为 loopback 短时证据，且 loadtest 当前无 mTLS client cert/ClientCAs/SNI 支持 |
+| 外部 TLS | 部署侧 mTLS/SNI 长稳与 reload 失败/回滚观测 | [ ] | §4；本地 TLS 静态/热更新 soaking 与 2026-12-29 mTLS+SNI harness 50/100 soak 均为 loopback 短时证据，部署环境长稳仍待外部 |
 | 发布评审 | 正式独立评审、豁免与责任人签核 | [ ] | §4；本记录不代签 |
 | 生产发布 | 生产外部部署、灰度放量与线上观察 | [ ] | §4；未完成 |
 | 可选长稳 | 30 分钟/1 小时长稳（如外部明确要求） | [ ] | 2026-12-27 决策不做 30 分钟；仅按外部要求另行安排 |
-| 回滚演练 | 旧实现临时回退的代码级演练（§3.3） | [ ] | 本轮只读约束未执行，仅运行基准；如需正式评审确认，在受控分支/变更中执行并归档 |
+| 回滚演练 | 旧实现临时回退的代码级演练（§3.3） | [x] | 2026-12-29 已在临时 worktree 真实执行（Map.Range 旧实现测试/race/覆盖率/基准对比并恢复），证据 `testdata/bench/rollback-drill-2026-12-29-maprange-*`，见 [`migration_rollback_review_2026-12-27.md`](migration_rollback_review_2026-12-27.md) §5 |
 
 ## 6. 残余风险与回滚
 
