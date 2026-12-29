@@ -1,6 +1,6 @@
 # ubuntu-latest 固定环境基准基线自动生成（2026-12-29）
 
-> 状态：**workflow 已在 ubuntu-latest 真实执行成功（run `52446986163`，`head_sha=da2a9a7`），生成基线已取回并替换 `testdata/bench/1.27.5-linux-amd64-wsx.txt`（sha256 `82b45bff07a61bcfd6f36e5c77ffb1cc2d76ed6aa17c62e4efff15eebb063b78`，cpu `INTEL(R) XEON(R) PLATINUM 8573C`，分支 `ci-bench-baseline` commit `1323e11`）**。同时修正 nightly：benchstat 输入去 `cpu:` 行避免不同 runner CPU 型号被认为不同组而无法比较，并增加 `push: paths: testdata/bench/*-linux-amd64-wsx.txt` 触发复核。取回基线后的 nightly 复核以该次 push 触发的 Nightly run 为准（不得在未运行前声称已通过）。
+> 状态：**workflow 已在 ubuntu-latest 真实执行成功（run `52446986163`，`head_sha=da2a9a7`），生成基线已取回并替换 `testdata/bench/1.27.5-linux-amd64-wsx.txt`（sha256 `82b45bff07a61bcfd6f36e5c77ffb1cc2d76ed6aa17c62e4efff15eebb063b78`，cpu `INTEL(R) XEON(R) PLATINUM 8573C`，分支 `ci-bench-baseline` commit `1323e11`）**。同时修正 nightly：benchstat 输入去 `cpu:` 行避免不同 runner CPU 型号被认为不同组而无法比较，并增加 `push: paths: testdata/bench/*-linux-amd64-wsx.txt` 触发复核。取回基线后的 Nightly 复核已通过：push 基线触发的 Nightly run `52459486644`（`86d679d`，event=push）**completed success**，benchstat/allocs 门禁在 ubuntu-latest 通过。
 
 ## 1. nightly 失败诊断（run 52428671798 / c5980c4）
 

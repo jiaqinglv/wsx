@@ -3,7 +3,7 @@
 > 范围：对应 `docs/performance/next_optimization_plan_2026-12-24.md` P2-2 与 `remaining_batches_blockers.md` 中可本地核实的评估/收尾项；本文只给出结论、依据（file:line）、后续命令与签核清单，不修改 README/CHANGELOG/中央状态文档。代码基线：`18d3db2`（原始评估记录基于 `03567a3`，后续已同步中央文档与 `example/README.md` 状态块；本文件保留评估结论与待办，不构成正式签核）。
 > 判定口径：区分「需要代码改」「仅文档约束」「发布流程待办」，并标明对默认路径/代码合并与正式发布签核的阻塞性；不伪造基准/观测数值，缺失项一律标待办。
 >
-> **2026-12-29 缺口自动化进展**：慢消费者矩阵 16/16 PASS、pool16 50k 容量 PASS、SLO 内部基线定案、监控清单、mTLS/SNI harness 本地 soak PASS、Map.Range 代码级回滚演练、profile/lockgraph 仓库内评审与证据边界声明已落地（见 [`remaining_batches_blockers.md`](remaining_batches_blockers.md) 2026-12-29 块与 [`release_signoff_preprod_gray_soak_2026-12-28.md`](release_signoff_preprod_gray_soak_2026-12-28.md) 顶部更新）；生产长期 shadow、部署侧 mTLS/SNI 长稳（本轮已补本地 reload harness）、正式独立评审与生产灰度仍为外部项；`ubuntu-latest` 基线已由 `bench-baseline.yml` 真实生成（run `52446986163`）并替换 `1.27.5` 本地 provenance，nightly 通过 push 基线触发复核。
+> **2026-12-29 缺口自动化进展**：慢消费者矩阵 16/16 PASS、pool16 50k 容量 PASS、SLO 内部基线定案、监控清单、mTLS/SNI harness 本地 soak PASS、Map.Range 代码级回滚演练、profile/lockgraph 仓库内评审与证据边界声明已落地（见 [`remaining_batches_blockers.md`](remaining_batches_blockers.md) 2026-12-29 块与 [`release_signoff_preprod_gray_soak_2026-12-28.md`](release_signoff_preprod_gray_soak_2026-12-28.md) 顶部更新）；生产长期 shadow、部署侧 mTLS/SNI 长稳（本轮已补本地 reload harness）、正式独立评审与生产灰度仍为外部项；`ubuntu-latest` 基线已由 `bench-baseline.yml` 真实生成（run `52446986163`）并替换 `1.27.5` 本地 provenance，Nightly push 复核 run `52459486644` **success**（该项已关闭）。
 >
 > **2026-12-29 更新**：仓库 Go 版本声明统一为 **Go 1.27.5**（`go.mod` 为 `go 1.27.5`，固定环境结构兼容基线为 `testdata/bench/1.27.5-linux-amd64-wsx.txt`；历史 `testdata/bench/1.26.12-linux-amd64-wsx.txt` 与 `1.25.0-linux-amd64-410ee6f.txt` 保留作历史证据；`ubuntu-latest` 正式基线仍待办）。
 >

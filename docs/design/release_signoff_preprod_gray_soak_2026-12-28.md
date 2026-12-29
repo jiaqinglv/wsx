@@ -339,7 +339,7 @@ GOTOOLCHAIN=go1.26.12 go build -o /tmp/loadtest-wsx ./scripts/loadtest
 |---|---|---|---|---|
 | CI run `52328910217` 全门禁 | **已关闭（PASS）**：9/9 job 全部通过（含 `faultinject`/`leak`） | 首轮 `faultinject` 死锁与 `leak` 基线竞态均已修复（`b1eb529`/`3c8e200`） | 已保存通过 run；无需额外动作 | 已关闭（不再阻塞） |
 | 当前提交 `508eafd` 的 50k 10m soak 重跑 | **PASS**（§3.8，已归档 hash） | 已完成修正 run；首轮因 `-server-duration 660s` 提前到期无效 | 无需额外动作；保留证据与 hash，首轮无效说明已记录 | 当前提交长稳结论已关闭（仅本地 loopback 10 分钟） |
-| `ubuntu-latest` 固定环境 benchstat 基线 | 未完成（nightly 定时门禁当前失败） | 当前 1.27.5 基线为 N100 本地 provenance，非 CI 固定环境；2026-12-29 nightly 定时 run `52428671798`（`c5980c4`）在 step 4 `Benchmark nightly - benchstat time/allocs gate` 失败（日志需仓库 admin 权限；需重点排查固定环境基线与时间门禁） | 在 `ubuntu-latest` + 与 `go.mod` 一致的 Go 版本 + 干净发布提交上真实生成基线并跑通 nightly benchstat/allocs 门禁；保留旧证据，不覆盖伪造 | **阻塞正式 release signoff** |
+| `ubuntu-latest` 固定环境 benchstat 基线 | **已关闭（PASS，2026-12-29）** | 由 `bench-baseline.yml` 在 ubuntu-latest 真实生成基线（run `52446986163`，`1.27.5-linux-amd64-wsx.txt` sha256 `82b45bff...`，cpu Xeon 8573C）；修正 nightly benchstat 按 `cpu:` 元数据分组导致不同 runner CPU 不可比的问题；push 基线触发的 Nightly run `52459486644`（`86d679d`，event=push）**completed success** | 已留存基线/工作流/run 记录；历史 N100 基线保留为历史证据 | 已关闭（不再阻塞） |
 | 生产/预发长期 shadow 观察 | 未完成 | 仅有本地约 160s、最高 2000 连接的 loopback shadow ramp | 以生产等价配置运行有界长期流量，归档 `HeartbeatShadowChecks/Mismatches`、`SpaceManagerShadowMismatches`、版本 shadow 指标及失配解释；记录环境/时长/流量/配置 | **阻塞正式 release signoff** |
 | 部署侧 mTLS/SNI 长稳 | 未完成（本地 harness 已补齐） | 2026-12-29 已扩展 `scripts/loadtest` mTLS/SNI flag 并在本地 loopback 完成 50/100 两档 soak PASS（[`../performance/mtls_sni_harness_soak_2026-12-29.md`](../performance/mtls_sni_harness_soak_2026-12-29.md)）；仍缺部署环境真实证书/代理/长期观测 | 在明确证书/mTLS/SNI 与 `tls_reload_interval_seconds>0` 的部署环境长跑，记录握手/认证错误、reload 失败/回滚、goroutine/FD/RSS、证书过期窗口与重启恢复 | **阻塞部署侧/TLS 生产签核** |
 | 正式独立评审 | 未完成 | 本记录由本地验证汇总起草，不是独立评审 | 独立 reviewer 复核本记录、证据与残余风险，给出逐项结论/豁免、姓名与日期；不得由本文件代签 | **阻塞正式签核** |
@@ -363,7 +363,7 @@ GOTOOLCHAIN=go1.26.12 go build -o /tmp/loadtest-wsx ./scripts/loadtest
 | 长稳 | 历史 50k 10m soak r3（`019f8e5`） | [x] | §3.7，历史 PASS；仅 10 分钟，非当前提交 |
 | 长稳 | 当前 `508eafd` 50k 10m soak（修正 `-server-duration 780s` 重跑） | [x] | §3.8，PASS：50,000 连接、echo/广播 100%、错误 0、清理完成；首轮因服务端提前到期无效已记录；证据 4 文件归档并含 hash |
 | CI | CI run `52328910217` 全门禁 | [x] | 9/9 job 全通过（含 `faultinject`、`leak`）；`leak` 首轮基线竞态已由 `3c8e200` 修复 |
-| 基线 | `ubuntu-latest` 固定环境 benchstat 基线 | [ ] | §4；当前 N100 本地 provenance，需 CI 真实生成 |
+| 基线 | `ubuntu-latest` 固定环境 benchstat 基线 | [x] | §4；2026-12-29 `bench-baseline.yml` 真实生成（run `52446986163`，sha256 `82b45bff...`），Nightly push run `52459486644` 通过 |
 | 外部灰度 | 预发/生产长期 shadow 观察与失配解释 | [ ] | §4；本地 160s/2000 连接不替代 |
 | 外部 TLS | 部署侧 mTLS/SNI 长稳与 reload 失败/回滚观测 | [ ] | §4；本地 TLS 静态/热更新 soaking 与 2026-12-29 mTLS+SNI harness 50/100 soak 均为 loopback 短时证据，部署环境长稳仍待外部 |
 | 发布评审 | 正式独立评审、豁免与责任人签核 | [ ] | §4；本记录不代签 |

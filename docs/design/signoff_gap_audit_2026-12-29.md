@@ -1,5 +1,7 @@
 # 生产使用前未关闭缺口独立核对审计（2026-12-29）
 
+> **2026-12-29 后续更新**：`ubuntu-latest` 基线（`bench-baseline.yml` run `52446986163`）已真实生成并替换，Nightly push 复核 run `52459486644` **success**（该项关闭）；mTLS+SNI+证书轮换本地 harness soak 3/3 轮换生效 PASS（[`../performance/mtls_sni_reload_soak_2026-12-29.md`](../performance/mtls_sni_reload_soak_2026-12-29.md)）；root/connect/pool race/faultinject 偶发失败与 lograte/callbackcontrol 覆盖率偶发漏覆盖已修复。其余外部缺口状态见 [`release_signoff_preprod_gray_soak_2026-12-28.md`](release_signoff_preprod_gray_soak_2026-12-28.md) 与 [`remaining_batches_blockers.md`](remaining_batches_blockers.md) 最新更新块。
+
 > 审计性质：**仓库内只读核对 + 本审计文档新建**；不修改其他文件、不提交、不推送。本文不构成正式独立评审签字或生产放行结论，所有“未完成/阻塞”项保持原状态；不伪造 PASS、数值或签名。
 >
 > 审计日期：2026-12-29
