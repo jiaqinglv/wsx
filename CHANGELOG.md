@@ -12,6 +12,9 @@
   - `scripts/loadtest` 新增 mTLS/SNI 能力（`-mtls`/`-client-ca`/`-client-cert`/`-client-key`/`-server-name`，默认关闭兼容现状）与 100% 覆盖测试；本地 wss mTLS+SNI 50/100 两档 soak PASS（`docs/performance/mtls_sni_harness_soak_2026-12-29.md`）。
   - 新增 `.github/scripts/run_slow_consumer_matrix.py` 与慢消费者矩阵 16 组实测 16/16 PASS（0/1/5/10% × workers 1/4/8/16，证据 `testdata/bench/writer-pool-slow-consumer-matrix-2026-12-29/`）；pool16 50k 容量实测 PASS（`docs/performance/writer_pool_pool16_50k_2026-12-29.md`）。
   - 文档/流程：SLO 内部基线定案、生产监控清单、Map.Range 代码级回滚演练（`testdata/bench/rollback-drill-2026-12-29-maprange-*`）、profile 评审确认、lockgraph unresolved 审计、证据边界声明；外部生产 shadow/部署侧 mTLS-SNI/ubuntu-latest 基线/独立评审仍需外部完成。
+  - mTLS/SNI+证书轮换 harness（`.github/scripts/run_mtls_sni_soak.py`）本地 soak 50/100 两档、3/3 轮换生效 PASS；修复 loadtest `-mtls` 自定义 `tls.Config` 无动态证书重载问题（`GetCertificate` 按文件重新加载，覆盖测试 100%）。
+  - ubuntu-latest 真实基准基线由新增 `.github/workflows/bench-baseline.yml` 生成（run `52446986163`，`1.27.5-linux-amd64-wsx.txt` sha256 `82b45bff...`），并修复 nightly benchstat 按 `cpu:` 元数据拆分导致不同 runner CPU 不可比的问题；nightly 增加基线文件 push 触发复核。
+  - 修复 root/connect/internal/pkg/pool 在 `-race -count=3 -shuffle=on` / `ws_faultinject` 下偶发失败根因（唤醒阻塞死锁、握手回调超时统计、异步认证中间断言竞态、pool fake clock timer 注册顺序/瞬态过载、reconnect 关闭竞态重复 OnClose、Close 终态槽位释放顺序）。
 
 ## [v2.1.0] - 2026-12-28
 

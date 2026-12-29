@@ -290,7 +290,7 @@ func TestExtraSpaceAsyncHelpers(t *testing.T) {
 	hW.shardQueues[0] = append(hW.shardQueues[0], broadcastJob{})
 	wake := hW.wakes[0]
 	hW.mu.Unlock()
-	wake <- struct{}{}
+	wakeNonBlocking(wake)
 	waitForCondition(t, time.Second, func() bool {
 		hW.mu.Lock()
 		defer hW.mu.Unlock()
@@ -300,7 +300,7 @@ func TestExtraSpaceAsyncHelpers(t *testing.T) {
 	hW.stoppingFlag.Store(true)
 	wake = hW.wakes[0]
 	hW.mu.Unlock()
-	wake <- struct{}{}
+	wakeNonBlocking(wake)
 	waitForCondition(t, time.Second, func() bool {
 		hW.mu.Lock()
 		defer hW.mu.Unlock()

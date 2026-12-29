@@ -122,7 +122,7 @@ python3 .github/scripts/check_loadtest.py --kind ramp \
 | 5–10% 大消息慢消费者隔离边界（validation §5.4 试跑 5% stall + 128KiB 慢 echo 时快速 echo 完整率 38.89%、send_errors 193708） | **待评估** | 需结合溢出上限/写超时/队列预算/独立 driver 评估；不得把 25 慢连接压力用例结论外推到 5–10% 大消息。 |
 | 溢出/自适应 worker 策略默认值 | **默认不调整** | 16 组矩阵默认配置下未触发溢出/强制关闭且全部通过；有界溢出路径由 2 个压力用例验证；pool16 50k 容量通过但 Tier B wait 超阈值，候选默认仍 `workers=4`、`writer_pool_enabled=false`。 |
 | 50k 对外承诺与是否重开长稳 | **未立项** | 按 2026-12-27 决策不做 30 分钟长稳；若外部签核要求 30m/1h 或对外承诺 50k 延迟，需单独立项。 |
-| 批处理收益验证（`CoalescedWakes`/`BatchRequeues` 在既有负载下为 0） | **待构造场景** | 需高频小消息/热点广播场景验证，不能以未触发机制作为达成依据。 |
+| 批处理收益验证（常规 10k/20k 负载下 `CoalescedWakes`/`BatchRequeues` 为 0；P3 50k/soak 有少量 coalesced/requeue 观测） | **待构造场景** | 需高频小消息/热点广播场景验证，不能以未触发机制作为达成依据。 |
 | 默认化（生产模板启用 writer pool） | **未决** | 保持 opt-in false；发布模板启用前需独立 driver/目标硬件复核与外部签核。 |
 | Prometheus 对 `WriterPool*`/`SpaceManagerShadowMismatches` 的默认导出 | **缺口（仅文档登记）** | 详见 [`../design/observability_monitoring_2026-12-29.md`](../design/observability_monitoring_2026-12-29.md)；生产监控需通过 `ServerStats` 自定义导出补齐，本轮不改导出代码。 |
 

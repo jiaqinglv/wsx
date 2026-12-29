@@ -4,6 +4,9 @@ on:
   schedule:
     - cron: '17 18 * * *'
   workflow_dispatch:
+  push:
+    paths:
+      - 'testdata/bench/*-linux-amd64-wsx.txt'
 
 permissions:
   contents: read
@@ -78,6 +81,16 @@ jobs:
           baseline="${baselines[0]}"
           echo "Using benchmark baseline: ${baseline}"
 
+          # benchstat 会按输出元数据中的 cpu 行分组：基线/当前运行在不同 CPU 型号
+          # runner 上时会被拆成两段而无法比较（geomean 无 vs base 列），因此仅在
+          # 喂给 benchstat 时去掉 cpu 行，保留 benchmark 名与采样值；allocs 门禁仍
+          # 使用原始 baseline/current。基线必须在 ubuntu-latest + go.mod Go 版本上
+          # 真实生成（见 .github/workflows/bench-baseline.yml）。
+          benchstat_baseline="$tmpdir/baseline.benchstat.txt"
+          benchstat_current="$tmpdir/current.benchstat.txt"
+          grep -v '^cpu:' "$baseline" > "$benchstat_baseline" || true
+          grep -v '^cpu:' "$current" > "$benchstat_current" || true
+
           expected="BenchmarkCheckHeartbeat10000 BenchmarkSpaceSendAll100 BenchmarkMapRangeInto1000 BenchmarkClientConnectSendData BenchmarkPoolSubmit"
           awk -v basefile="$baseline" -v expected="$expected" '
             BEGIN {
@@ -132,7 +145,7 @@ jobs:
             exit 1
           fi
           benchstat_csv="$tmpdir/benchstat.csv"
-          go run "golang.org/x/perf/cmd/benchstat@${BENCHSTAT_VERSION}" -alpha 0.05 -format csv "$baseline" "$current" > "$benchstat_csv"
+          go run "golang.org/x/perf/cmd/benchstat@${BENCHSTAT_VERSION}" -alpha 0.05 -format csv "$benchstat_baseline" "$benchstat_current" > "$benchstat_csv"
           cat "$benchstat_csv"
           if ! git diff --quiet -- go.mod go.sum; then
             echo "ERROR: benchstat invocation modified go.mod/go.sum" >&2

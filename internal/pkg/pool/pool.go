@@ -657,6 +657,17 @@ func (p *Pool) waitRetry(ctx context.Context, gen uint64, delay time.Duration) (
 	}
 	done := ctx.Done()
 	w := newRetryWaiter()
+	// 先创建 timer 再入队并对外可见 retryWaiting，保证观察到重试等待者的
+	// 调用方（如注入 fake clock 的测试）推进时钟时定时器已注册，不会丢失本次等待。
+	timer := p.clk.NewTimer(delay)
+	defer func() {
+		if !timer.Stop() {
+			select {
+			case <-timer.C():
+			default:
+			}
+		}
+	}()
 	p.lock()
 	if p.closed {
 		p.unlock()
@@ -691,16 +702,6 @@ func (p *Pool) waitRetry(ctx context.Context, gen uint64, delay time.Duration) (
 		}()
 	}
 	p.unlock()
-
-	timer := p.clk.NewTimer(delay)
-	defer func() {
-		if !timer.Stop() {
-			select {
-			case <-timer.C():
-			default:
-			}
-		}
-	}()
 
 	for {
 		timedOut := false

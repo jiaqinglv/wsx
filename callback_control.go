@@ -142,7 +142,7 @@ func (ws *Server) invokeOnHandshake(req *http.Request, tr *Transport) error {
 	ctx, cancel := context.WithTimeout(baseCtx, timeout)
 	defer cancel()
 	resultCh := make(chan error, 1)
-	if err := ctrl.DoWithGID(ctx, timeout, func(gid uint64) {
+	if err := ctrl.DoWithGID(baseCtx, timeout, func(gid uint64) {
 		resultCh <- runCallback(ctx, gid)
 	}); err != nil {
 		safeLogError(ws.loggerOrDefault(), "on handshake callback failed", "error", err)

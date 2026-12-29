@@ -2806,12 +2806,13 @@ func (c *Client) finalizeCloseOutcome(o *closeOutcome, server *Server, cbErr, pa
 				server.recordClientCloseError(c.ID, result)
 			}
 		}
-		// 先发布完整关闭结果（关闭 closeDone），再释放终端槽位/关闭 entry.done，
-		// 避免等待 entry.done 的一方看到 finalized 却拿不到结果。
-		state.CommitFinalize()
+		// 先记录结果并释放终端槽位/关闭 entry.done，再发布 CloseDone：
+		// Close 返回时 StopCallbacksPending 已收敛，且 entry.done 等待方可通过
+		// 已写入的 closeResult 读取同一结果。
 		if entry != nil && server != nil {
 			server.releaseStopCallback(entry, result)
 		}
+		state.CommitFinalize()
 	}
 	return c.closeResult()
 }

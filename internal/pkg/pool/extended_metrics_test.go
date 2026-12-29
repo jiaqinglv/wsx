@@ -3,6 +3,7 @@ package pool
 import (
 	"context"
 	"errors"
+	"runtime"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -124,7 +125,21 @@ func TestPoolExtendedMetricsDisabledNoClockCallsAndZeroStats(t *testing.T) {
 func TestPoolExtendedMetricsAdmissionWaits(t *testing.T) {
 	start := time.Unix(100, 0).UTC()
 	fake := clock.NewFake(start)
-	p, err := New(Options{Size: 1, ExtendedMetrics: true, Clock: fake, Logger: discardLogger()})
+	baseDeps := defaultPoolDeps()
+	deps := baseDeps
+	deps.submit = func(ap *ants.Pool, task func()) error {
+		for {
+			err := baseDeps.submit(ap, task)
+			if !errors.Is(err, ants.ErrPoolOverload) {
+				return err
+			}
+			// 准入槽位释放与 ants worker 归还之间存在瞬态窗口；本测试使用
+			// fake clock 驱动准入等待，不能让瞬态过载落入不推进时钟的重试等待。
+			// 让出调度等待 worker 归还后再提交。
+			runtime.Gosched()
+		}
+	}
+	p, err := newWithDeps(Options{Size: 1, ExtendedMetrics: true, Clock: fake, Logger: discardLogger()}, deps)
 	if err != nil {
 		t.Fatal(err)
 	}

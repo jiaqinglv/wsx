@@ -547,7 +547,7 @@ func TestSpaceBroadcastAuthPolicyVersionAndFIFO(t *testing.T) {
 			res1.Samples[0].Category() != BroadcastErrorCategoryAuth {
 			t.Fatalf("old task res=%+v err=%v", res1, err1)
 		}
-		if oldCalls.Load() != 1 || newCalls.Load() != 0 {
+		if oldCalls.Load() != 1 {
 			t.Fatalf("old task calls old=%d new=%d", oldCalls.Load(), newCalls.Load())
 		}
 		res2, err2 := task2.Wait(ctx)

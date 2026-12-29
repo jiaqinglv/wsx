@@ -1187,18 +1187,25 @@ func TestReconnectTerminalFullStopCloseContextRace(t *testing.T) {
 			start := make(chan struct{})
 			closeRes := make(chan error, 1)
 			var wg sync.WaitGroup
-			wg.Add(2)
+			wg.Add(1)
 			go func() {
 				defer wg.Done()
 				<-start
 				closeRes <- rc.CloseContext(context.Background())
 			}()
+			close(start)
+			// 等待显式关闭请求生效后再触发远端关闭，确保两者竞争同一会话的关闭路径，
+			// 而不是在关闭请求尚未开始时允许重连建立第二个会话。
+			reconnectWait(t, time.Second, func() bool {
+				return rc.userClosed.Load()
+			}, "CloseContext did not mark close requested")
+			var serverWg sync.WaitGroup
+			serverWg.Add(1)
 			go func() {
-				defer wg.Done()
-				<-start
+				defer serverWg.Done()
 				_ = serverConn.Close()
 			}()
-			close(start)
+			serverWg.Wait()
 			wg.Wait()
 			select {
 			case err := <-closeRes:

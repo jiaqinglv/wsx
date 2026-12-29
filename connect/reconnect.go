@@ -611,7 +611,7 @@ func (c *ReconnectClient) canceledByParent() bool {
 }
 
 func (c *ReconnectClient) stoppedOrDone() bool {
-	return c.isStopped() || c.isCtxDone()
+	return c.isStopped() || c.isCtxDone() || c.userClosed.Load()
 }
 
 func (c *ReconnectClient) stopIfCtxDone() {
@@ -643,7 +643,8 @@ func (c *ReconnectClient) reconnectLoop(initialClosed <-chan error) {
 				lastErr = reason
 			}
 		}
-		if c.isStopped() {
+		if c.stoppedOrDone() {
+			c.stopIfCtxDone()
 			return
 		}
 		// 只有连接稳定存活达到最小稳定期后才重置重试预算和退避。
@@ -1352,7 +1353,7 @@ func (c *ReconnectClient) randomFloat() float64 {
 func (c *ReconnectClient) setCurrent(client *ClientConnect) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.stopped {
+	if c.stopped || c.userClosed.Load() {
 		return false
 	}
 	old := c.current
@@ -1536,13 +1537,13 @@ func (c *ReconnectClient) CloseContext(ctx context.Context) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	c.userClosed.Store(true)
 	gid := currentGoroutineID()
 	c.mu.Lock()
 	active := c.current
 	c.mu.Unlock()
 	reentrantClient := active != nil && gid != 0 &&
 		(active.workerGID.Load() == gid || active.asyncNotifyGID.Load() == gid)
-	c.userClosed.Store(true)
 	c.stop()
 	c.mu.Lock()
 	stopNotifyErr := c.stopNotifyErr
