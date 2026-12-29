@@ -175,6 +175,7 @@
 | [`lockgraph_unresolved_audit_2026-12-29.md`](design/lockgraph_unresolved_audit_2026-12-29.md) | lockgraph 143 个 unresolved 复核审计（按文件/函数/原因聚合分类、逐项核实为保守标记、无真实锁风险、未改基线 JSON） |
 | [`evidence_boundaries_2026-12-29.md`](design/evidence_boundaries_2026-12-29.md) | 证据边界声明（本地 loopback/N100、规模与时长、10m 非 30m、历史 commit/Go 版本、非生产 SLA/非正式签核边界汇总） |
 | [`prometheus_writerpool_export_2026-12-29.md`](design/prometheus_writerpool_export_2026-12-29.md) | Prometheus opt-in WriterPool/Shadow 导出（`WriterPoolMetricsText`/`WriteWriterPoolMetrics` 28 项指标，不自动注册/默认输出不变） |
+| [`release_gate_local_verification_2026-12-29.md`](design/release_gate_local_verification_2026-12-29.md) | release.yml 本地等价复核记录（releasecheck/lockgraph/coverage/leak/vulncheck/race/faultinject；远端 release.yml 实跑仍未完成） |
 | [`signoff_gap_audit_2026-12-29.md`](design/signoff_gap_audit_2026-12-29.md) | 生产前未关闭缺口独立核对审计（外部阻塞项/性能 SLO 未闭环项/已关闭项/文档不一致清单与证据） |
 | [`ubuntu_baseline_generation_2026-12-29.md`](design/ubuntu_baseline_generation_2026-12-29.md) | ubuntu-latest 固定环境 benchstat 基线自动生成（nightly 失败诊断、`bench-baseline.yml` 设计/触发/取回流程、本地验证与边界） |
 
@@ -214,3 +215,4 @@
 | [`mtls_sni_reload_soak_2026-12-29.md`](performance/mtls_sni_reload_soak_2026-12-29.md) | mTLS+SNI+证书轮换自动化 harness 与本地 soak（`.github/scripts/run_mtls_sni_soak.py`，50/100 两档、3/3 轮换生效 PASS；修复 loadtest mTLS 动态 GetCertificate 热重载；非部署侧签核） |
 | [`slow_consumer_large_message_eval_2026-12-29.md`](performance/slow_consumer_large_message_eval_2026-12-29.md) | 5–10% 大消息慢消费者隔离边界评估（16 组受控实验：默认配置饱和、小队列 2MiB/1-drop 下 fast 100% 有界隔离；含广播窗口遮蔽发现与 loadtest 修复记录） |
 | [`broadcast_batch_validation_2026-12-29.md`](performance/broadcast_batch_validation_2026-12-29.md) | 广播/写池批处理收益验证（热点基准：`SetSpaceBroadcastBatchSize` 默认保持 1，writer `writer_pool_batch_size` 默认 32 且 opt-in 关闭；证据 `broadcast-batch-2026-12-29-*`） |
+| [`writer_pool_soak_50k_30m_2026-12-29.md`](performance/writer_pool_soak_50k_30m_2026-12-29.md) | Writer 池 50k（pool4）30 分钟本地 loopback soak（PASS：echo/广播 100%、0 错误、RSS 1.095–1.330GiB 稳定；证据 `writer-pool-soak-50k-30m-2026-12-29-*`；1h/生产未做） |

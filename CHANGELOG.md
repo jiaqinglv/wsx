@@ -19,6 +19,8 @@
   - 完成 5–10% 大消息慢消费者边界评估（16 组实验：默认配置饱和、2MiB/1-drop 有界隔离；证据 `slow-consumer-large-message-2026-12-29-*`）与批处理热点基准验证（`SetSpaceBroadcastBatchSize` 默认保持 1，writer batch 默认 32/opt-in 仍关闭；证据 `broadcast-batch-2026-12-29-*`）。
   - 修复 loadtest 广播完整率窗口遮蔽：新增按 window/broadcast_interval 计算的最小期望轮数下限，暴露尾部整轮广播未被 fast 客户端收到的情况（含零收件），并补单测保持 scripts/loadtest 100% 覆盖。
 
+  - 完成 50k（pool4）**30 分钟本地 loopback soak PASS**：echo 100%（45,000,113/45,000,113）、广播 100%（90,000,000/90,000,000）、全部错误 0、Writer 错误/强制关闭/清理 0、RSS 1.095–1.330GiB 稳定；证据 `testdata/bench/writer-pool-soak-50k-30m-2026-12-29-*`（1 小时/生产网络/独立 driver 仍未做）。
+
 ## [v2.1.0] - 2026-12-28
 
 ### Added（2026-12-27）
