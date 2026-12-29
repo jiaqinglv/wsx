@@ -596,7 +596,7 @@ SYS_MESSAGE = 6   系统消息（走 OnSystemMessage）
 
 #### `prometheus` 包（opt-in 文本导出）
 
-新增独立可选包 `github.com/jiaqinglv/wsx/prometheus`（无第三方依赖、不自动注册路由/全局指标）：`StatsSource` 接口（`*ws.Server` 满足）；`Handler(source)` 挂载后 GET 返回 Prometheus 文本格式（`text/plain; version=0.0.4; charset=utf-8`）、HEAD 同头无 body、其他方法 405 + Allow，nil source 视作零值统计；`WriteMetrics(w, ws.ServerStats)`/`MetricsText(ws.ServerStats)` 导出 `ServerStats` 数值/布尔字段（`ws_server_` 前缀、counter/gauge，无高基数标签；字符串/枚举字段暂不导出）；客户端侧新增 `ClientStatsSource`（`*ws.Client` 满足）、`ClientHandler(source)`、`WriteClientMetrics(w, ws.ClientStats)`/`ClientMetricsText(ws.ClientStats)`（`ws_client_` 前缀，无 ID 标签，枚举 `Status` 暂不导出）。
+新增独立可选包 `github.com/jiaqinglv/wsx/prometheus`（无第三方依赖、不自动注册路由/全局指标）：另有 `prometheus/metricsadmin` 可选包提供配置化独立内部 `/metrics` HTTP 服务（TLS/mTLS + Basic Auth、默认合并 WriterPool 指标，见 `docs/kratos_integration.md` §5）；`StatsSource` 接口（`*ws.Server` 满足）；`Handler(source)` 挂载后 GET 返回 Prometheus 文本格式（`text/plain; version=0.0.4; charset=utf-8`）、HEAD 同头无 body、其他方法 405 + Allow，nil source 视作零值统计；`WriteMetrics(w, ws.ServerStats)`/`MetricsText(ws.ServerStats)` 导出 `ServerStats` 数值/布尔字段（`ws_server_` 前缀、counter/gauge，无高基数标签；字符串/枚举字段暂不导出）；客户端侧新增 `ClientStatsSource`（`*ws.Client` 满足）、`ClientHandler(source)`、`WriteClientMetrics(w, ws.ClientStats)`/`ClientMetricsText(ws.ClientStats)`（`ws_client_` 前缀，无 ID 标签，枚举 `Status` 暂不导出）。
 
 #### `(s *Server) ReloadTLSCert() error`
 

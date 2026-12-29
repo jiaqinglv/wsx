@@ -17,7 +17,7 @@
 | `docs/` | 设计审查报告、重构方案与性能优化文档（见文末文档目录） |
 | `scripts/` | 维护脚本：`lockgraph/main.go`（锁节点/锁边基线生成与 `-check` 校验，当前 80 节点/42 边/143 未解析；未解析为跨函数/泛型调用保守标记）、`releasecheck/main.go`（只读离线发布文档/契约/静态门禁，支持 `-base <sha>`）、`loadtest/main.go`（安全/性能配置 load/ramp 压测工具，支持 `-role all\|server\|client` 独立进程观测，详见 `scripts/loadtest/README.md`）；`.github/scripts/check_loadtest.py` 为 nightly loadtest smoke 阈值校验器 |
 | `connect/` | WebSocket 客户端库（连接、重连、事件、可选异步发送队列；字段/锁已私有化，`SetOn*`/访问器迁移；脱敏错误 `Unwrap` 返回不可继续解包的脱敏代理） |
-| `prometheus/` | 可选独立 Prometheus 文本导出包（无第三方依赖；Server `StatsSource`/`Handler`/`WriteMetrics`/`MetricsText` + Client `ClientStatsSource`/`ClientHandler`/`WriteClientMetrics`/`ClientMetricsText` + 独立固定桶 `Histogram` + 独立 opt-in `BroadcastMetricsText`/`WriteBroadcastMetrics`/`NewBroadcastLatencyHistograms`；均未自动注册、不改变默认导出文本） |
+| `prometheus/` | 可选独立 Prometheus 文本导出包（无第三方依赖；Server `StatsSource`/`Handler`/`WriteMetrics`/`MetricsText` + Client `ClientStatsSource`/`ClientHandler`/`WriteClientMetrics`/`ClientMetricsText` + 独立固定桶 `Histogram` + 独立 opt-in `BroadcastMetricsText`/`WriteBroadcastMetrics`/`NewBroadcastLatencyHistograms`；`prometheus/metricsadmin/` 提供配置化独立内部 `/metrics` HTTP 服务（mTLS/Basic Auth、GET/HEAD/405、WriterPool 指标合并，`LoadConfig`/`Start`/`Shutdown`/`Err`，100% 覆盖测试）；均未自动注册、不改变默认导出文本） |
 | `internal/` | 内部包：协议、配置、错误模型、心跳/Stop/广播辅助、时钟、故障注入、泄漏检测、状态容器、并发 Map、任务池与 ID 生成 |
 | `example/` | 可运行示例：基础服务端、连接、重连与空间广播；说明见 [`../example/README.md`](../example/README.md) |
 | `test/` | 黑盒集成/协议测试与浏览器协议测试页（`test/index.html`） |
@@ -149,7 +149,7 @@
 
 | 文档 | 说明 |
 |---|---|
-| [`docs/kratos_integration.md`](kratos_integration.md) | Kratos HTTP Server 接入可运行指南（`adapters/kratos` + Kratos v3 `Handle` 路由，本地已验证 101 升级；含示例代码、验证命令、接入注意事项，以及 §5 配置化独立内部 `/metrics` 端口 + mTLS/Basic Auth 实现与 Prometheus 抓取配置） |
+| [`docs/kratos_integration.md`](kratos_integration.md) | Kratos HTTP Server 接入可运行指南（`adapters/kratos` + Kratos v3 `Handle` 路由，本地已验证 101 升级；含示例代码、验证命令、接入注意事项，以及 §5 基于 `prometheus/metricsadmin` 的配置化独立内部 `/metrics` 端口 + mTLS/Basic Auth 与 Prometheus 抓取配置） |
 | [`docs/design/kratos_deployment_validation_2026-12-29.md`](design/kratos_deployment_validation_2026-12-29.md) | 本地 Kratos 实际部署验证记录（mTLS/SNI 双证书+证书轮换 9m soak、shadow 观测 0 失配、canary 重启/优雅停止；阻塞项逐项验证与边界；证据 `testdata/bench/kratos-deploy-2026-12-29/`） |
 
 ### 设计与审查（`docs/design/`）

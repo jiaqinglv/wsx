@@ -208,242 +208,54 @@ go run ./example/connect -url ws://127.0.0.1:18080/ws -token demo-token
 - `writer_pool_metrics` 默认 `true`，合并输出默认指标 + `prometheus.WriterPoolMetricsText`（27 个 WriterPool 指标 + SpaceManagerShadowMismatches）；设为 `false` 只输出默认指标。
 - 配置解析使用 `DisallowUnknownFields` 严格校验；缺少 TLS 证书/CA/密码环境变量时启动失败而非静默降级。
 
-### 5.2 `metrics.go`（可直接放入应用包）
+### 5.2 使用可选包 `prometheus/metricsadmin`
 
-```go
-package main
+已提供可直接复用的包 `github.com/jiaqinglv/wsx/prometheus/metricsadmin`（`metricsadmin.go`）：
 
-import (
-	"bytes"
-	"context"
-	"crypto/subtle"
-	"crypto/tls"
-	"crypto/x509"
-	"encoding/json"
-	"errors"
-	"fmt"
-	"io"
-	"net/http"
-	"os"
-	"strconv"
-	"strings"
-	"time"
+- `metricsadmin.LoadConfig(path)`：严格加载 `metrics.json`（`DisallowUnknownFields` + 尾随数据校验），`path` 为空默认 `/metrics`；
+- `metricsadmin.Start(cfg, source)`：`cfg==nil` 或 `Enabled=false` 返回 `(nil, nil)`；同步绑定 listener 并后台服务 HTTP，配置错误/证书错误/监听失败直接返回 error；
+- `Server.Addr()` 返回实际监听地址；`Server.Shutdown(ctx)` 优雅关闭；`Server.Err()` 返回运行期 `Serve` 异步错误（缓冲 1）；
+- 自动合并输出 `prometheus.MetricsText(stats)` + `prometheus.WriterPoolMetricsText(stats)`（`writer_pool_metrics=false` 可关闭后者）；
+- 安全实现：TLS 1.2+、`require_mtls=true` 时 `ClientAuth=RequireAndVerifyClientCert`、Basic Auth 密码从环境变量读取并用 `subtle.ConstantTimeCompare` 比较（失败 401 + `WWW-Authenticate`）；`http.Server` 已配置 `ReadHeaderTimeout=5s`、`ReadTimeout=10s`、`WriteTimeout=10s`、`IdleTimeout=60s`。
 
-	ws "github.com/jiaqinglv/wsx"
-	"github.com/jiaqinglv/wsx/prometheus"
-)
-
-// MetricsConfig 是应用层的独立内部 /metrics 监听配置（不在 ws.WSConfig 内）。
-type MetricsConfig struct {
-	Enabled           bool   `json:"enabled"`
-	Addr              string `json:"addr"`
-	Path              string `json:"path"`
-	TLSCertFile       string `json:"tls_cert_file"`
-	TLSKeyFile        string `json:"tls_key_file"`
-	ClientCAFile      string `json:"client_ca_file"`
-	RequireMTLS       bool   `json:"require_mtls"`
-	BasicAuthUser     string `json:"basic_auth_user"`
-	BasicAuthPassEnv  string `json:"basic_auth_password_env"`
-	WriterPoolMetrics *bool  `json:"writer_pool_metrics,omitempty"`
-}
-
-func loadMetricsConfig(path string) (*MetricsConfig, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
-	}
-	dec := json.NewDecoder(bytes.NewReader(data))
-	dec.DisallowUnknownFields()
-	var cfg MetricsConfig
-	if err := dec.Decode(&cfg); err != nil {
-		return nil, err
-	}
-	if err := dec.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
-		return nil, errors.New("metrics config has trailing data")
-	}
-	if cfg.Path == "" {
-		cfg.Path = "/metrics"
-	}
-	return &cfg, nil
-}
-
-func (c *MetricsConfig) includeWriterPool() bool {
-	return c.WriterPoolMetrics == nil || *c.WriterPoolMetrics
-}
-
-// MetricsServer 封装独立内部 metrics HTTP 服务（GET/HEAD 可访问，支持 mTLS 与 Basic Auth）。
-type MetricsServer struct {
-	cfg    *MetricsConfig
-	http   *http.Server
-	useTLS bool
-	errCh  chan error
-}
-
-func StartMetricsServer(cfg *MetricsConfig, source prometheus.StatsSource) (*MetricsServer, error) {
-	if cfg == nil || !cfg.Enabled {
-		return nil, nil
-	}
-	if cfg.Addr == "" {
-		return nil, errors.New("metrics.addr is empty")
-	}
-	if !strings.HasPrefix(cfg.Path, "/") {
-		return nil, errors.New("metrics.path must start with /")
-	}
-	if cfg.TLSCertFile != "" || cfg.TLSKeyFile != "" || cfg.ClientCAFile != "" || cfg.RequireMTLS {
-		if cfg.TLSCertFile == "" || cfg.TLSKeyFile == "" {
-			return nil, errors.New("metrics mTLS/TLS requires both tls_cert_file and tls_key_file")
-		}
-		if cfg.RequireMTLS && cfg.ClientCAFile == "" {
-			return nil, errors.New("metrics require_mtls requires client_ca_file")
-		}
-	}
-	if cfg.BasicAuthUser != "" {
-		if cfg.TLSCertFile == "" {
-			return nil, errors.New("metrics basic auth requires tls_cert_file/tls_key_file (avoid plaintext credentials)")
-		}
-		if cfg.BasicAuthPassEnv == "" {
-			return nil, errors.New("metrics basic_auth_password_env is empty")
-		}
-		if os.Getenv(cfg.BasicAuthPassEnv) == "" {
-			return nil, fmt.Errorf("metrics basic auth password env %s is empty", cfg.BasicAuthPassEnv)
-		}
-	}
-
-	bodyHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet && r.Method != http.MethodHead {
-			w.Header().Set("Allow", "GET, HEAD")
-			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-			return
-		}
-		var stats ws.ServerStats
-		if source != nil {
-			stats = source.Stats()
-		}
-		body := prometheus.MetricsText(stats)
-		if cfg.includeWriterPool() {
-			body += prometheus.WriterPoolMetricsText(stats)
-		}
-		w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
-		w.Header().Set("Content-Length", strconv.Itoa(len(body)))
-		w.WriteHeader(http.StatusOK)
-		if r.Method == http.MethodGet {
-			_, _ = io.WriteString(w, body)
-		}
-	})
-
-	// Basic Auth 基于环境变量读取密码，常量时间比较；未配置用户名时不启用。
-	handler := bodyHandler
-	if cfg.BasicAuthUser != "" {
-		user := cfg.BasicAuthUser
-		pass := os.Getenv(cfg.BasicAuthPassEnv)
-		next := handler
-		handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			u, p, ok := r.BasicAuth()
-			userOK := subtle.ConstantTimeCompare([]byte(u), []byte(user)) == 1
-			passOK := subtle.ConstantTimeCompare([]byte(p), []byte(pass)) == 1
-			if !ok || !userOK || !passOK {
-				w.Header().Set("WWW-Authenticate", `Basic realm="wsx-metrics", charset="UTF-8"`)
-				http.Error(w, "unauthorized", http.StatusUnauthorized)
-				return
-			}
-			next.ServeHTTP(w, r)
-		})
-	}
-
-	mux := http.NewServeMux()
-	mux.Handle(cfg.Path, handler)
-	srv := &http.Server{
-		Addr:              cfg.Addr,
-		Handler:           mux,
-		ReadHeaderTimeout: 5 * time.Second,
-	}
-
-	useTLS := false
-	if cfg.TLSCertFile != "" {
-		cert, err := tls.LoadX509KeyPair(cfg.TLSCertFile, cfg.TLSKeyFile)
-		if err != nil {
-			return nil, fmt.Errorf("load metrics server cert: %w", err)
-		}
-		tlsCfg := &tls.Config{
-			MinVersion:   tls.VersionTLS12,
-			Certificates: []tls.Certificate{cert},
-		}
-		if cfg.ClientCAFile != "" {
-			caPEM, err := os.ReadFile(cfg.ClientCAFile)
-			if err != nil {
-				return nil, fmt.Errorf("read metrics client CA: %w", err)
-			}
-			pool := x509.NewCertPool()
-			if !pool.AppendCertsFromPEM(caPEM) {
-				return nil, errors.New("parse metrics client CA failed")
-			}
-			tlsCfg.ClientCAs = pool
-			if cfg.RequireMTLS {
-				tlsCfg.ClientAuth = tls.RequireAndVerifyClientCert
-			} else {
-				tlsCfg.ClientAuth = tls.VerifyClientCertIfGiven
-			}
-		}
-		srv.TLSConfig = tlsCfg
-		useTLS = true
-	}
-
-	m := &MetricsServer{cfg: cfg, http: srv, useTLS: useTLS, errCh: make(chan error, 1)}
-	go func() {
-		var err error
-		if useTLS {
-			err = srv.ListenAndServeTLS("", "")
-		} else {
-			err = srv.ListenAndServe()
-		}
-		if err != nil && !errors.Is(err, http.ErrServerClosed) {
-			m.errCh <- err
-		}
-	}()
-	return m, nil
-}
-
-func (m *MetricsServer) Shutdown(ctx context.Context) error {
-	if m == nil || m.http == nil {
-		return nil
-	}
-	return m.http.Shutdown(ctx)
-}
-
-func (m *MetricsServer) Err() <-chan error {
-	if m == nil {
-		return nil
-	}
-	return m.errCh
-}
-```
+单元测试位于 `prometheus/metricsadmin/metricsadmin_test.go`，覆盖配置校验、禁用/错误路径、GET/HEAD/405/404、Basic Auth（无认证/错用户/错密码/正确）、真实 TLS 与 mTLS 握手（无客户端证书拒绝、有效客户端证书 + Basic Auth 200）、可选客户端证书 `VerifyClientCertIfGiven`、Serve 错误通道与优雅关闭；`go test -race -count=1 ./prometheus/metricsadmin` 通过，语句覆盖率 100%。
 
 ### 5.3 启动/停止接入
 
 ```go
-metricsCfg, err := loadMetricsConfig("metrics.json")
+import "github.com/jiaqinglv/wsx/prometheus/metricsadmin"
+
+metricsCfg, err := metricsadmin.LoadConfig("metrics.json")
 if err != nil {
-    logger.Error("加载 metrics 配置失败", "error", err)
-    os.Exit(1)
+	logger.Error("加载 metrics 配置失败", "error", err)
+	os.Exit(1)
 }
-metricsSrv, err := StartMetricsServer(metricsCfg, wsSrv)
+metricsSrv, err := metricsadmin.Start(metricsCfg, wsSrv)
 if err != nil {
-    logger.Error("启动 metrics 服务失败", "error", err)
-    os.Exit(1)
+	logger.Error("启动 metrics 服务失败", "error", err)
+	os.Exit(1)
+}
+
+var metricsErr <-chan error
+if metricsSrv != nil {
+	metricsErr = metricsSrv.Err()
+	logger.Info("metrics 服务已启动", "addr", metricsSrv.Addr(), "path", metricsCfg.Path)
 }
 
 select {
 case <-ctx.Done():
-case err := <-metricsSrv.Err():
-    if err != nil {
-        logger.Error("metrics 服务异常退出", "error", err)
-    }
+case err := <-metricsErr:
+	if err != nil {
+		logger.Error("metrics 服务异常退出", "error", err)
+	}
 }
 
 shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 defer cancel()
-if err := metricsSrv.Shutdown(shutdownCtx); err != nil {
-    logger.Error("停止 metrics 服务失败", "error", err)
+if metricsSrv != nil {
+	if err := metricsSrv.Shutdown(shutdownCtx); err != nil {
+		logger.Error("停止 metrics 服务失败", "error", err)
+	}
 }
 ```
 
@@ -473,3 +285,4 @@ scrape_configs:
 - 携带客户端证书 + 正确 Basic Auth：HTTP **200**，`Content-Type: text/plain; version=0.0.4; charset=utf-8`，包含默认 `ws_server_*` 指标与 `ws_server_writer_pool_workers`、`ws_server_space_manager_shadow_mismatches_total` 等 opt-in 指标。
 - `HEAD /metrics`：200，同 Content-Type/Content-Length，无 body；非 GET/HEAD 返回 405 + Allow。
 - 依赖仅 stdlib + wsx/prometheus 包；密码来自环境变量，配置文件中无明文密码。
+- 自动化验证：`go test -race -count=1 ./prometheus/metricsadmin` 通过（含真实 mTLS 握手与 Basic Auth 测试，语句覆盖率 100%）。
