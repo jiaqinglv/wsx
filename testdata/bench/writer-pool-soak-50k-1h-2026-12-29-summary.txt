@@ -1,0 +1,59 @@
+date=2026-12-29T21:24:07+08:00
+repo=20c10df7c7ce238d986879ecfdb9406ce8440b44
+go=go version go1.27.5-X:nodwarf5 linux/amd64
+nproc=4
+ulimit_n=524288
+free_before:
+               total        used        free      shared  buff/cache   available
+Mem:            15Gi       4.3Gi       7.1Gi       710Mi       5.1Gi        11Gi
+Swap:           15Gi       2.0Gi        14Gi
+build_start=2026-12-29T21:24:07+08:00
+build_end=2026-12-29T21:24:08+08:00
+server_pid=399129
+server_ready=2026-12-29T21:24:09+08:00
+driver_start=2026-12-29T21:24:09+08:00
+driver_end=2026-12-29T22:26:52+08:00 driver_rc=0
+RAMP_START role=client profile=performance config=example/config.performance.json addr=127.0.0.1:18165 scheme=ws stages=50000 hold=1h0m0s echo_interval=2s broadcast_interval=1s write_model=perconn write_pool_workers=4
+CONFIG max_connections=50000 heartbeat_scan_mode=index heartbeat_time_seconds=15 async_broadcast=true shared_single_charge=true server_clients_shards=16 callback_control=true require_tls=false write_model=perconn write_pool_workers=4
+STAGE role=client profile=performance target=50000 connected=50000 ramp_errors=0 auth_ok=50000 auth_errors=0 ramp_ms=28009 auth_ms=28009 hold_ms=3600000 status=pass reason=
+STAGE_LOAD role=client profile=performance target=50000 connected=50000 echo_sent=90000123 echo_recv=90000123 echo_complete_pct=100.00 echo_errs=0 parse_errs=0 echo_p50_us=87706 echo_p95_us=395744 echo_p99_us=572720 bcast_p50_us=314090 bcast_p95_us=634679 bcast_p99_us=836650 bcast_attempts=0 bcast_submitted=0 bcast_errors=0 bcast_recv=180000000 bcast_expected=180000000 bcast_complete_pct=100.00 server_bcast_calls=0 server_bcast_p50_us=0 server_bcast_p95_us=0 server_bcast_p99_us=0 server_bcast_max_us=0
+STAGE_RES role=client profile=performance target=50000 connected=50000 goroutines_after=100006 goroutines_peak=150006 heap_after_kb=11564916 heap_peak_kb=11561878 rss_kb=10253444 rss_peak_kb=10836092 fds=50007 cpu_cores=1.22 gc_delta=162
+FINAL role=client profile=performance clients_total=50000 connect_errors=0 auth_send_errors=0 callback_errors=0 close_ms=2342 stop_ms=0 stop_err=<nil> goroutines_base=5 goroutines_after=5 heap_after_kb=2544883 rss_kb=10079840 fds=7 stop_reason=""
+server_end=2026-12-29T22:26:52+08:00 server_rc=0
+SpaceBroadcastAuthCapacityExhausted:0
+SpaceBroadcastAuthRejected:0
+SpaceManagerShadowMismatches:0
+WriterPoolMode:pool
+WriterPoolWorkers:4
+WriterPoolBusyWorkers:0
+WriterPoolPendingClients:0
+WriterPoolActiveClients:0
+WriterPoolOverflowWorkers:0
+WriterPoolWakes:261081917
+WriterPoolCoalescedWakes:16759966
+WriterPoolWrites:277786709
+WriterPoolWriteNanos:8415422702029
+WriterPoolWriteMaxNanos:438783039
+WriterPoolWriteP50Nanos:11264
+WriterPoolWriteP95Nanos:22528
+WriterPoolWriteP99Nanos:45056
+WriterPoolWriteErrors:0
+WriterPoolWriteCloseErrors:0
+WriterPoolWriteTimeouts:0
+WriterPoolWaitNanos:34488845955077859
+WriterPoolWaitMaxNanos:842626278
+WriterPoolWaitP50Nanos:125829120
+WriterPoolWaitP95Nanos:301989888
+WriterPoolWaitP99Nanos:436207616
+WriterPoolBatchRequeues:3
+WriterPoolDrainTimeouts:0
+WriterPoolForceClosed:0
+WriterPoolPanics:0
+WriterPoolSlowWriters:10
+free_after:
+               total        used        free      shared  buff/cache   available
+Mem:            15Gi       3.0Gi        12Gi        50Mi       715Mi        12Gi
+Swap:           15Gi       4.1Gi        11Gi
+port_18165_clear
+LOGDIR=/tmp/wsx-50k-1h-20261229212407
+ALL_DONE
