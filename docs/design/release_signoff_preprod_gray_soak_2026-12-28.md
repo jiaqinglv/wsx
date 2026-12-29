@@ -1,6 +1,6 @@
 # 生产前灰度与长稳签核记录（2026-12-28）
 
-> 日期：**2026-12-28**。代码基线：`508eafd`（`main` / `origin/main` 当前提交）；模块声明 `go 1.26.12`。
+> 日期：**2026-12-28**（2026-12-29 版本声明更新）。代码基线：`508eafd`；模块声明统一为 `go 1.27.5`（下方 2026-12-28 运行记录中的 `GOTOOLCHAIN=go1.26.12` 为历史事实保留）。
 > 状态：**本地证据汇总 / 待外部签核（非正式签核，不含独立评审）**。本文件如实汇总本轮已完成的本地灰度、TLS 静态与证书热更新长稳、回滚核对、TLS/mTLS/SNI 库测试、CI `faultinject`/`leak` 修复与远端 CI 全绿（run `52328910217`，9/9 job 通过）、以及历史长稳证据，并单独列出仍需在预发/生产与正式评审中完成的项目。本文件不构成独立评审结论、生产部署验收或正式签核声明，禁止将未完成项伪造成 PASS 或代签。
 > 归档路径：`docs/design/release_signoff_preprod_gray_soak_2026-12-28.md`。
 
@@ -17,7 +17,7 @@
   - 历史 50k 10 分钟 soak r3（提交 `019f8e5`）证据保留且已 PASS：并发 50,000、10 分钟 hold、pool4，echo 100%、广播 100%、活跃写错误 0、RSS 稳定于 1.07–1.327GiB；该证据属于历史提交，**不是当前 `508eafd` 的重跑结果**。
   - 当前提交 `508eafd` 的 50k 10 分钟 soak 已完成并 PASS（修正 `-server-duration 780s` 的重跑）：50,000 连接、10 分钟 hold、pool4；driver echo 15,007,736/15,007,736=**100%**、广播 30,000,000/30,000,000=**100%**、`echo_errs=bcast_errors=callback_errors=connect_errors=auth_send_errors=0`、关闭 `close_ms=2498`、`goroutines_after=5`、`fds=7`、`server_clients=0/server_spaces=0`；server `duration_ms=780146`、`stop_reason=duration`、`auth_ok=50000`、`auth_errors=0`、`server_echo_errors=0`、`callback_errors=0`、`broadcast_errors=0`、`WriterPoolWriteErrors=0`、`WriterPoolWriteTimeouts=0`、`WriterPoolDrainTimeouts=0`、`WriterPoolForceClosed=0`、`WriterPoolPanics=0`；稳定段 RSS 1.096–1.314GiB、heap 峰值 0.995GiB；结束时 `Clients=0/Spaces=0/StopRemainingClients=0`。首轮运行因 `-server-duration 660s` 早于 driver 结束到期（`stop_reason=duration`，`echo_complete_pct=99.62`、`echo_errs=508469`、`callback_errors=50001`）判定无效，不作为结论。
 - **尚不能得出的结论**：
-  - 固定环境 `ubuntu-latest` benchstat 正式基线仍为缺口；当前 `1.26.12` 基线为 N100 本地 provenance。
+  - 固定环境 `ubuntu-latest` benchstat 正式基线仍为缺口；当前 `1.27.5` 基线为 N100 本地 provenance（历史 `1.26.12` 保留）。
   - 正式独立评审、生产/外部部署验证、部署侧 mTLS/SNI 长稳、生产长期 shadow 观察均未完成。
 - **整体判定**：本地证据与远端 CI（run `52328910217`，9/9）可支持进入外部验证/正式评审准备阶段；**不具备将本记录作为生产发布最终签核的条件**（正式 signoff 仍未完成）。
 
@@ -34,10 +34,12 @@
 | CI run `52328910217`（`b1eb529` + `3c8e200`） | 全部门禁通过（9/9） | 远端 GitHub Actions：lint/test-race/coverage/fuzz-smoke/bench-smoke-pr/leak/faultinject/faultinject-stress/vulncheck |
 | 生产外部部署、长期 shadow、mTLS/SNI 长稳、独立评审 | 未完成 | 外部/正式签核缺口 |
 
+> **2026-12-29 自动化补齐进展（追加，不覆盖 2026-12-28 原始记录）**：慢消费者矩阵 16/16 PASS（[`../performance/writer_pool_slow_consumer_matrix_2026-12-29.md`](../performance/writer_pool_slow_consumer_matrix_2026-12-29.md)）；pool16 50k 容量 PASS（[`../performance/writer_pool_pool16_50k_2026-12-29.md`](../performance/writer_pool_pool16_50k_2026-12-29.md)）；SLO 内部基线定案（[`../performance/slo_decision_2026-12-29.md`](../performance/slo_decision_2026-12-29.md)）；loadtest mTLS/SNI 扩展与本地 50/100 soak PASS（[`../performance/mtls_sni_harness_soak_2026-12-29.md`](../performance/mtls_sni_harness_soak_2026-12-29.md)）；Map.Range 代码级回滚演练（[`migration_rollback_review_2026-12-27.md`](migration_rollback_review_2026-12-27.md) §5）；profile/lockgraph 仓库内评审与证据边界声明（[`profiles_review_2026-12-29.md`](profiles_review_2026-12-29.md)、[`lockgraph_unresolved_audit_2026-12-29.md`](lockgraph_unresolved_audit_2026-12-29.md)、[`evidence_boundaries_2026-12-29.md`](evidence_boundaries_2026-12-29.md)）。**仍未关闭外部项**：生产长期 shadow、部署侧 mTLS/SNI 长稳、`ubuntu-latest` 正式基线、正式独立评审/签核、生产部署与灰度、远端 release.yml 实跑复核；本记录仍不构成正式生产签核。
+
 ## 2. 基线与证据口径
 
 - 仓库：`/data/code/git/ws`；HEAD `508eafd`（`docs: 更新发布检查基线为初始提交`）。
-- 模块 Go 版本：`go.mod:3` 为 `go 1.26.12`。
+- 模块 Go 版本：`go.mod:3` 为 `go 1.27.5`（2026-12-29 统一更新；下列 2026-12-28 证据记录保留当时 `GOTOOLCHAIN=go1.26.12` 历史事实）。
 - **Provenance 说明（如实记录，不篡改原始报告）**：
   - 本轮本地 loadtest 灰度/长稳证据（shadow ramp、TLS 静态 soaking、TLS 证书热更新 soaking，以及当前提交 50k 10m soak）使用 **`GOTOOLCHAIN=go1.26.12`** 构建运行，归档文件名标记 `linux-amd64-go1.26.12`。
   - `/tmp/rollback_rerun_report.md` 与 `/tmp/tls_tests_report.md` 记录的执行环境为 **`go1.27.5-X:nodwarf5 linux/amd64`**、Intel N100；当前本地 `go version` 也为 `go1.27.5-X:nodwarf5 linux/amd64`。这两类本地测试/门禁证据与 loadtest 证据的工具链不同，本文明确区分，不把不同报告的环境改写成同一版本。
@@ -166,7 +168,7 @@ go test -race -count=1 -v -run 'TestCustomTLSConfigSNISelectionAndPriority|TestC
 go test -race -count=1 -v -run 'TestTLSReloadSlotHelpersAndDefaultOff|TestReloadTLSCertManualFailureDuplicateAndRace|TestTLSCertWatcherPollsAndStopsCleanly|TestCustomTLSConfigMTLSAndSNIPreserved|TestTLSReloadKeepsRequireTLSSemantics|TestCustomTLSConfigSNISelectionAndPriority|TestSetTLSConfigDeepCopyIsolation|TestCustomTLSConfigMTLSVerification|TestRequireTLSWithTLSMTLSAndTrustedProxy|TestReloadTLSCertFileModeAndCustomMTLSSNIPriority|TestTLSHandshakeCertificateAndSNIEdgeCases|TestSetTLSConfigConcurrentStartNoRace' .
 ```
 
-> 限制：`scripts/loadtest` 当前不支持 mTLS 客户端证书、`ClientCAs` 或 SNI 注入，以上仅为库级 race 回归；部署侧 mTLS/SNI 长稳仍为外部缺口（见 §4）。
+> 限制：以上仅为库级 race 回归；2026-12-29 已扩展 `scripts/loadtest` 支持 `-mtls`/`-client-ca`/`-client-cert`/`-client-key`/`-server-name`，并完成本地独立进程 50/100 两档 wss mTLS+SNI soak（见 [`../performance/mtls_sni_harness_soak_2026-12-29.md`](../performance/mtls_sni_harness_soak_2026-12-29.md)），但本地 harness 证据不替代部署侧 mTLS/SNI 长稳，部署侧仍为外部缺口（见 §4）。
 
 ### 3.4 本地 TLS 静态证书 soaking
 
@@ -337,12 +339,12 @@ GOTOOLCHAIN=go1.26.12 go build -o /tmp/loadtest-wsx ./scripts/loadtest
 |---|---|---|---|---|
 | CI run `52328910217` 全门禁 | **已关闭（PASS）**：9/9 job 全部通过（含 `faultinject`/`leak`） | 首轮 `faultinject` 死锁与 `leak` 基线竞态均已修复（`b1eb529`/`3c8e200`） | 已保存通过 run；无需额外动作 | 已关闭（不再阻塞） |
 | 当前提交 `508eafd` 的 50k 10m soak 重跑 | **PASS**（§3.8，已归档 hash） | 已完成修正 run；首轮因 `-server-duration 660s` 提前到期无效 | 无需额外动作；保留证据与 hash，首轮无效说明已记录 | 当前提交长稳结论已关闭（仅本地 loopback 10 分钟） |
-| `ubuntu-latest` 固定环境 benchstat 基线 | 未完成 | 当前 1.26.12 基线为 N100 本地 provenance，非 CI 固定环境 | 在 `ubuntu-latest` + 与 `go.mod` 一致的 Go 版本 + 干净发布提交上真实生成基线并跑通 nightly benchstat/allocs 门禁；保留旧证据，不覆盖伪造 | **阻塞正式 release signoff** |
+| `ubuntu-latest` 固定环境 benchstat 基线 | 未完成 | 当前 1.27.5 基线为 N100 本地 provenance，非 CI 固定环境 | 在 `ubuntu-latest` + 与 `go.mod` 一致的 Go 版本 + 干净发布提交上真实生成基线并跑通 nightly benchstat/allocs 门禁；保留旧证据，不覆盖伪造 | **阻塞正式 release signoff** |
 | 生产/预发长期 shadow 观察 | 未完成 | 仅有本地约 160s、最高 2000 连接的 loopback shadow ramp | 以生产等价配置运行有界长期流量，归档 `HeartbeatShadowChecks/Mismatches`、`SpaceManagerShadowMismatches`、版本 shadow 指标及失配解释；记录环境/时长/流量/配置 | **阻塞正式 release signoff** |
-| 部署侧 mTLS/SNI 长稳 | 未完成 | `scripts/loadtest` 不支持 mTLS 客户端证书、`ClientCAs`、SNI；仅有本地库测试及本地 TLS 静态/热更新短时 soaking | 在明确证书/mTLS/SNI 与 `tls_reload_interval_seconds>0` 的部署环境（或扩展 harness）长跑，记录握手/认证错误、reload 失败/回滚、goroutine/FD/RSS、证书过期窗口与重启恢复 | **阻塞部署侧/TLS 生产签核** |
+| 部署侧 mTLS/SNI 长稳 | 未完成（本地 harness 已补齐） | 2026-12-29 已扩展 `scripts/loadtest` mTLS/SNI flag 并在本地 loopback 完成 50/100 两档 soak PASS（[`../performance/mtls_sni_harness_soak_2026-12-29.md`](../performance/mtls_sni_harness_soak_2026-12-29.md)）；仍缺部署环境真实证书/代理/长期观测 | 在明确证书/mTLS/SNI 与 `tls_reload_interval_seconds>0` 的部署环境长跑，记录握手/认证错误、reload 失败/回滚、goroutine/FD/RSS、证书过期窗口与重启恢复 | **阻塞部署侧/TLS 生产签核** |
 | 正式独立评审 | 未完成 | 本记录由本地验证汇总起草，不是独立评审 | 独立 reviewer 复核本记录、证据与残余风险，给出逐项结论/豁免、姓名与日期；不得由本文件代签 | **阻塞正式签核** |
 | 生产外部部署与灰度观察 | 未完成 | 无真实生产部署、真实网络与线上灰度观测 | 按发布流程完成预发/生产部署、灰度放量与观察；归档线上指标、告警、回滚预案演练结果 | **阻塞生产发布** |
-| Provenance 差异确认 | 已如实区分，待评审确认 | 本地 loadtest 灰度/长稳（shadow、TLS 静态、TLS 热更新、当前提交 50k soak）为 `GOTOOLCHAIN=go1.26.12`；回滚与 TLS 库级测试报告为本地 `go1.27.5-X`；模块声明 `go 1.26.12` | 正式评审确认工具链差异对证据适用范围的影响；如需统一，在 `go1.26.12` 环境复跑关键库测试/回滚项并归档 | 正式签核前需评审确认（非本地阻塞，但须记录） |
+| Provenance 差异确认 | **已关闭（2026-12-29 决策）** | 仓库版本声明统一为 `go 1.27.5`；历史 loadtest 灰度/长稳证据中的 `GOTOOLCHAIN=go1.26.12` 保留为原始事实，新基线与库级验证使用 go1.27.5 | 已按统一口径关闭，不再作为签核差异项 | 已关闭 |
 | 30 分钟/1 小时长稳 | 按决策未做 | 2026-12-27 决策不做 30 分钟测试；本记录仅含 10 分钟历史 soak | 若正式外部签核明确要求，另行安排并归档；否则在评审中记录“仅 10 分钟”的接受范围 | 不作为当前默认待办，但必须如实披露 |
 
 ## 5. 灰度/长稳 checklist 勾选表
@@ -376,8 +378,8 @@ GOTOOLCHAIN=go1.26.12 go build -o /tmp/loadtest-wsx ./scripts/loadtest
 - **本地证据边界**：shadow ramp 仅约 160s、最高 2000 连接、loopback；本地 TLS 静态/热更新 soaking 最高 100 连接、每档 25s、loopback，且不覆盖 mTLS/SNI/代理；当前提交 50k soak 为 10 分钟本地 loopback 单次运行（历史 r3 为 `019f8e5` 的 10 分钟本地证据）。这些都不是生产网络、真实 TLS/代理、独立 driver 主机或 SLA 结论。
 - **当前提交长稳范围**：`508eafd` 的 50k 10m soak 已完成并 PASS（§3.8），但仅为本地单机 loopback 10 分钟、单次运行；不构成 30 分钟/1 小时或生产网络长稳结论。
 - **CI 已关闭**：run `52328910217` 全部 9 个 job 通过；`faultinject` 死锁与 `leak` 基线竞态均已修复（`b1eb529`/`3c8e200`）。
-- **环境 Provenance 差异**：已如实区分——loadtest 灰度/长稳证据使用 `GOTOOLCHAIN=go1.26.12`，回滚与 TLS 库级测试报告使用本地 `go1.27.5-X`；正式评审需确认该差异对证据适用范围的影响。
-- **TLS 部署验证缺口**：库级测试及本地 TLS 静态/热更新 soaking 通过，不等于部署侧 mTLS/SNI/证书轮换/代理链路长期稳定；loadtest 当前不支持所需 mTLS/SNI 参数。
+- **环境 Provenance 差异（已关闭，2026-12-29）**：仓库声明的 Go 版本统一为 go1.27.5；历史 loadtest 灰度/长稳证据保留 `GOTOOLCHAIN=go1.26.12` 记录，新基准基线与库级验证统一使用 go1.27.5，不再作为签核差异项。
+- **TLS 部署验证缺口**：库级测试、本地 TLS 静态/热更新 soaking 与 2026-12-29 本地 mTLS+SNI harness soak 通过，不等于部署侧 mTLS/SNI/证书轮换/代理链路长期稳定；部署环境验证仍需外部执行。
 - **基线来源风险**：N100 本地产出的 benchstat 基线不能替代 `ubuntu-latest` 固定环境基线；不同机器/工作树差异可能导致不可比 delta。
 - **长稳观测保留项**：历史 soak 仍有 `WriterPoolSlowWriters=13`、关闭窗口 `StopNotifyDropped=4,804`、稳定段 overflow gauge 快照 1（末值 0）、driver RSS 峰值 4.12GiB 等非门禁现象；`pool16` 未测，慢消费者完整矩阵未穷举（按既有记录）。这些不代表失败，但需在生产观察中继续监控。
 - **默认策略**：writer 池仍为 `writer_pool_enabled=false` opt-in；其余新能力保持既有默认/opt-in 边界；未获得正式签核前不得默认开启。

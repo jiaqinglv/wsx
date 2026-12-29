@@ -70,8 +70,9 @@ var (
 	waitBroadcastTaskFn = func(t *ws.BroadcastTask, ctx context.Context) (*ws.BroadcastResult, error) {
 		return t.Wait(ctx)
 	}
-	stopServerFn = func(s *ws.Server, ctx context.Context) error { return s.Stop(ctx) }
-	joinRoomFn   = func(s *ws.Server, room *ws.Space) error { return s.JoinSpace(room) }
+	stopServerFn   = func(s *ws.Server, ctx context.Context) error { return s.Stop(ctx) }
+	joinRoomFn     = func(s *ws.Server, room *ws.Space) error { return s.JoinSpace(room) }
+	setTLSConfigFn = func(s *ws.Server, cfg *tls.Config) error { return s.SetTLSConfig(cfg) }
 )
 
 type config struct {
@@ -102,6 +103,11 @@ type config struct {
 	outPath                string
 	certFile               string
 	keyFile                string
+	clientCertFile         string
+	clientKeyFile          string
+	clientCAFile           string
+	serverName             string
+	mtls                   bool
 	writeModel             string
 	writeWorkers           int
 	echoPayloadSize        int
@@ -341,6 +347,40 @@ func parseStages(raw string) ([]int, error) {
 	return stages, nil
 }
 
+func validateMTLSFlags(cfg *config) error {
+	if (cfg.clientCertFile == "") != (cfg.clientKeyFile == "") {
+		return fmt.Errorf("%w: -client-cert and -client-key must be provided together", errInvalidArgs)
+	}
+	if (cfg.clientCertFile != "" || cfg.clientKeyFile != "") && cfg.role == "server" {
+		return fmt.Errorf("%w: -client-cert/-client-key are only valid with -role all or client", errInvalidArgs)
+	}
+	if cfg.serverName != "" {
+		if cfg.role == "server" {
+			return fmt.Errorf("%w: -server-name is only valid with -role all or client", errInvalidArgs)
+		}
+		if strings.TrimSpace(cfg.serverName) == "" {
+			return fmt.Errorf("%w: -server-name must not be blank", errInvalidArgs)
+		}
+	}
+	if cfg.clientCAFile != "" && strings.TrimSpace(cfg.clientCAFile) == "" {
+		return fmt.Errorf("%w: -client-ca must not be blank", errInvalidArgs)
+	}
+	if cfg.mtls {
+		if cfg.role == "client" {
+			return fmt.Errorf("%w: -mtls is only valid with -role all or server", errInvalidArgs)
+		}
+		if cfg.clientCAFile == "" {
+			return fmt.Errorf("%w: -mtls requires -client-ca for server ClientCAs", errInvalidArgs)
+		}
+		if cfg.role == "all" && (cfg.clientCertFile == "" || cfg.clientKeyFile == "") {
+			return fmt.Errorf("%w: -mtls with -role all requires -client-cert and -client-key for driver identity", errInvalidArgs)
+		}
+	} else if cfg.role == "server" && cfg.clientCAFile != "" {
+		return fmt.Errorf("%w: -client-ca with -role server requires -mtls", errInvalidArgs)
+	}
+	return nil
+}
+
 func parseConfig(args []string) (*config, error) {
 	fs := flag.NewFlagSet("loadtest", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
@@ -369,6 +409,11 @@ func parseConfig(args []string) (*config, error) {
 	outPath := fs.String("out", "", "可选汇总输出路径；.json 后缀写 JSON，其余写文本")
 	certFile := fs.String("cert", "", "security 档位运行期注入的 TLS 证书路径")
 	keyFile := fs.String("key", "", "security 档位运行期注入的 TLS 私钥路径")
+	clientCertFile := fs.String("client-cert", "", "客户端 mTLS 证书路径（client/all；需与 -client-key 成对）")
+	clientKeyFile := fs.String("client-key", "", "客户端 mTLS 私钥路径（client/all；需与 -client-cert 成对）")
+	clientCAFile := fs.String("client-ca", "", "CA 证书路径（client/all 用作校验服务端的 RootCAs；server 配合 -mtls 用作校验客户端证书的 ClientCAs）")
+	serverName := fs.String("server-name", "", "客户端 TLS SNI/ServerName 覆写（client/all；仅 wss 生效）")
+	mtls := fs.Bool("mtls", false, "服务端启用 mTLS：要求并校验客户端证书（server/all；需 -client-ca 与 TLS 证书/私钥）")
 	writeModel := fs.String("write-model", "", "writer 写入模型覆盖: 空=不覆盖配置|perconn|pool（server/all 生效；client 仅用于输出/配置一致性）")
 	writeWorkers := fs.Int("write-workers", 0, "writer 池 worker 数覆盖: 0=不覆盖配置|1..64（server/all 生效；client 仅用于输出/配置一致性）")
 	echoPayloadSize := fs.Int("echo-payload-size", echoPayloadLen, "echo 消息体目标字节数（0 表示仅基础 JSON，默认 64）")
@@ -409,6 +454,11 @@ func parseConfig(args []string) (*config, error) {
 		outPath:                *outPath,
 		certFile:               *certFile,
 		keyFile:                *keyFile,
+		clientCertFile:         *clientCertFile,
+		clientKeyFile:          *clientKeyFile,
+		clientCAFile:           *clientCAFile,
+		serverName:             *serverName,
+		mtls:                   *mtls,
 		writeModel:             *writeModel,
 		writeWorkers:           *writeWorkers,
 		echoPayloadSize:        *echoPayloadSize,
@@ -497,6 +547,9 @@ func parseConfig(args []string) (*config, error) {
 	}
 	if (cfg.certFile == "") != (cfg.keyFile == "") {
 		return nil, fmt.Errorf("%w: -cert and -key must be provided together", errInvalidArgs)
+	}
+	if err := validateMTLSFlags(cfg); err != nil {
+		return nil, err
 	}
 	if cfg.role != "server" {
 		switch cfg.mode {
@@ -1906,6 +1959,10 @@ func setupClientEnv(ctx context.Context, cfg *ws.WSConfig, connURL string, useTL
 }
 
 func setupEnv(ctx context.Context, cfg *ws.WSConfig, connURL string, useTLS bool, tlsConf *tls.Config, sourceIPs []net.IP, logger *slog.Logger, role string) (*env, error) {
+	return setupEnvWithServerTLS(ctx, cfg, connURL, useTLS, tlsConf, nil, sourceIPs, logger, role)
+}
+
+func setupEnvWithServerTLS(ctx context.Context, cfg *ws.WSConfig, connURL string, useTLS bool, tlsConf *tls.Config, serverTLSConf *tls.Config, sourceIPs []net.IP, logger *slog.Logger, role string) (*env, error) {
 	ctr := &counters{}
 	e := &env{
 		ctx:                  ctx,
@@ -1979,6 +2036,11 @@ func setupEnv(ctx context.Context, cfg *ws.WSConfig, connURL string, useTLS bool
 		return nil, err
 	}
 	e.srv = srv
+	if serverTLSConf != nil {
+		if err := setTLSConfigFn(srv, serverTLSConf); err != nil {
+			return nil, err
+		}
+	}
 	if err := joinRoomFn(srv, room); err != nil {
 		return nil, err
 	}
@@ -2657,10 +2719,29 @@ func startCPUProfile(path string) (func(), error) {
 }
 
 func buildClientTLSConfig(wsCfg *ws.WSConfig, useTLS bool) (*tls.Config, error) {
+	return buildClientTLSConfigWithFlags(wsCfg, useTLS, nil)
+}
+
+// buildClientTLSConfigWithFlags 构造客户端 TLS 配置：
+//   - 兼容原有行为：未指定 -client-ca 时以 wsCfg.TLSCertFile（-cert 或配置 tls_cert_file）作 RootCAs；
+//   - -client-ca 指定时优先作为 RootCAs 校验服务端；
+//   - -server-name 覆写 SNI/ServerName；
+//   - -client-cert/-client-key 作为 mTLS 客户端身份证书。
+func buildClientTLSConfigWithFlags(wsCfg *ws.WSConfig, useTLS bool, cfg *config) (*tls.Config, error) {
 	if !useTLS {
 		return nil, nil
 	}
-	pemBytes, err := os.ReadFile(wsCfg.TLSCertFile)
+	rootFile := wsCfg.TLSCertFile
+	var clientCert, clientKey, serverName string
+	if cfg != nil {
+		if cfg.clientCAFile != "" {
+			rootFile = cfg.clientCAFile
+		}
+		clientCert = cfg.clientCertFile
+		clientKey = cfg.clientKeyFile
+		serverName = cfg.serverName
+	}
+	pemBytes, err := os.ReadFile(rootFile)
 	if err != nil {
 		return nil, fmt.Errorf("read cert: %w", err)
 	}
@@ -2668,7 +2749,39 @@ func buildClientTLSConfig(wsCfg *ws.WSConfig, useTLS bool) (*tls.Config, error) 
 	if !pool.AppendCertsFromPEM(pemBytes) {
 		return nil, errors.New("failed to parse TLS cert PEM")
 	}
-	return &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}, nil
+	tlsCfg := &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12, ServerName: serverName}
+	if clientCert != "" {
+		cert, err := tls.LoadX509KeyPair(clientCert, clientKey)
+		if err != nil {
+			return nil, fmt.Errorf("load client cert/key: %w", err)
+		}
+		tlsCfg.Certificates = []tls.Certificate{cert}
+	}
+	return tlsCfg, nil
+}
+
+// buildServerMTLSConfig 为服务端构造启用客户端证书校验的 tls.Config（通过 Server.SetTLSConfig 应用）。
+// 证书/私钥沿用与库文件 TLS 配置一致的文件加载方式（tls.LoadX509KeyPair），
+// ClientCAs 使用 -client-ca 并要求并校验客户端证书（RequireAndVerifyClientCert）。
+func buildServerMTLSConfig(certFile, keyFile, clientCAFile string) (*tls.Config, error) {
+	cert, err := tls.LoadX509KeyPair(certFile, keyFile)
+	if err != nil {
+		return nil, fmt.Errorf("load server cert/key: %w", err)
+	}
+	pemBytes, err := os.ReadFile(clientCAFile)
+	if err != nil {
+		return nil, fmt.Errorf("read client CA: %w", err)
+	}
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(pemBytes) {
+		return nil, errors.New("failed to parse client CA PEM")
+	}
+	return &tls.Config{
+		Certificates: []tls.Certificate{cert},
+		ClientCAs:    pool,
+		ClientAuth:   tls.RequireAndVerifyClientCert,
+		MinVersion:   tls.VersionTLS12,
+	}, nil
 }
 
 func run(ctx context.Context, args []string) int {
@@ -2696,6 +2809,10 @@ func run(ctx context.Context, args []string) int {
 		wsCfg.TLSCertFile = cfg.certFile
 		wsCfg.TLSKeyFile = cfg.keyFile
 	}
+	if cfg.mtls && (wsCfg.TLSCertFile == "" || wsCfg.TLSKeyFile == "") {
+		fmt.Fprintln(os.Stderr, "loadtest: -mtls requires TLS cert/key (-cert/-key or tls_cert_file/tls_key_file in config)")
+		return 2
+	}
 	var (
 		targetAddr string
 		connURL    string
@@ -2714,8 +2831,8 @@ func run(ctx context.Context, args []string) int {
 			fmt.Fprintln(os.Stderr, "loadtest: require_tls=true but target URL is not wss")
 			return 2
 		}
-		if useTLS && (wsCfg.TLSCertFile == "" || wsCfg.TLSKeyFile == "") {
-			fmt.Fprintln(os.Stderr, "loadtest: wss target requires -cert and -key (or tls_cert_file/tls_key_file in config) for RootCAs")
+		if useTLS && (wsCfg.TLSCertFile == "" || wsCfg.TLSKeyFile == "") && cfg.clientCAFile == "" {
+			fmt.Fprintln(os.Stderr, "loadtest: wss target requires -cert and -key (or tls_cert_file/tls_key_file in config) or -client-ca for RootCAs")
 			return 2
 		}
 	} else {
@@ -2737,7 +2854,28 @@ func run(ctx context.Context, args []string) int {
 			authMode = "wss"
 		}
 	}
-	tlsConf, err := buildClientTLSConfig(wsCfg, useTLS)
+	if !useTLS {
+		switch {
+		case cfg.serverName != "":
+			fmt.Fprintln(os.Stderr, "loadtest: -server-name requires a wss/TLS target")
+			return 2
+		case cfg.clientCertFile != "" || cfg.clientKeyFile != "":
+			fmt.Fprintln(os.Stderr, "loadtest: -client-cert/-client-key require a wss/TLS target")
+			return 2
+		case cfg.clientCAFile != "":
+			fmt.Fprintln(os.Stderr, "loadtest: -client-ca requires a wss/TLS target")
+			return 2
+		}
+	}
+	var serverTLSConf *tls.Config
+	if cfg.mtls {
+		serverTLSConf, err = buildServerMTLSConfig(wsCfg.TLSCertFile, wsCfg.TLSKeyFile, cfg.clientCAFile)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "loadtest: %v\n", err)
+			return 1
+		}
+	}
+	tlsConf, err := buildClientTLSConfigWithFlags(wsCfg, useTLS, cfg)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "loadtest: %v\n", err)
 		return 1
@@ -2759,7 +2897,7 @@ func run(ctx context.Context, args []string) int {
 		}
 		return runRamp(ctx, cfg, e, targetAddr, authMode)
 	}
-	e, err := setupEnv(ctx, wsCfg, connURL, useTLS, tlsConf, cfg.sourceIPs, logger, cfg.role)
+	e, err := setupEnvWithServerTLS(ctx, wsCfg, connURL, useTLS, tlsConf, serverTLSConf, cfg.sourceIPs, logger, cfg.role)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "loadtest: setup server: %v\n", err)
 		return 1

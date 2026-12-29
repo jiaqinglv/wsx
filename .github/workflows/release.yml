@@ -200,7 +200,7 @@ jobs:
         run: |
           set -uo pipefail
           set +e
-          go run golang.org/x/vuln/cmd/govulncheck@v1.1.4 ./...
+          go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
           status=$?
           set -e
           if ! git diff --quiet -- go.mod go.sum; then

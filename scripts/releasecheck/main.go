@@ -15,7 +15,8 @@
 //	go run scripts/releasecheck/main.go -base <git-commit>
 //
 // 检查项：README/CHANGELOG/v2 文档基线一致性与相对链接可解析、B23 状态标记、
-// gofmt、go mod verify、go.mod/go.sum 未被修改（工作区/暂存区/与 -base 的提交范围）、
+// gofmt、go mod verify、go.mod/go.sum 未被修改（仅允许 go/toolchain 版本声明变更，
+// 覆盖工作区/暂存区/与 -base 的提交范围）、
 // go vet、关键契约测试（go test -json 断言每个前缀至少一个 PASS，含 internal/apierror
 // 同名契约用例）、以及工作区/提交范围 git diff --check。lockgraph 语义检查由 CI 的独立步骤执行（本脚本仅校验基线 JSON 可解析）。
 package main
@@ -329,10 +330,10 @@ func checkGoMod(root, base string) error {
 			return fmt.Errorf("%s was modified during releasecheck (read-only gate must not mutate module files)", rel)
 		}
 	}
-	if _, err := runCmd(root, "git", "diff", "--exit-code", "--", "go.mod", "go.sum"); err != nil {
+	if err := checkModuleFilesDiff(root, "git", "diff", "--no-renames"); err != nil {
 		return fmt.Errorf("go.mod/go.sum modified in working tree: %w", err)
 	}
-	if _, err := runCmd(root, "git", "diff", "--cached", "--exit-code", "--", "go.mod", "go.sum"); err != nil {
+	if err := checkModuleFilesDiff(root, "git", "diff", "--cached", "--no-renames"); err != nil {
 		return fmt.Errorf("go.mod/go.sum modified in index: %w", err)
 	}
 	base = strings.TrimSpace(base)
@@ -349,15 +350,58 @@ func checkGoMod(root, base string) error {
 				target = mb
 			}
 		}
-		if _, err := runCmd(root, "git", "diff", "--exit-code", target+"..HEAD", "--", "go.mod", "go.sum"); err != nil {
+		if err := checkModuleFilesDiff(root, "git", "diff", "--no-renames", target+"..HEAD"); err != nil {
 			return fmt.Errorf("go.mod/go.sum modified in committed range %s..HEAD: %w", target, err)
 		}
 		return nil
 	}
 	if _, err := runCmd(root, "git", "rev-parse", "--verify", "HEAD^"); err == nil {
-		if _, err := runCmd(root, "git", "diff", "--exit-code", "HEAD^..HEAD", "--", "go.mod", "go.sum"); err != nil {
+		if err := checkModuleFilesDiff(root, "git", "diff", "--no-renames", "HEAD^..HEAD"); err != nil {
 			return fmt.Errorf("go.mod/go.sum modified in committed range HEAD^..HEAD: %w", err)
 		}
+	}
+	return nil
+}
+
+// checkModuleFilesDiff 校验 go.mod/go.sum 变更范围：允许 go/toolchain 版本声明行变更，
+// 拒绝 go.sum 变更或其他 go.mod 依赖/内容变更。
+func checkModuleFilesDiff(root string, gitArgs ...string) error {
+	args := append([]string{}, gitArgs[1:]...)
+	args = append(args, "--", "go.mod", "go.sum")
+	out, err := runCmd(root, gitArgs[0], args...)
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(out) == "" {
+		return nil
+	}
+	file := ""
+	for _, line := range strings.Split(out, "\n") {
+		switch {
+		case strings.HasPrefix(line, "diff --git "):
+			parts := strings.Fields(line)
+			if len(parts) > 0 {
+				file = parts[len(parts)-1]
+			}
+			continue
+		case strings.HasPrefix(line, "index "),
+			strings.HasPrefix(line, "--- "),
+			strings.HasPrefix(line, "+++ "),
+			strings.HasPrefix(line, "@@"),
+			line == "":
+			continue
+		}
+		if !strings.HasPrefix(line, "+") && !strings.HasPrefix(line, "-") {
+			continue
+		}
+		if file != "b/go.mod" {
+			return fmt.Errorf("%s modified (only go.mod go/toolchain version declaration may change)", strings.TrimPrefix(file, "b/"))
+		}
+		content := strings.TrimSpace(line[1:])
+		if strings.HasPrefix(content, "go ") || strings.HasPrefix(content, "toolchain ") {
+			continue
+		}
+		return fmt.Errorf("go.mod has non-version change: %q", content)
 	}
 	return nil
 }

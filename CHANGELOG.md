@@ -5,7 +5,13 @@
 
 ## [Unreleased]
 
-（暂无）
+### Changed
+
+- **Go 版本声明统一（2026-12-29）**：仓库 Go 版本声明统一为 go 1.27.5（`go.mod`、CI/nightly 注释、`docs/README.md`、当前基线文档与 `testdata/bench/1.27.5-linux-amd64-wsx.txt`）；历史运行证据中的 `GOTOOLCHAIN=go1.26.12` 与 `1.26.12-linux-amd64-wsx.txt` 保留为原始事实。范围外四项（服务端 AUTH ACK/会话恢复、每 IP 限流、严格 `wss` 默认、`Origin` 白名单）按业务/网关边界关闭，不再计为缺口。
+- **缺口自动化处理（2026-12-29）**：
+  - `scripts/loadtest` 新增 mTLS/SNI 能力（`-mtls`/`-client-ca`/`-client-cert`/`-client-key`/`-server-name`，默认关闭兼容现状）与 100% 覆盖测试；本地 wss mTLS+SNI 50/100 两档 soak PASS（`docs/performance/mtls_sni_harness_soak_2026-12-29.md`）。
+  - 新增 `.github/scripts/run_slow_consumer_matrix.py` 与慢消费者矩阵 16 组实测 16/16 PASS（0/1/5/10% × workers 1/4/8/16，证据 `testdata/bench/writer-pool-slow-consumer-matrix-2026-12-29/`）；pool16 50k 容量实测 PASS（`docs/performance/writer_pool_pool16_50k_2026-12-29.md`）。
+  - 文档/流程：SLO 内部基线定案、生产监控清单、Map.Range 代码级回滚演练（`testdata/bench/rollback-drill-2026-12-29-maprange-*`）、profile 评审确认、lockgraph unresolved 审计、证据边界声明；外部生产 shadow/部署侧 mTLS-SNI/ubuntu-latest 基线/独立评审仍需外部完成。
 
 ## [v2.1.0] - 2026-12-28
 

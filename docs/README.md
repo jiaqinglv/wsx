@@ -12,7 +12,7 @@
 | [`release_signoff_v2.1.0.md`](design/release_signoff_v2.1.0.md) | v2.1.0 发布签核记录（2026-12-27 直接发布授权、本地门禁结果与已知残余/豁免清单；§5 追加生产前灰度/长稳本地验证进展，指向 `release_signoff_preprod_gray_soak_2026-12-28.md`；不伪造外部环境签核） |
 | [`CHANGELOG.md`](../CHANGELOG.md) | 变更日志（当前正式版本 `v2.1.0`（2026-12-27）；`Unreleased` 用于后续版本；Breaking/Added/Fixed/迁移回滚/门禁摘要；B16–B23 与第五轮 F1–F9 修复摘要已同步） |
 | `LICENSE` / `NOTICE` | 许可证与第三方来源/修改声明（NOTICE 已定稿：`internal/pkg/pool`/`internal/pkg/idgen` 按本地项目代码，上游来源无法核实，保留 MIT/版权文本与归档说明） |
-| `go.mod` / `go.sum` | Go 模块与依赖锁定（Go 1.26.12） |
+| `go.mod` / `go.sum` | Go 模块与依赖锁定（Go 1.27.5） |
 | `.github/workflows/` | CI（`ci.yml`、nightly 基准/泄漏门禁 `nightly.yml`、发布标签/手动门禁 `release.yml`） |
 | `docs/` | 设计审查报告、重构方案与性能优化文档（见文末文档目录） |
 | `scripts/` | 维护脚本：`lockgraph/main.go`（锁节点/锁边基线生成与 `-check` 校验，当前 80 节点/42 边/143 未解析；未解析为跨函数/泛型调用保守标记）、`releasecheck/main.go`（只读离线发布文档/契约/静态门禁，支持 `-base <sha>`）、`loadtest/main.go`（安全/性能配置 load/ramp 压测工具，支持 `-role all\|server\|client` 独立进程观测，详见 `scripts/loadtest/README.md`）；`.github/scripts/check_loadtest.py` 为 nightly loadtest smoke 阈值校验器 |
@@ -170,6 +170,10 @@
 | [`post_v2_release_readiness_2026-12-27.md`](design/post_v2_release_readiness_2026-12-27.md) | v2 发布前本地可落地评估与签核清单（`Server.Task`/`LegacySelfCallDetection`/脱敏解包/lockgraph unresolved/benchstat 基线兼容性评估；生产 shadow、mTLS-SNI 长稳、专项 profile、正式评审签核清单） |
 | [`migration_rollback_review_2026-12-27.md`](design/migration_rollback_review_2026-12-27.md) | v2 迁移/回滚复核清单（汇总 `v2_breaking_changes.md`/`defaultization_evidence.md` §6/`p6_profiling.md` §9/`CHANGELOG.md` 资产；回滚开关、本地核对命令与“本地已核对 vs 正式评审签核待办”清单；不构成批准/签核） |
 | [`release_signoff_preprod_gray_soak_2026-12-28.md`](design/release_signoff_preprod_gray_soak_2026-12-28.md) | 生产前灰度/长稳本地验证记录（本地 shadow ramp、TLS/mTLS/SNI 库级 12/12 race、证书热更新 16 次 soak、回滚 §3 复跑、历史 50k 10m soak r3 已 PASS；当前提交 50k soak 已 PASS（修正 `-server-duration 780s` 重跑）；CI run `52328910217` 9/9 全通过（含 `faultinject`/`leak` 修复）；ubuntu-latest 基线/生产 shadow/部署侧 mTLS-SNI 长稳/正式独立评审仍未完成；与 `release_signoff_v2.1.0.md` §5 对应） |
+| [`observability_monitoring_2026-12-29.md`](design/observability_monitoring_2026-12-29.md) | 生产监控清单（ServerStats/Prometheus 关键字段、告警建议阈值、采集、排查与回滚动作；标注默认导出不含 WriterPool/SpaceManagerShadow 指标） |
+| [`profiles_review_2026-12-29.md`](design/profiles_review_2026-12-29.md) | 专项 profile 仓库内评审确认记录（10 组 profile 覆盖项、MANIFEST 字节数/sha256 校验结果、pprof 本体一致与 19 个派生 top.txt 哈希漂移记录豁免；非外部签核） |
+| [`lockgraph_unresolved_audit_2026-12-29.md`](design/lockgraph_unresolved_audit_2026-12-29.md) | lockgraph 143 个 unresolved 复核审计（按文件/函数/原因聚合分类、逐项核实为保守标记、无真实锁风险、未改基线 JSON） |
+| [`evidence_boundaries_2026-12-29.md`](design/evidence_boundaries_2026-12-29.md) | 证据边界声明（本地 loopback/N100、规模与时长、10m 非 30m、历史 commit/Go 版本、非生产 SLA/非正式签核边界汇总） |
 
 ### 性能优化（`docs/performance/`）
 
@@ -200,3 +204,7 @@
 | [`p1_2_target_review_2026-12-27.md`](performance/p1_2_target_review_2026-12-27.md) | P1-2 广播尾延迟目标评审（新测量口径：独立进程 + server-side `server_bcast_*` + `-stagger-echo=true`；原 10k/20k p99 目标未通过判定、B1/B2/B3 结果、SLO 拆分与 B-next 建议、证据 `testdata/bench/p12-target-review-performance-2026-12-27-*`） |
 | [`security_scale_ramp_validation_2026-12-27.md`](performance/security_scale_ramp_validation_2026-12-27.md) | P1-1 security-scale 10k 安全爬坡自动验证记录（推荐 16 worker/auth_timeout 30s、实测 10k 100% 认证/0 错误/广播完整与资源边界） |
 | [`p6_profiling.md`](performance/p6_profiling.md) | P6 性能与内存深化记录（B19a/B22 本地基准、Server.clients/Map/Pool 分片与锁采样、Map.Range 默认内部缓冲复用 §9、所有权/帧池、回调计数/shadow、B18c lograte/Histogram §6.1、固定环境 `-count=5` 基准/pprof/shadow 重复观测 §10 与 `b22-final-*`/`b19b-shadow-*`/`b22-maprange-*`/`profiles/MANIFEST.txt` 证据引用） |
+| [`slo_decision_2026-12-29.md`](performance/slo_decision_2026-12-29.md) | Writer 池 Tier A/B/C/D SLO 内部验收/观测基线定案（采纳提案阈值、同机 loopback 上界、writer 池默认 opt-in false/候选 workers=4、未达阈值保留项、外部独立 driver 签核边界、验收命令） |
+| [`writer_pool_slow_consumer_matrix_2026-12-29.md`](performance/writer_pool_slow_consumer_matrix_2026-12-29.md) | 慢消费者矩阵 0/1/5/10% × workers 1/4/8/16 自动化设计与实测结果（脚本 `.github/scripts/run_slow_consumer_matrix.py`、独立进程门禁、结果表与证据） |
+| [`mtls_sni_harness_soak_2026-12-29.md`](performance/mtls_sni_harness_soak_2026-12-29.md) | loadtest mTLS/SNI 扩展能力与本地独立进程 soak（`-mtls`/`-client-ca`/`-client-cert`/`-client-key`/`-server-name`，50/100 两档 wss mTLS+SNI；本地 harness 证据非部署侧签核） |
+| [`writer_pool_pool16_50k_2026-12-29.md`](performance/writer_pool_pool16_50k_2026-12-29.md) | Writer 池 pool16 50k 容量实测（10 档全通过、50k echo/广播 100%、0 写错误/溢出/强制关闭、RSS≈1.21GiB；Tier B wait 仍超阈值；证据 `writer-pool-p16-50k-2026-12-29-*`） |

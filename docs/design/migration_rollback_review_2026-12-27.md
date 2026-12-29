@@ -2,7 +2,9 @@
 
 > 状态：**本地复核/核对清单（未签核）**。本文汇总仓库现有迁移/回滚资产、回滚开关与本地核对命令，区分“本地已有验证记录/本轮文档核对”与“仍需正式评审签核”的项。**2026-12-28 已在基线 commit `508eafd`（go1.27.5-X:nodwarf5 linux/amd64，Intel N100）本地复跑 §3 全部可执行命令，退出码均为 0、全部通过；其中 §3.3 的旧实现代码回滚演练（临时恢复 `Range` 为 `SnapshotInto(nil)`）按只读约束未执行，仅运行了文档基准命令并通过；§3.4 的 `TestPayloadLeaseFramepoolTerminalPaths` 实际位于 `internal/framepool`（不在根包），已单独运行通过。本文不构成批准或正式签核，也不声明已具备发布条件。** 正式发布签核记录已有 `docs/design/release_signoff_v2.1.0.md`（历史 `v2.0.0` 已由 `v2.1.0` 取代/记录），但其中的外部项（`ubuntu-latest` 正式基线、生产 shadow、mTLS/SNI 部署侧长稳、正式独立评审签核）仍如实为未完成/待办。
 >
-> 基线：代码基线 `508eafd`（2026-12-28 本地复跑）；基准基线见 `testdata/bench/1.26.12-linux-amd64-wsx.txt`（对应 `go.mod` Go 1.26.12，仍为 N100 本地基线，非 `ubuntu-latest` 正式基线）。历史本地演练结果引用自 `defaultization_evidence.md` §6、`p6_profiling.md` §9 与 `CHANGELOG.md` 记录。
+> **2026-12-29 更新（不覆盖 2026-12-28 历史记录）**：§3.3 的旧实现代码回滚演练**已完成**。使用干净临时 worktree（`/tmp/ws-rollback-drill`，`HEAD c5980c4`，提交内 `go.mod` 声明 `go 1.26.12`，本地工具链 `go1.27.5-X:nodwarf5 linux/amd64`）仅将 `internal/pkg/concurrentmap/map.go` 的 `Map.Range` 临时改回 `SnapshotInto(nil)`，真实执行 concurrentmap 包测试/`-race`/覆盖率/基准、根包 `Map.Range` 基准与契约测试并与优化版对比；已恢复优化实现并删除 worktree，主仓库代码未留下改动。原始输出与哈希见 §5 及 `testdata/bench/rollback-drill-2026-12-29-maprange-{optimized,old,restored}.txt`；本文仍不构成正式独立评审签核。
+>
+> 基线：代码基线 `508eafd`（2026-12-28 本地复跑）；基准基线见 `testdata/bench/1.27.5-linux-amd64-wsx.txt`（对应 `go.mod` Go 1.27.5，仍为 N100 本地基线，非 `ubuntu-latest` 正式基线；历史 `1.26.12-linux-amd64-wsx.txt` 保留）。历史本地演练结果引用自 `defaultization_evidence.md` §6、`p6_profiling.md` §9 与 `CHANGELOG.md` 记录。
 
 ## 1. 现有迁移/回滚资产
 
@@ -30,7 +32,7 @@
 
 ## 3. 本地核对清单与命令（建议复跑）
 
-> 以下命令均为只读/本地测试或门禁检查；2026-12-28 已在基线 commit `508eafd` 按只读约束复跑 §3 全部可执行命令，退出码均为 0、全部通过（详见 §4）。其中 §3.3 旧实现临时回退的代码改动演练未执行，仅运行了基准命令并通过。
+> 以下命令均为只读/本地测试或门禁检查；2026-12-28 已在基线 commit `508eafd` 按只读约束复跑 §3 全部可执行命令，退出码均为 0、全部通过（详见 §4）。其中 §3.3 旧实现临时回退的代码改动演练未执行，仅运行了基准命令并通过。**2026-12-29 更新：§3.3 旧实现代码回退演练已完成（临时 worktree 实际改回 `SnapshotInto(nil)` 并对比/恢复，见 §5）；上方 2026-12-28 只读约束记录保留作历史事实。**
 
 ### 3.1 默认值与 opt-in 契约
 
@@ -69,6 +71,8 @@ GOMAXPROCS=4 go test -run '^$' -bench 'BenchmarkMapBufferRange/n=1000/Map.Range$
 ```
 
 > 2026-12-28 本地复跑：普通测试、`-race` 与覆盖率（**100.0%**）均通过；基准命令通过（`Map.Range/n=1000` 3 次均 0 allocs/op）。**“临时恢复 `Range` 为 `SnapshotInto(nil)` 旧实现”的代码改动演练按只读约束未执行**，仅运行了上述基准命令，未做新旧实现对比。
+>
+> **2026-12-29 更新（已完成）**：上述旧实现代码回滚演练已在干净临时 worktree（`/tmp/ws-rollback-drill`，`HEAD c5980c4`）实际执行：将 `Map.Range` 临时恢复为 `SnapshotInto(nil)` 后，§3.3 普通测试/`-race`/覆盖率（**100.0%**）/基准命令均通过并与优化版对比（旧实现 n=1000 22.5–24.1µs、16384B/1 alloc vs 优化版 14.9–16.4µs、0–2B/0 alloc）；随后恢复优化实现复核通过并删除 worktree。原始输出与哈希见 §5。
 
 ### 3.4 所有权发送/帧池与 TLS opt-in 回滚核对
 
@@ -94,15 +98,51 @@ go run scripts/lockgraph/main.go -check -baseline docs/design/lock_graph.json
 | 项目 | 当前状态 | 说明 |
 |---|---|---|
 | 迁移/回滚文档资产与链接一致性 | **本地已核对（2026-12-27 文档核对；2026-12-28 复跑通过）** | 已交叉核对 `v2_breaking_changes.md`、`defaultization_evidence.md` §6、`p6_profiling.md` §9、`CHANGELOG.md` 与 `post_v2_release_readiness_2026-12-27.md`；修正过期的 writer pool P3/pool8/慢消费者/关闭类写错误状态与 141/143、旧 HEAD 引用；新增本文并由 `docs/README.md` 索引；2026-12-28 复跑 `releasecheck`/`lockgraph -check` 均 OK |
-| 默认关闭与组合回滚本地演练 | **本地已复跑通过（2026-12-28）** | §3.1（默认契约/根包组合回滚/Writer 池默认关闭/废弃字段）、§3.2（协议 v1/畸形帧/`internal/protocol`/`connect`）、§3.4（所有权发送/帧池与 TLS opt-in）、§3.5（gofmt/vet/diff check/releasecheck/lockgraph）退出码均为 0；§3.3 `Map.Range` 普通测试/`-race`/覆盖率（100.0%）/基准命令通过，但“临时恢复旧实现”代码演练按只读约束未执行；`defaultization_evidence.md` §6 2026-12-24 记录保留作历史参考 |
-| `Map.Range` 无行为变化与可独立回退 | **本地已复跑验证（2026-12-28）** | 公开 API/并发/panic/重入语义不变；`internal/pkg/concurrentmap` 2026-12-28 复跑覆盖率 100.0%、`-race` 通过、基准 0 allocs/op；旧实现回退对比演练未执行（只读约束）；无配置开关，回退为代码 revert |
+| 默认关闭与组合回滚本地演练 | **本地已复跑通过（2026-12-28）；§3.3 代码级旧实现回退演练已完成（2026-12-29）** | §3.1（默认契约/根包组合回滚/Writer 池默认关闭/废弃字段）、§3.2（协议 v1/畸形帧/`internal/protocol`/`connect`）、§3.4（所有权发送/帧池与 TLS opt-in）、§3.5（gofmt/vet/diff check/releasecheck/lockgraph）2026-12-28 退出码均为 0；§3.3 `Map.Range` 2026-12-28 普通测试/`-race`/覆盖率（100.0%）/基准命令通过（当时只读约束未执行旧实现改动）；**2026-12-29 已在临时 worktree 实际改回旧实现完成代码级回退演练并恢复（§5，证据 `rollback-drill-2026-12-29-maprange-*`）**；`defaultization_evidence.md` §6 2026-12-24 记录保留作历史参考 |
+| `Map.Range` 无行为变化与可独立回退 | **本地已复跑验证（2026-12-28）；旧实现代码级对比演练已完成（2026-12-29）** | 公开 API/并发/panic/重入语义不变；`internal/pkg/concurrentmap` 2026-12-28 复跑覆盖率 100.0%、`-race` 通过、基准 0 allocs/op；**2026-12-29 临时 worktree 旧实现（`SnapshotInto(nil)`）测试/`-race`/覆盖率 100.0% 通过、基准复现 16384B/1 alloc，恢复优化实现后复核通过（§5）**；无配置开关，回退为代码 revert |
 | Writer 池默认关闭与开关回退 | **本地已有契约/测试记录（2026-12-28 复跑通过）** | `writer_pool_enabled=false` 默认路径不创建池/worker；配置校验/默认/关闭路径测试存在且 2026-12-28 复跑通过；全部性能收益与容量证据（P3 50k pool4、pool8 10k/20k、慢消费者 3/3 + 压力 2/2）不等于默认启用批准，仍保持 opt-in |
 | v1 wire/畸形帧/未认证控制帧/TLS 配置回退 | **已有测试与本地复跑记录（2026-12-28）** | `TestProtocolDefaultE2E`（显式 v1、默认 v2 E2E）、`TestMalformedFramePolicies`、`TestServerRequireTLSRejectsPlaintextUpgrade`、`internal/protocol` 与 `connect` 全量测试在 2026-12-28 复跑中全部通过 |
 | API 破坏性变更迁移与回退边界 | **文档已明确，评审待确认** | 编译期/行为变更不可同 API 双轨；需评审确认“整体回退 v2 提交或 v1 标签/分支”的发布操作路径与使用方迁移窗口 |
 | 正式迁移/回滚评审记录 | **待办（正式独立评审仍未完成）** | 已有 [`release_signoff_v2.1.0.md`](release_signoff_v2.1.0.md) 记录 v2.1.0 本地门禁与已知残余/豁免（历史 `v2.0.0` 已由 `v2.1.0` 取代/记录），但缺独立评审人/日期/逐项迁移回滚结论与豁免确认；本文不代替正式评审 |
-| 固定环境 `ubuntu-latest` benchstat 基线来源 | **待办（阻塞正式 signoff）** | 当前 go.mod Go 1.26.12 基线文件为 `testdata/bench/1.26.12-linux-amd64-wsx.txt`（N100 本地基线），结构兼容但非 `ubuntu-latest` 正式环境；`ubuntu-latest` 正式基线仍未完成，需在干净发布 commit 真实重生成（不伪造） |
+| 固定环境 `ubuntu-latest` benchstat 基线来源 | **待办（阻塞正式 signoff）** | 当前 go.mod Go 1.27.5 基线文件为 `testdata/bench/1.27.5-linux-amd64-wsx.txt`（N100 本地基线），结构兼容但非 `ubuntu-latest` 正式环境；`ubuntu-latest` 正式基线仍未完成，需在干净发布 commit 真实重生成（不伪造） |
 | 生产长期 shadow 与 mTLS/SNI 部署侧长稳 | **待办（阻塞正式 signoff）** | 仅有本地短采样/矩阵测试；见 `post_v2_release_readiness_2026-12-27.md` §6 |
 | 剩余风险接受（opt-in 保持关闭、`StopNotifyDropped` 收尾现象、`errors.As` 原文日志约束、writer 池完整 5–10% 慢消费者矩阵/长稳） | **待评审确认/记录豁免** | 相关问题已记录、未掩盖；是否可带风险发布需正式评审明确 |
 | 发布门禁全绿与 `v2.0.0` 标签推送 | **CI 已全绿；标签推送仍待发布执行者操作** | CI run `52328910217` 9/9 job 通过（含覆盖率/泄漏/漏洞/bench/faultinject），`releasecheck`、lockgraph `-check` 通过；`ubuntu-latest` 正式 benchstat 基线与正式签核仍待办；标签推送由发布执行者操作 |
 
-**结论**：迁移/回滚资产主体齐全，§3 可执行命令已于 2026-12-28 在基线 commit `508eafd` 本地复跑全部通过（§3.3 旧实现代码回滚演练按只读约束未执行，仅基准命令通过；`TestPayloadLeaseFramepoolTerminalPaths` 已补充在 `internal/framepool` 单独通过）；**CI run `52328910217` 已全绿、本地 §3 核对已通过；正式独立评审签核（`release_signoff_v2.1.0.md` 仅记录本地门禁与豁免）、`ubuntu-latest` 正式基线（当前 `1.26.12-linux-amd64-wsx.txt` 仍为 N100 本地基线）、生产 shadow 与 mTLS/SNI 部署长稳仍为待办，当前不具备正式 release signoff 结论。**
+**结论**：迁移/回滚资产主体齐全，§3 可执行命令已于 2026-12-28 在基线 commit `508eafd` 本地复跑全部通过（`TestPayloadLeaseFramepoolTerminalPaths` 已补充在 `internal/framepool` 单独通过）；**2026-12-29 已完成 §3.3 旧实现代码级回滚演练并恢复（§5；历史 2026-12-28“只读约束未执行”记录保留）**；**CI run `52328910217` 已全绿、本地 §3 核对与代码级回滚演练已通过；正式独立评审签核（`release_signoff_v2.1.0.md` 仅记录本地门禁与豁免）、`ubuntu-latest` 正式基线（当前 `1.27.5-linux-amd64-wsx.txt` 仍为 N100 本地基线）、生产 shadow 与 mTLS/SNI 部署长稳仍为待办，当前不具备正式 release signoff 结论。**
+
+## 5. 2026-12-29 `Map.Range` 代码级回滚演练记录（已完成）
+
+> 本节为 2026-12-29 实际执行的代码级回滚演练追加记录，不改写 §3.3/§4 中 2026-12-28 的只读复跑历史记录。演练未污染主工作区：使用干净临时 worktree，完成后恢复并删除；证据文件归档于主仓库 `testdata/bench/`。
+
+### 5.1 环境与操作边界
+
+- 临时 worktree：`git worktree add /tmp/ws-rollback-drill HEAD`（`HEAD = c5980c46ef6c401c218b9447b54fd7533714e976`，初始 `git status --porcelain` 为空；提交内 `go.mod` 声明 `go 1.26.12`）。
+- 工具链与环境：`go version go1.27.5-X:nodwarf5 linux/amd64`；`Linux mini-0 6.6.165-1-MANJARO ... x86_64`；`CPU: Intel(R) N100`（4 逻辑核）；基准 `GOMAXPROCS=4`（根包 `GIN_MODE=release`）。
+- 回滚改动：仅 `internal/pkg/concurrentmap/map.go` 的 `Map.Range` 函数临时恢复为旧实现 `items := m.SnapshotInto(nil)`（`1 insertion(+), 12 deletions(-)`，diff 已保存在 old 证据文件内），未改其他文件。
+- 恢复与清理：执行 `git checkout -- internal/pkg/concurrentmap/map.go` 恢复优化实现并复核；随后 `git worktree remove --force /tmp/ws-rollback-drill`，`git worktree list` 仅剩主工作区。主工作区 `internal/pkg/concurrentmap/map.go` 未被修改，演练仅新增 3 个 `testdata/bench/rollback-drill-2026-12-29-maprange-*.txt` 证据文件（以及本任务授权文档）。
+
+### 5.2 真实执行结果（优化版 vs 旧实现）
+
+| 项目/命令 | 优化版（worktree HEAD，`rangePool` 复用） | 旧实现（临时 `SnapshotInto(nil)`） | 结论 |
+|---|---|---|---|
+| `go test -count=1 ./internal/pkg/concurrentmap` | `ok ... 0.038s`（EXIT=0） | `ok ... 0.038s`（EXIT=0） | 通过 |
+| `go test -race -count=1 ./internal/pkg/concurrentmap` | `ok ... 1.246s`（EXIT=0） | `ok ... 1.243s`（EXIT=0） | 通过，无 DATA RACE |
+| `go test -cover ./internal/pkg/concurrentmap` | `coverage: 100.0% of statements` | `coverage: 100.0% of statements` | 100.0% |
+| §3.3 基准（`GOMAXPROCS=4 go test -run '^$' -bench 'BenchmarkMapBufferRange/n=1000/Map.Range$' -benchmem -benchtime=100ms -count=3 ./internal/pkg/concurrentmap`） | n=1000：`14894 / 16369 / 15178 ns/op`，`0–2 B/op`，`0 allocs/op`；n=10000：`142371 / 141010 / 140706 ns/op`，`0–205 B/op`，`0 allocs/op`（正则同时匹配 n=10000，原始输出见证据） | n=1000：`22897 / 22524 / 24079 ns/op`，`16384 B/op`，`1 allocs/op`；n=10000：`192549 / 363634 / 182442 ns/op`，`163840 B/op`，`1 allocs/op` | 旧实现复现分配回退，优化版稳态 0 alloc |
+| 全尺寸对比基准（`-bench '^BenchmarkMapBufferRange$' -benchmem -benchtime=100ms -count=3 ./internal/pkg/concurrentmap`） | n=100：`1301 / 1308 / 1314 ns`，0B/0；n=1000：`15006 / 15133 / 14943 ns`，2B/0；n=10000：`142963 / 140713 / 141507 ns`，0–194B/0 | n=100：`1749 / 1922 / 1696 ns`，1792B/1；n=1000：`21280 / 21242 / 24691 ns`，16384B/1；n=10000：`182372 / 222711 / 202092 ns`，163840B/1 | 旧实现各尺寸均 1 alloc；`MapBuffer.Range` 两者均 0 alloc（14500ns 级） |
+| 根包基准（`GIN_MODE=release GOMAXPROCS=4 go test -run '^$' -bench '^(BenchmarkMapRange1000\|BenchmarkMapRangeInto1000)$' -benchmem -benchtime=100ms -count=3 .`） | `MapRange1000`：`17293 / 16005 / 18055 ns`，2B/0；`MapRangeInto1000`：`15297 / 14860 / 14756 ns`，2B/0 | `MapRange1000`：`22337 / 21799 / 20654 ns`，16384B/1；`MapRangeInto1000`：`14288 / 14705 / 14300 ns`，1–2B/0 | 旧实现仅 `Map.Range` 回退，`RangeInto` 不受影响 |
+| 根包契约测试（`go test -count=1 -run '^(TestDefaultizationContract.*\|TestPublicMapBufferExternalUsage)$' .`） | `ok ... 0.005s`（EXIT=0） | `ok ... 0.005s`（EXIT=0） | 契约与公开 `MapBuffer` 语义不变 |
+| 恢复优化实现后复核 | `go test`/`-race`/`-cover`（非缓存 `-count=1`，100.0%）通过；§3.3 基准 `15048 / 14775 / 15082 ns/op`，0–2B/0 alloc；契约测试 `ok 0.007s` | — | 恢复成功，worktree 无未提交改动后删除 |
+
+### 5.3 证据文件与哈希（主仓库归档）
+
+| 证据文件 | 字节数 | SHA-256 |
+|---|---:|---|
+| [`../../testdata/bench/rollback-drill-2026-12-29-maprange-optimized.txt`](../../testdata/bench/rollback-drill-2026-12-29-maprange-optimized.txt) | 5497 | `d03fa8aceaa2ca72fb0311c2c06dc9ee2edcb9ed2284d224115b06c07f9cb297` |
+| [`../../testdata/bench/rollback-drill-2026-12-29-maprange-old.txt`](../../testdata/bench/rollback-drill-2026-12-29-maprange-old.txt) | 6330 | `0aff2ae60cb734f0ae099475f4dd87920bd53e3a1b73e7df678e0351ebc5d850` |
+| [`../../testdata/bench/rollback-drill-2026-12-29-maprange-restored.txt`](../../testdata/bench/rollback-drill-2026-12-29-maprange-restored.txt) | 2210 | `72e56df246b310e83a9a20f790ba7532aba6fe526b740e78f64a2326153c0ff5` |
+
+- 三份证据均含原始命令、输出与退出码；`old` 文件头内嵌回滚 diff；未修改/覆盖任何历史证据文件。
+- 口径限定：以上为本地 N100 / 4 线程短采样与代码级回退行为验证，非 `ubuntu-latest` `benchstat -alpha 0.05` 门禁基线，也不替代正式独立评审签核；`Map.Range` 回滚为独立代码 revert（无配置/API 迁移）。
+- 声明：本节为**仓库内本地执行记录**，不伪造外部评审签名；正式独立评审仍待外部。

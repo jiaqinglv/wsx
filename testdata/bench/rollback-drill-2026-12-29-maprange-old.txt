@@ -1,0 +1,119 @@
+# Map.Range 回滚代码级演练 - 旧实现（临时恢复 SnapshotInto(nil)）
+# 日期: 2026-12-29
+# 临时 worktree: /tmp/ws-rollback-drill (clean HEAD + 仅 map.go Range 回滚改动)
+# 基线提交: c5980c46ef6c401c218b9447b54fd7533714e976
+# 工具链: go version go1.27.5-X:nodwarf5 linux/amd64
+# go.mod 声明(worktree HEAD): go 1.26.12
+# 环境: Linux mini-0 6.6.165-1-MANJARO #1 SMP PREEMPT_DYNAMIC Mon Dec 14 17:38:09 UTC 2026 x86_64 GNU/Linux
+# 改动: 仅 internal/pkg/concurrentmap/map.go Range 函数改回 SnapshotInto(nil) 直接分配
+
+## 0) 回滚改动 diff（相对 HEAD）
+diff --git a/internal/pkg/concurrentmap/map.go b/internal/pkg/concurrentmap/map.go
+index ddf8702..744d04a 100644
+--- a/internal/pkg/concurrentmap/map.go
++++ b/internal/pkg/concurrentmap/map.go
+@@ -344,23 +344,12 @@ func (m *Map[K, V]) Range(fn func(K, V) bool) {
+ 	if m == nil || fn == nil {
+ 		return
+ 	}
+-	var rb *mapRangeBuf[K, V]
+-	if v := m.rangePool.Get(); v != nil {
+-		rb = v.(*mapRangeBuf[K, V])
+-	} else {
+-		rb = &mapRangeBuf[K, V]{}
+-	}
+-	items := m.SnapshotInto(rb.items)
++	items := m.SnapshotInto(nil)
+ 	for _, it := range items {
+ 		if !fn(it.Key, it.Value) {
+ 			break
+ 		}
+ 	}
+-	clear(items)
+-	if cap(items) <= maxRangePoolCap {
+-		rb.items = items[:0]
+-		m.rangePool.Put(rb)
+-	}
+ }
+ 
+ // SnapshotTransform 将 Map 当前条目经 convert 转换后写入 dst（复用容量）。
+
+## 1) concurrentmap 包测试
+$ go test -count=1 ./internal/pkg/concurrentmap
+ok  	github.com/jiaqinglv/wsx/internal/pkg/concurrentmap	0.038s
+EXIT=0
+
+## 2) concurrentmap 包 race
+$ go test -race -count=1 ./internal/pkg/concurrentmap
+ok  	github.com/jiaqinglv/wsx/internal/pkg/concurrentmap	1.243s
+EXIT=0
+
+## 3) concurrentmap 包覆盖率
+$ go test -cover ./internal/pkg/concurrentmap
+ok  	github.com/jiaqinglv/wsx/internal/pkg/concurrentmap	0.044s	coverage: 100.0% of statements
+EXIT=0
+
+## 4) §3.3 要求基准命令（n=1000 Map.Range）
+$ GOMAXPROCS=4 go test -run '^$' -bench 'BenchmarkMapBufferRange/n=1000/Map.Range$' -benchmem -benchtime=100ms -count=3 ./internal/pkg/concurrentmap
+goos: linux
+goarch: amd64
+pkg: github.com/jiaqinglv/wsx/internal/pkg/concurrentmap
+cpu: Intel(R) N100
+BenchmarkMapBufferRange/n=1000/Map.Range-4         	    6310	     22897 ns/op	   16384 B/op	       1 allocs/op
+BenchmarkMapBufferRange/n=1000/Map.Range-4         	    4810	     22524 ns/op	   16384 B/op	       1 allocs/op
+BenchmarkMapBufferRange/n=1000/Map.Range-4         	    4874	     24079 ns/op	   16384 B/op	       1 allocs/op
+BenchmarkMapBufferRange/n=10000/Map.Range-4        	     674	    192549 ns/op	  163840 B/op	       1 allocs/op
+BenchmarkMapBufferRange/n=10000/Map.Range-4        	     591	    363634 ns/op	  163840 B/op	       1 allocs/op
+BenchmarkMapBufferRange/n=10000/Map.Range-4        	     556	    182442 ns/op	  163840 B/op	       1 allocs/op
+PASS
+ok  	github.com/jiaqinglv/wsx/internal/pkg/concurrentmap	1.087s
+EXIT=0
+
+## 5) Map.Range 全尺寸对比基准（n=100/1000/10000，含 MapBuffer.Range）
+$ GOMAXPROCS=4 go test -run '^$' -bench '^BenchmarkMapBufferRange$' -benchmem -benchtime=100ms -count=3 ./internal/pkg/concurrentmap
+goos: linux
+goarch: amd64
+pkg: github.com/jiaqinglv/wsx/internal/pkg/concurrentmap
+cpu: Intel(R) N100
+BenchmarkMapBufferRange/n=100/Map.Range-4         	   71784	      1749 ns/op	    1792 B/op	       1 allocs/op
+BenchmarkMapBufferRange/n=100/Map.Range-4         	   60196	      1922 ns/op	    1792 B/op	       1 allocs/op
+BenchmarkMapBufferRange/n=100/Map.Range-4         	   61610	      1696 ns/op	    1792 B/op	       1 allocs/op
+BenchmarkMapBufferRange/n=100/MapBuffer.Range-4   	   91858	      1205 ns/op	       0 B/op	       0 allocs/op
+BenchmarkMapBufferRange/n=100/MapBuffer.Range-4   	   92236	      1227 ns/op	       0 B/op	       0 allocs/op
+BenchmarkMapBufferRange/n=100/MapBuffer.Range-4   	   91628	      1214 ns/op	       0 B/op	       0 allocs/op
+BenchmarkMapBufferRange/n=1000/Map.Range-4        	    5373	     21280 ns/op	   16384 B/op	       1 allocs/op
+BenchmarkMapBufferRange/n=1000/Map.Range-4        	    5954	     21242 ns/op	   16384 B/op	       1 allocs/op
+BenchmarkMapBufferRange/n=1000/Map.Range-4        	    4114	     24691 ns/op	   16384 B/op	       1 allocs/op
+BenchmarkMapBufferRange/n=1000/MapBuffer.Range-4  	    8476	     14712 ns/op	       0 B/op	       0 allocs/op
+BenchmarkMapBufferRange/n=1000/MapBuffer.Range-4  	    7507	     14215 ns/op	       0 B/op	       0 allocs/op
+BenchmarkMapBufferRange/n=1000/MapBuffer.Range-4  	    7670	     13961 ns/op	       0 B/op	       0 allocs/op
+BenchmarkMapBufferRange/n=10000/Map.Range-4       	     680	    182372 ns/op	  163840 B/op	       1 allocs/op
+BenchmarkMapBufferRange/n=10000/Map.Range-4       	     650	    222711 ns/op	  163840 B/op	       1 allocs/op
+BenchmarkMapBufferRange/n=10000/Map.Range-4       	     510	    202092 ns/op	  163840 B/op	       1 allocs/op
+BenchmarkMapBufferRange/n=10000/MapBuffer.Range-4 	     872	    132890 ns/op	       0 B/op	       0 allocs/op
+BenchmarkMapBufferRange/n=10000/MapBuffer.Range-4 	     855	    136043 ns/op	       0 B/op	       0 allocs/op
+BenchmarkMapBufferRange/n=10000/MapBuffer.Range-4 	     872	    135330 ns/op	       0 B/op	       0 allocs/op
+PASS
+ok  	github.com/jiaqinglv/wsx/internal/pkg/concurrentmap	2.508s
+EXIT=0
+
+## 6) 根包 Map.Range 基准
+$ GIN_MODE=release GOMAXPROCS=4 go test -run '^$' -bench '^(BenchmarkMapRange1000|BenchmarkMapRangeInto1000)$' -benchmem -benchtime=100ms -count=3 .
+goos: linux
+goarch: amd64
+pkg: github.com/jiaqinglv/wsx
+cpu: Intel(R) N100
+BenchmarkMapRange1000-4       	    5485	     22337 ns/op	   16384 B/op	       1 allocs/op
+BenchmarkMapRange1000-4       	    5438	     21799 ns/op	   16384 B/op	       1 allocs/op
+BenchmarkMapRange1000-4       	    5898	     20654 ns/op	   16384 B/op	       1 allocs/op
+BenchmarkMapRangeInto1000-4   	    8277	     14288 ns/op	       1 B/op	       0 allocs/op
+BenchmarkMapRangeInto1000-4   	    7418	     14705 ns/op	       2 B/op	       0 allocs/op
+BenchmarkMapRangeInto1000-4   	    7963	     14300 ns/op	       2 B/op	       0 allocs/op
+PASS
+ok  	github.com/jiaqinglv/wsx	0.825s
+EXIT=0
+
+## 7) 根包 Map.Range/MapBuffer 契约测试
+$ go test -count=1 -run '^(TestDefaultizationContract.*|TestPublicMapBufferExternalUsage)$' .
+ok  	github.com/jiaqinglv/wsx	0.005s
+EXIT=0

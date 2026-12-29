@@ -11,7 +11,7 @@ permissions:
 env:
   # Verified fixed pseudo-version of golang.org/x/perf/cmd/benchstat
   # (commit cfbd823f7301350e073dd80fc5355ccea36d18fb, 2025-11-12, module go 1.24.0
-  # compatible with this repo's go.mod Go 1.26.12). Never resolve a floating latest version,
+  # compatible with this repo's go.mod Go 1.27.5). Never resolve a floating latest version,
   # and never add it to go.mod; run via `go run pkg@version`.
   BENCHSTAT_VERSION: v0.0.0-20251112180420-cfbd823f7301
 

@@ -7,7 +7,7 @@
 - `docs/performance/independent_process_observation_2026-12-27.md`
 
 工具为单进程 Go 程序（标准 `package main`），不引入外部依赖，日志使用 discard handler。
-默认 `-role all` 保持原有单进程（驱动+服务端同进程）行为；`-role server` / `-role client` 可将服务端与驱动端拆分到独立进程，分别采集 server-only 与 driver-only 资源/延迟指标。
+默认 `-role all` 保持原有单进程（驱动+服务端同进程）行为；`-role server` / `-role client` 可将服务端与驱动端拆分到独立进程，分别采集 server-only 与 driver-only 资源/延迟指标。默认保持既有非 mTLS 行为；mTLS/SNI 验证通过 opt-in 参数（`-mtls`、`-client-ca`、`-client-cert`/`-client-key`、`-server-name`）启用。
 
 ## 构建与运行
 
@@ -54,6 +54,18 @@ go run ./scripts/loadtest -role client -profile security \
   -config example/config.security.json -cert /tmp/cert.pem -key /tmp/key.pem \
   -server-url wss://127.0.0.1:18443/ \
   -mode ramp -stages 100,300,1000 -hold 8s -ramp-workers 16
+
+# 部署侧 mTLS + SNI 验证（opt-in）：server 要求并校验客户端证书，client 携带客户端证书并用 -server-name 覆写 SNI
+go run ./scripts/loadtest -role server -profile security \
+  -config example/config.security.json -cert /tmp/server.crt -key /tmp/server.key \
+  -mtls -client-ca /tmp/ca.crt \
+  -listen 127.0.0.1:18443 -server-duration 60s -stats-interval 1s
+
+go run ./scripts/loadtest -role client -profile security \
+  -config example/config.security.json -cert /tmp/server.crt -key /tmp/server.key \
+  -client-ca /tmp/ca.crt -client-cert /tmp/client.crt -client-key /tmp/client.key \
+  -server-name mtls.wsx.test -server-url wss://127.0.0.1:18443/ \
+  -mode ramp -stages 50,100 -hold 15s -send-interval 2s -broadcast-interval 1s -ramp-workers 16
 
 # 大连接 TLS 爬坡：限制新连接建立速率（如 100 connections/s），配合并发 worker 分批拨号
 go run ./scripts/loadtest -role client -profile security \
@@ -112,7 +124,11 @@ go run ./scripts/loadtest -role client -profile performance \
 | `-server-url` | 空 | `client` 角色连接的服务端 URL（`ws://` 或 `wss://`）；为空时按配置 `addr` + TLS 推导 |
 | `-server-duration` | `0` | `server` 角色最长运行时长；`0` 表示直到信号 |
 | `-stats-interval` | `1s` | `server` 角色周期资源/统计快照间隔；`0` 表示仅结束时输出 |
-| `-cert` / `-key` | 空 | security 档位运行期注入 TLS 证书/私钥路径（需成对提供；server 用于监听，client 用于读取 RootCAs） |
+| `-cert` / `-key` | 空 | security 档位运行期注入 TLS 证书/私钥路径（需成对提供；server 用于监听，client 兼容旧行为用于读取 RootCAs，若提供 `-client-ca` 则 RootCAs 以 `-client-ca` 为准） |
+| `-mtls` | `false` | 服务端启用 mTLS：通过 `Server.SetTLSConfig` 设置 `ClientAuth=RequireAndVerifyClientCert` 与 `ClientCAs`，要求并校验客户端证书；仅 `server`/`all` 可用，需 `-client-ca` 与 TLS 证书/私钥（`-cert`/`-key` 或配置 `tls_cert_file`/`tls_key_file`）；`all` 还需 `-client-cert`/`-client-key` 作为驱动身份 |
+| `-client-ca` | 空 | CA 证书路径：`client`/`all` 用作校验服务端的 `RootCAs`（覆盖 `-cert` 兼容的 RootCAs 来源）；`server`/`all` 配合 `-mtls` 用作服务端校验客户端证书的 `ClientCAs`。`server` 角色单独设置（未开 `-mtls`）报参数错误；非 TLS 目标不可用 |
+| `-client-cert` / `-client-key` | 空 | 客户端 mTLS 证书/私钥路径（需成对提供；仅 `client`/`all`，用于向服务端出示客户端证书）；要求 wss/TLS 目标，未设置 `-client-ca` 时沿用 `-cert`/配置证书作为服务端校验 RootCAs |
+| `-server-name` | 空 | 客户端 TLS SNI/`ServerName` 覆写（仅 `client`/`all`，非空且非空白；仅 wss/TLS 目标生效），用于按 SNI 名称校验服务端证书 |
 | `-mode` | `load` | `load` 固定客户端/时长/总速率；`ramp` 累计阶段爬坡（`server` 角色下不校验负载参数） |
 | `-clients` | `16` | load 客户端数 |
 | `-duration` | `10s` | load 压测时长（`all`/`client`） |
@@ -146,7 +162,12 @@ go run ./scripts/loadtest -role client -profile performance \
 - `all` 角色：驱动与服务端同进程；`server` 角色：仅服务端 + 周期广播 + 进程内 `/proc` 采样；`client` 角色：仅驱动连接 `-server-url`，采样 echo/广播延迟与驱动进程资源。
 - 默认 `-stagger-echo=true`：每个客户端 echo 起始相位按 `i*interval/N` 均匀错开（load/ramp 每档重新分布），避免所有连接在同一时刻发送 echo 造成人为同步突发；`-stagger-echo=false` 保持旧同步行为便于对照。服务端角色会输出 `server_bcast_calls/p50/p95/p99/max_us`（同步测 `SendAllSpace`，异步测提交到 `task.Wait` 返回）以及 `SpaceBroadcastSync*/QueueWait*/Fanout*` 等统计字段，详见输出节。
 - 独立进程模式下，`server` 在 `OnAuth` 成功并加入空间后向该客户端发送类型 102 认证确认；`client` 以收到的确认数作为 `auth_ok`（并校验超时/连接错误）。
-- TLS（`wss`）客户端使用配置/注入的证书构建 `RootCAs`；性能配置走明文 `ws`。
+- TLS（`wss`）客户端使用配置/注入的证书构建 `RootCAs`；性能配置走明文 `ws`。mTLS/SNI 为 opt-in 扩展，默认关闭不改变现有行为：
+  - `-cert`/`-key`：仍为服务端监听证书/私钥（`server`/`all`），也是客户端旧行为下的 `RootCAs` 来源（`client`/`all`，需与 security 档位校验保持兼容：security 档位仍要求提供 `-cert`/`-key` 或配置 `tls_cert_file`/`tls_key_file`）。
+  - `-client-ca`：客户端侧提供时覆盖 `-cert` 作为 `RootCAs`（`client`/`all`）；服务端侧配合 `-mtls` 作为 `ClientCAs`（`server`/`all`）。只使用 `-client-ca` + wss 的纯客户端可走 `-profile performance`（无需 `-cert`/`-key`）。`-role all` 且同一自签 CA 同时签发服务端与客户端证书时，同一 `-client-ca` 文件同时用于客户端 `RootCAs` 与服务端 `ClientCAs`。
+  - `-client-cert`/`-client-key`：作为 mTLS 客户端身份证书加入客户端 `tls.Config.Certificates`；与现有 `-cert`/`-key` 独立，`-cert`/`-key` 不改变为客户端身份证书。
+  - `-server-name`：客户端 `tls.Config.ServerName` 覆写，同时作为 TLS SNI 发送与证书主机名校验名；非 wss 目标报参数错误。
+  - `-mtls`：服务端通过 `Server.SetTLSConfig` 注入自定义 `tls.Config`（证书/私钥沿用文件加载方式，`ClientAuth=RequireAndVerifyClientCert`，`ClientCAs` 来自 `-client-ca`，`MinVersion=TLS1.2`）；设置自定义 TLS 配置后优先于证书文件热更新且不启动文件 reload watcher（见根包 `SetTLSConfig`/`ReloadTLSCert` 语义）。`-mtls` 缺 TLS 证书/私钥或 `-client-ca`、角色不匹配、非 TLS 目标使用客户端 TLS 参数均在参数校验阶段（退出码 2）或 TLS 构造阶段给出明确错误。
 - load 与 ramp 阶段均统计 echo 与广播延迟 p50/p95/p99、go/Heap/RSS/FD/CPU、ServerStats 关键计数（仅 `all`/`server` 角色有服务端统计）；ramp 在触达错误率/完整率/资源上限时输出 `STAGE_REASON` 终止后续档位；每档重新启动全部在线客户端 echo loop，hold 结束即停止发送并在最多 5s 内等待在途回显全部返回再快照（跨进程/高连接尾延迟不再误判为丢包），随后进入下一档。
 - `client` 角色无法直接读取服务端广播尝试计数，广播完整率的 `bcast_expected` 由广播 payload 的 `seq` 区间（`最大序号-最小序号+1` × 当前 fast 连接数）推导，用于检测丢广播；`bcast_attempts/bcast_submitted` 在 client 输出中为 0。
 - 独立进程 `client` ramp 每档在 `waitAuth` 后、hold 开始前先做广播收敛（`-broadcast-settle-timeout`，默认 10s）：解除上一档冻结，等待一轮在全部 fast 客户端（慢消费者不计入）均收齐的新广播，再以该完整轮 `seq` 为窗口基准重置计数，排除爬坡期只覆盖部分连接的残留轮次及其之前轮次（修复 50k 爬坡尾段半轮/旧冻结序号在 hold 窗口被误计为期望轮次的问题）。若超时仍无完整轮，则该档 `status=fail`、`reason=broadcast_settle_timeout` 并停止后续档位，不静默吞掉；hold 结束仍保留冻结 cutoff 与在途排空，窗口内任一轮未收齐仍会拉低完整率并触发门禁。窗口起始仍保留紧邻基准（`base+1/base+2`）的边界半轮容差作为收敛后防御兜底。
@@ -183,6 +204,7 @@ go test ./scripts/loadtest
 - **慢消费者模拟限制**：依赖 `connect.ClientConnect` 同步二进制回调阻塞读循环实现真实背压，不暂停 websocket 控制帧（ping/pong）；服务端可能因 write timeout/heartbeat 或 `slow_consumer_max_drops` 隔离关闭慢连接，该情况按设计不使压测失败（慢连接 send error 仅计入 `slow_send_errors`）。`stall` 模式的慢连接在窗口结束前不会消费已排队下行数据（慢队列 `slow_echo_recv/slow_bcast_recv` 通常为 0 或极少），`slow` 模式的吞吐取决于 `-slow-consumer-delay`。慢队列没有独立延迟分位统计；`server` 角色没有驱动连接，故不支持慢消费者模拟。
 - **writer 统计限制**：writer 池 Stats 仅提供累计值与最大值（`Writes/WriteNanos/WriteMaxNanos/WaitNanos/WaitMaxNanos` 等），loadtest 不伪造 p50/p95/p99 分位；截至本次改动根包 `ServerStats` 尚未暴露 writer 池字段时相关输出为 0，待 `ServerStats` 字段合入后自动导出。`-write-model pool` 仅设置配置开关，不修改库内部流程；若服务端池不可用/初始化失败，仍按既有配置流程返回错误。
 - 仅支持本机 loopback 与单个空间；TLS 大连接爬坡可通过 `-dial-rate` 限制每秒新建连接数或降低 `-ramp-workers`（也可调大服务端 `auth_timeout_seconds`）避免握手突发超时。`-dial-rate` 默认 `0` 表示不限速、保持原有行为；正整数时首个连接立即建立，后续按 `1/dial-rate` 秒节拍放行，等待响应上下文取消。推荐示例：`-dial-rate 100 -ramp-workers 16`。
+- **mTLS/SNI 限制**：`-mtls` 仅覆盖本 harness 的 `server`/`all` 监听路径，通过自定义 `tls.Config` 注入，不支持证书文件热更新（`tls_reload_interval_seconds` 不生效）；`server` 角色不会使用 `-client-cert`/`-client-key`/`-server-name`（参数校验报错），客户端身份只能在 `client`/`all` 提供。`-server-name` 只影响客户端拨号与证书校验，不改变服务端监听/证书选择；本机 loopback 证书需包含对应 SAN（如 `localhost`/`127.0.0.1` 或自定义 SNI 名称）才能通过主机名校验。mTLS/SNI 本地 harness 验证仅证明脚本/库 TLS 配置与探测链路可用，不等同于部署侧生产签核。
 - 单机 loopback 的 driver 受 `net.ipv4.ip_local_port_range` 临时端口数量限制（如 `32768 60999` 约 2.82 万/源 IP）；超过该规模时使用 `-source-ips` 分配多个源 IP（每源端口需求均需小于临时端口范围）或调整系统端口范围，生产独立 driver 主机通常不受此限。
 - 性能配置 50k 上限评估记录见 `docs/performance/performance_config_50k_upper_bound_2026-12-27.md`。
 - 资源峰值采样间隔 100ms，瞬态峰值可能低估；Linux `/proc` 指标在其他平台返回 0；`CPU` 为角色进程累计平均核数。

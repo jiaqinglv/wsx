@@ -92,7 +92,7 @@
 
 ### 2.1 固定环境与复现命令模板
 
-- 固定环境：与 `.github/workflows/ci.yml`/`nightly.yml` 对齐，使用 `ubuntu-latest` + `go.mod` 指定的 Go 版本（当前 `go 1.25.0`）；不要用本地 N100 短采样替代门禁基线。基线文件名沿用 `testdata/bench/<go-version>-linux-amd64-<commit>.txt`；现有 `testdata/bench/1.25.0-linux-amd64-410ee6f.txt` 为历史基线，不作为 B19a 新证据。
+- 固定环境：与 `.github/workflows/ci.yml`/`nightly.yml` 对齐，使用 `ubuntu-latest` + `go.mod` 指定的 Go 版本（当时 `go 1.25.0`；2026-12-29 起统一为 `go 1.27.5`）；不要用本地 N100 短采样替代门禁基线。基线文件名沿用 `testdata/bench/<go-version>-linux-amd64-<commit>.txt`；现有 `testdata/bench/1.27.5-linux-amd64-wsx.txt` 为当前 N100 本地基线（`1.26.12-linux-amd64-wsx.txt`、`1.25.0-linux-amd64-410ee6f.txt` 为历史基线），不作为 B19a 新证据。
 - benchstat 固定版本（见 workflow 顶部 env，禁止 `@latest` 与修改 `go.mod`）：`v0.0.0-20251112180420-cfbd823f7301`。
 
 ```bash

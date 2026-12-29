@@ -1,3 +1,5 @@
+> **2026-12-29 评估口径**：以下四项（服务端 AUTH ACK/会话恢复、每 IP 限流、严格 `wss` 默认、`Origin` 白名单）属于业务层/网关职责，**不属生产前缺口，已关闭**，不作为发布缺口跟踪。
+
 # 项目范围边界记录
 
 > **当前状态（2026-12-24，基线 `572fdbd`，B16–B23 已完成）**：范围外仍为四项：服务端 AUTH ACK/会话恢复、每 IP 限流、严格 `wss` 默认、`Origin` 白名单；均未纳入 B16–B23 实现与默认化。框架当前已具备的能力（默认认证拒绝、`AUTH=1`/`OnAuth`、`ReconnectClient`、TLS 1.2+/opt-in `RequireTLS`、可信代理解析、默认同源 Origin 校验、`max_connections`、TLS 热更新 opt-in）保持不变；v2 主线 API/默认变更见 [`v2_breaking_changes.md`](v2_breaking_changes.md)。

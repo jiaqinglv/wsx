@@ -16,7 +16,7 @@ permissions:
 env:
   # Verified fixed pseudo-version of golang.org/x/perf/cmd/benchstat
   # (commit cfbd823f7301350e073dd80fc5355ccea36d18fb, 2025-11-12, module go 1.24.0
-  # compatible with this repo's go.mod Go 1.26.12). Never resolve a floating latest version,
+  # compatible with this repo's go.mod Go 1.27.5). Never resolve a floating latest version,
   # and never add it to go.mod; nightly.yml runs it via `go run pkg@version`.
   BENCHSTAT_VERSION: v0.0.0-20251112180420-cfbd823f7301
 
@@ -498,7 +498,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-  # 独立依赖漏洞扫描：固定 v1.1.4（go.mod 当前 Go 1.26.12 兼容；浮动最新版可能要求更高 Go 版本）。
+  # 独立依赖漏洞扫描：固定 v1.11.0（支持 go.mod 当前 Go 1.27.5；原 v1.1.4 在 Go 1.27 下 x/tools/ssa panic，已升级）。
   # govulncheck 退出码：0=无已知漏洞，3=发现漏洞（视为扫描成功但阻塞发布），其他=工具/网络/编译错误（失败）。
   # 使用 go run pkg@version 不修改 go.mod/go.sum，并在步骤末尾校验。
   vulncheck:
@@ -518,7 +518,7 @@ jobs:
         run: |
           set -uo pipefail
           set +e
-          go run golang.org/x/vuln/cmd/govulncheck@v1.1.4 ./...
+          go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
           status=$?
           set -e
           if ! git diff --quiet -- go.mod go.sum; then

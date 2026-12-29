@@ -1,0 +1,47 @@
+# Map.Range 回滚代码级演练 - 恢复优化实现后复核
+# 日期: 2026-12-29
+# 临时 worktree: /tmp/ws-rollback-drill
+# 基线提交: c5980c46ef6c401c218b9447b54fd7533714e976
+# 工具链: go version go1.27.5-X:nodwarf5 linux/amd64
+# 恢复后代码状态: 0 个未提交改动（应为 0）
+
+## 1) concurrentmap 包测试
+$ go test -count=1 ./internal/pkg/concurrentmap
+ok  	github.com/jiaqinglv/wsx/internal/pkg/concurrentmap	0.034s
+EXIT=0
+
+## 2) concurrentmap 包 race
+$ go test -race -count=1 ./internal/pkg/concurrentmap
+ok  	github.com/jiaqinglv/wsx/internal/pkg/concurrentmap	1.231s
+EXIT=0
+
+## 3) concurrentmap 包覆盖率
+$ go test -cover ./internal/pkg/concurrentmap
+ok  	github.com/jiaqinglv/wsx/internal/pkg/concurrentmap	(cached)	coverage: 100.0% of statements
+EXIT=0
+
+## 4) §3.3 要求基准命令（n=1000 Map.Range）
+$ GOMAXPROCS=4 go test -run '^$' -bench 'BenchmarkMapBufferRange/n=1000/Map.Range$' -benchmem -benchtime=100ms -count=3 ./internal/pkg/concurrentmap
+goos: linux
+goarch: amd64
+pkg: github.com/jiaqinglv/wsx/internal/pkg/concurrentmap
+cpu: Intel(R) N100
+BenchmarkMapBufferRange/n=1000/Map.Range-4         	    6901	     15048 ns/op	       2 B/op	       0 allocs/op
+BenchmarkMapBufferRange/n=1000/Map.Range-4         	    8089	     14775 ns/op	       0 B/op	       0 allocs/op
+BenchmarkMapBufferRange/n=1000/Map.Range-4         	    7532	     15082 ns/op	       2 B/op	       0 allocs/op
+BenchmarkMapBufferRange/n=10000/Map.Range-4        	     879	    141991 ns/op	     187 B/op	       0 allocs/op
+BenchmarkMapBufferRange/n=10000/Map.Range-4        	     843	    139561 ns/op	       0 B/op	       0 allocs/op
+BenchmarkMapBufferRange/n=10000/Map.Range-4        	     879	    141225 ns/op	     187 B/op	       0 allocs/op
+PASS
+ok  	github.com/jiaqinglv/wsx/internal/pkg/concurrentmap	0.762s
+EXIT=0
+
+## 5) 根包 Map.Range/MapBuffer 契约测试
+$ go test -count=1 -run '^(TestDefaultizationContract.*|TestPublicMapBufferExternalUsage)$' .
+ok  	github.com/jiaqinglv/wsx	0.007s
+EXIT=0
+
+## 6) 非缓存覆盖率复核
+$ go test -count=1 -cover ./internal/pkg/concurrentmap
+ok  	github.com/jiaqinglv/wsx/internal/pkg/concurrentmap	0.035s	coverage: 100.0% of statements
+EXIT=0

@@ -1,0 +1,136 @@
+# Writer 池 SLO 分层决策与内部验收/观测基线定案（2026-12-29）
+
+> 状态：**内部验收/观测基线定案（2026-12-29）**；采纳 [`writer_pool_target_redefinition_proposal_2026-12-27.md`](writer_pool_target_redefinition_proposal_2026-12-27.md) 的 Tier A/B/C/D 建议阈值作为内部验收口径，并冻结其适用边界。**本文档不是独立外部评审签字，仓库内没有独立评审签字记录；凡涉及对外承诺、真实网络 SLA 与目标硬件容量结论，均须外部独立 driver/评审签核后再成立。** 本决策不改动默认开关与实现。
+
+## 1. 背景与依据
+
+本决策读取并引用以下已归档材料，不重新编造测量：
+
+- [`p1_2_target_review_2026-12-27.md`](p1_2_target_review_2026-12-27.md)：校正 P1-2 口径（独立进程、server-only 扇出耗时、`-stagger-echo=true`、echo/广播分离、hold 快照判定），确认原 10k≤20ms / 20k≤100ms 在 N100 4 核同机 loopback 下未通过。
+- [`writer_pool_target_redefinition_proposal_2026-12-27.md`](writer_pool_target_redefinition_proposal_2026-12-27.md)：提出 Tier A/B/C/D 分层阈值、同机 loopback 仅作保守上界、writer pool 保持 opt-in 与候选 `workers=4`。
+- [`writer_pool_slow_consumer_validation_2026-12-27.md`](writer_pool_slow_consumer_validation_2026-12-27.md)：3/3 短时隔离用例 + 2/2 压力用例通过；压力用例实测触发 `WriterPoolOverflowWorkers=4`、`WriterPoolForceClosed=20/24`、`WriterPoolDrainTimeouts=20/24`，快速 cohort 仍 100% pass；完整 0/1/5/10% × workers 1/4/8/16 矩阵尚待补测。
+- [`writer_pool_soak_50k_r3_2026-12-27.md`](writer_pool_soak_50k_r3_2026-12-27.md)：`019f8e5` 上 50k/pool4 10 分钟 soak r3 硬门禁通过（echo/广播 100%、`WriterPoolWriteErrors=0`、`WriterPoolWriteCloseErrors=0`、关闭窗口 0 写错误、RSS 1.07–1.327GiB 稳定、清理归零）；明确为 10 分钟 soak，不是 30 分钟长稳。
+- [`writer_pool_slow_consumer_matrix_2026-12-29.md`](writer_pool_slow_consumer_matrix_2026-12-29.md)：本轮新增矩阵脚本与 16 组实测结果（0/1/5/10% × workers 1/4/8/16、10k 连接、5s hold，16/16 PASS；证据 `testdata/bench/writer-pool-slow-consumer-matrix-2026-12-29/`，见 [`writer_pool_slow_consumer_matrix_2026-12-29.md`](writer_pool_slow_consumer_matrix_2026-12-29.md)）。
+- [`../design/observability_monitoring_2026-12-29.md`](../design/observability_monitoring_2026-12-29.md)：本轮新增生产监控清单与字段核对。
+
+## 2. 采纳的分层基线与适用口径（2026-12-29 内部定案）
+
+所有数值均为 **内部验收/观测基线**，环境基线为 Intel N100 4 核 / 15GiB / Go 1.27.5 / 同机 loopback、server-only 与 driver-only 独立进程、默认 `-stagger-echo=true`、`example/config.performance.json` 及服务端 `-write-model pool -write-workers N` 覆盖。**同机 4 核 loopback 数值只作为保守上界，不是生产 SLA；对外承诺不得引用这些数值。**
+
+统一判定规则：
+
+- 延迟采用每档 hold 阶段 `SERVER_SNAPSHOT`（`server_clients == 目标档位`）最大值；`SERVER_FINAL` 汇总混入空闲/爬坡/收尾，仅作参考。
+- 功能硬门禁优先于延迟：连接/认证完整、echo/广播完整率、错误/队列满/写错误/ budgeting/shadow/清理回收任一失败即整档不通过。
+- `server_bcast_*` 为服务端 fanout/enqueue 口径（异步 = 提交到 `task.Wait` 返回，完成成员复核/预算/入队；同步 = `SendAllSpace` 调用返回），**不包含 socket 写完成**；不得用 `server_bcast_*` 代替 writer 写完成分位。
+- writer 写完成/排队使用 `server_writer_write_p50/p95/p99_nanos`、`server_writer_write_max_nanos`、`server_writer_wait_p50/p95/p99_nanos`、`server_writer_wait_max_nanos`（来自 `ServerStats.WriterPoolWrite*/Wait*` 字段）。
+
+| 层级 | 适用对象 | 采纳指标 | 采纳阈值（内部基线） | 2026-12-29 状态与边界 |
+|---|---|---|---|---|
+| **Tier A** | Server fanout/enqueue SLO（架构目标） | `server_bcast_p50/p95/p99`（等价 `SpaceBroadcastFanout*` 的入队/落账口径） | 10k `p99 ≤ 100ms`；20k `p99 ≤ 300ms`；`p50 ≤ 10ms` | **基线冻结，当前证据接近/部分满足**：pool4 10k p99 67–70ms、20k 178–215ms；pool16 10k 105ms、20k 279ms（紧邻边界）。仅作 N100 同机架构验收基线；原 20ms/100ms 不在此列。 |
+| **Tier B** | Server 写完成与排队（独立于入队） | `server_writer_write_{p50,p99,max}_nanos`、`server_writer_wait_{p99,max}_nanos` | 单次写 `p50 ≤ 50µs`、`p99 ≤ 5ms`、`max ≤ 50ms`；排队等待 `p99 ≤ 100ms`、`max ≤ 200ms` | **基线冻结，阈值未豁免**：pool8 20k 写 p99 53.2µs、wait p99 92.3ms 在阈值内；P3 50k/pool4 样本 wait p99 436.2ms、max 1.007s 超阈值；pool16 50k（2026-12-29）write p99 61.44µs、write max 153.85ms、wait p99 218.10ms、wait max 404.72ms，wait/write max 仍超阈值，作为待优化/待评审项保留，不因硬门禁通过而视为达标。 |
+| **Tier C** | 端到端交付 SLO（driver echo/广播分离 + 单位收件人 CPU） | driver `echo p99`、`broadcast p99`；`每 1k 收件人广播 CPU-ms`（公式见下） | 同机 loopback 记录门槛：10k echo≤80ms / 广播≤150ms；20k echo≤120ms / 广播≤300ms。**正式对外值：未设定，须独立 driver 主机/真实网络 + 目标硬件复测后签核。** | **同机部分达标（仅记录门槛）**：pool8 10k 43/108ms、20k 72/204ms 在上述记录门槛内；pool4/pool16 部分超界。同机数据不得写成正式 SLA。 |
+| **Tier D** | 容量证据（50k） | 硬门禁 + 资源/回收趋势 | 连接/认证/echo/广播 100%、0 错误、队列满/失败 0、写错误/强制关闭/清理归零、goroutine/FD 回落、RSS 稳定无持续增长；**无延迟承诺** | **本地 10m soak r3 通过（容量证据）**；pool4/pool8/pool16 50k 功能容量均已实测通过（pool16 2026-12-29 为 8s/档短时容量证据）；不做 30 分钟长稳（已决）；50k 对外承诺需单独立项并在目标硬件/独立 driver 上签核。 |
+
+Tier C 归一化口径补充：`每 1k 收件人广播 CPU-ms = hold 阶段 server CPU 核数 × 1000 / (在线连接数 / 1000)`（含 echo/连接的混合负载，需以广播开关/收件人规模差分或 profile 分离广播归因后才可作为纯广播口径；不得把当前混合值写成纯广播 CPU 成本）。
+
+## 3. 默认开关与 worker 策略（定案）
+
+- **`writer_pool_enabled` 继续保持默认 `false`（opt-in）**：只有在性能模板/专项评审与后续矩阵/独立 driver 复核通过后才考虑启用；同步广播/安全路径不纳入本轮默认化范围。
+- **候选 `writer_pool_workers = 4`**：与 4 核基线匹配，20k 端到端与扇出综合表现最稳；`pool8` 可作为低写等待备选（20k 写完成/等待分位在 Tier B 内，但 50k r2 曾出现 `SlowWriters=17`，仍需观察）；`pool16` 在 20k 出现扇出 p99 退化（约 279ms），不作为默认候选。
+- `writer_pool_overflow_workers` / 自适应策略：完整 0/1/5/10% × workers 1/4/8/16 慢消费者矩阵已于 2026-12-29 实测 16/16 PASS（默认配置下未触发溢出/强制关闭，全部错误/写错误/队列满/清理为 0）；有界溢出/强制关闭路径仍由 2 个压力用例专项验证（`OverflowWorkers` 快照峰值 4、收尾 0）。默认仍不调整溢出/自适应值；pool16 50k 已补测通过容量硬门禁，但 Tier B wait 超阈值，继续保留候选默认 `workers=4`。
+- **回滚路径**：关闭 `writer_pool_enabled`（或通过 `scripts/loadtest -write-model perconn` 覆盖用于对照）并重启/新建连接；不改动共享帧/异步广播开关时，回滚范围仅限写模型开关。
+
+## 4. 与旧 P1-2 目标的关系
+
+1. **旧 P1-2 数值目标（10k 广播 p99 ≤20ms、20k ≤100ms）维持“未达成”结论**，不再以“已优化/已达标”表述。`p1_2_target_review_2026-12-27.md` 关闭的是“口径不清导致无法判定”的问题，不是数值目标本身。
+2. 旧目标拆分为：
+   - **Tier A（Server fanout/enqueue SLO）**：当前内部验收采用 100ms/300ms + p50≤10ms；旧 20ms/100ms 仅作为下一阶段架构改造（共享入队路径/聚合、epoll/reactor 或更大规模并发重构）的独立立项目标，不进入当前验收。
+   - **Tier C（端到端交付 SLO）**：同机 4 核 loopback 只作保守上界；正式值必须由独立 driver 主机/真实网络/目标硬件复测后另立评审签核，当前无对外承诺值。
+3. **功能与回收硬门禁保留并继续生效**：连接/认证 100%、echo/广播完整率 100%、0 错误、`SpaceBroadcastQueueFull/Failed`、`BudgetAnomalies`、`ForceSettledEntries`、`HeartbeatShadowMismatches`、`SpaceManagerShadowMismatches` 为 0、关闭后 `Clients=Spaces=0`、`WriterPoolPendingClients/OverflowWorkers` 收尾 0、goroutine/FD 回落基线。50k soak r3 在这些硬门禁上通过（r2 的 11 次关闭窗口写错误已在 r3 分类修复后归零）。
+4. **不伪造签核**：本文件由仓库内自动化/文档流程产出，**没有独立评审人签字**；不得将本文件的“内部定案”表述为外部评审通过或生产放行。
+
+## 5. 验收命令（可复现入口）
+
+以下命令为已执行/可复现入口；2026-12-29 已完成 16 组完整慢消费者矩阵实测（16/16 PASS，结果与证据见 [`writer_pool_slow_consumer_matrix_2026-12-29.md`](writer_pool_slow_consumer_matrix_2026-12-29.md) §5 与 `testdata/bench/writer-pool-slow-consumer-matrix-2026-12-29/summary.json`），并完成 pool16 50k 容量实测（见 [`writer_pool_pool16_50k_2026-12-29.md`](writer_pool_pool16_50k_2026-12-29.md)）。
+
+```bash
+# 1) 矩阵脚本语法与自检（不启动进程）
+python3 -m py_compile .github/scripts/run_slow_consumer_matrix.py
+python3 .github/scripts/run_slow_consumer_matrix.py --dry-run
+
+# 2) 慢消费者完整矩阵（16 组：ratio 0/1/5/10% × workers 1/4/8/16；2026-12-29 已实测 16/16 PASS）
+python3 .github/scripts/run_slow_consumer_matrix.py \
+  --profile performance --config example/config.performance.json \
+  --clients 10000 --stages 10000 --hold 5s \
+  --send-interval 2s --broadcast-interval 1s --stats-interval 2s \
+  --ramp-workers 16 --source-ips 127.0.0.5,127.0.0.6,127.0.0.7,127.0.0.8,127.0.0.9,127.0.0.10,127.0.0.11,127.0.0.12 \
+  --echo-payload-size 64 --broadcast-payload-size 64 \
+  --slow-consumer-mode stall \
+  --output-dir testdata/bench/writer-pool-slow-consumer-matrix-2026-12-29
+
+# 3) 独立进程 10k/20k 复核（Tier A/B/C 同机上界口径，示例为 pool4）
+# server
+go run ./scripts/loadtest -role server -profile performance \
+  -config example/config.performance.json \
+  -listen 127.0.0.1:18165 -server-duration 180s \
+  -stats-interval 2s -broadcast-interval 1s \
+  -write-model pool -write-workers 4 -out /tmp/slo-server.json
+# driver（另开终端；pool4 替换为 pool8/pool16 对照）
+go run ./scripts/loadtest -role client -profile performance \
+  -config example/config.performance.json \
+  -server-url ws://127.0.0.1:18165/ \
+  -mode ramp -stages 10000,20000 -hold 5s \
+  -send-interval 2s -broadcast-interval 1s -ramp-workers 16 \
+  -stagger-echo=true -out /tmp/slo-driver.json
+
+# 4) 50k 容量证据（Tier D；示例命令与 soak r3 一致，10m 为当前本地证据上限）
+go run ./scripts/loadtest -role server -profile performance \
+  -config example/config.performance.json \
+  -listen 127.0.0.1:18165 -server-duration 660s \
+  -stats-interval 2s -broadcast-interval 1s \
+  -write-model pool -write-workers 4 -out /tmp/soak-server.json
+go run ./scripts/loadtest -role client -profile performance \
+  -config example/config.performance.json \
+  -server-url ws://127.0.0.1:18165/ \
+  -mode ramp -stages 50000 -hold 10m \
+  -send-interval 2s -broadcast-interval 1s -ramp-workers 64 \
+  -source-ips 127.0.0.4,127.0.0.5,127.0.0.6 -max-goroutines 300000 \
+  -out /tmp/soak-driver.json
+
+# 5) 既有 nightly 校验器（driver ramp 报告；--max-goroutines-peak/--max-rss-peak-kb 按档位设置）
+python3 .github/scripts/check_loadtest.py --kind ramp \
+  --report /tmp/slo-driver.json --rc 0 --label slo-ramp \
+  --min-completeness 99.9 --max-goroutines-peak 150000 \
+  --max-rss-peak-kb 4194304
+```
+
+验收判定：
+
+1. 矩阵/专项脚本退出码 0 且 `report.md` 全部 PASS；任一错误/完整性/队列满/写错误/强制关闭/回收门禁失败返回非零。
+2. Tier A/B/C 的阈值判定以 hold 快照/独立进程报告为准，不混用 `SERVER_FINAL` 或同进程全生命周期值。
+3. Tier D 仅按硬门禁与资源/回收趋势判定，不承诺延迟数值。
+
+## 6. 未关闭项（外部/后续）
+
+| 项 | 状态 | 说明 |
+|---|---|---|
+| 独立外部评审签字 | **未完成** | 本文仅为内部定案；无独立评审签字记录，不得对外宣称已签核。 |
+| Tier C 独立 driver 主机/真实网络/目标硬件复测 | **未完成** | 当前仅有同机 N100 4 核 loopback 上界；对外 SLA/承诺值需独立主机复测后另立签核。 |
+| 生产目标硬件基线登记 | **未完成** | N100 4 核仅作架构验收机；生产核数/网卡/内核未登记。 |
+| 慢消费者完整矩阵（0/1/5/10% × workers 1/4/8/16）实测 | **已完成（16/16 PASS）** | 2026-12-29 本地 10k 连接/5s hold 实测全部通过，证据 `testdata/bench/writer-pool-slow-consumer-matrix-2026-12-29/`，明细见 [`writer_pool_slow_consumer_matrix_2026-12-29.md`](writer_pool_slow_consumer_matrix_2026-12-29.md) §5。 |
+| Tier B 50k 写等待/write max 超阈值（pool4 wait p99 436.2ms/max 1.007s；pool16 wait p99 218.10ms、wait max 404.72ms、write max 153.85ms） | **待优化/待评审** | 阈值不豁免；作为下一轮写路径/排队优化或 worker/溢出策略评审输入；pool16 50k 容量硬门禁已通过（[`writer_pool_pool16_50k_2026-12-29.md`](writer_pool_pool16_50k_2026-12-29.md)）。 |
+| 5–10% 大消息慢消费者隔离边界（validation §5.4 试跑 5% stall + 128KiB 慢 echo 时快速 echo 完整率 38.89%、send_errors 193708） | **待评估** | 需结合溢出上限/写超时/队列预算/独立 driver 评估；不得把 25 慢连接压力用例结论外推到 5–10% 大消息。 |
+| 溢出/自适应 worker 策略默认值 | **默认不调整** | 16 组矩阵默认配置下未触发溢出/强制关闭且全部通过；有界溢出路径由 2 个压力用例验证；pool16 50k 容量通过但 Tier B wait 超阈值，候选默认仍 `workers=4`、`writer_pool_enabled=false`。 |
+| 50k 对外承诺与是否重开长稳 | **未立项** | 按 2026-12-27 决策不做 30 分钟长稳；若外部签核要求 30m/1h 或对外承诺 50k 延迟，需单独立项。 |
+| 批处理收益验证（`CoalescedWakes`/`BatchRequeues` 在既有负载下为 0） | **待构造场景** | 需高频小消息/热点广播场景验证，不能以未触发机制作为达成依据。 |
+| 默认化（生产模板启用 writer pool） | **未决** | 保持 opt-in false；发布模板启用前需独立 driver/目标硬件复核与外部签核。 |
+| Prometheus 对 `WriterPool*`/`SpaceManagerShadowMismatches` 的默认导出 | **缺口（仅文档登记）** | 详见 [`../design/observability_monitoring_2026-12-29.md`](../design/observability_monitoring_2026-12-29.md)；生产监控需通过 `ServerStats` 自定义导出补齐，本轮不改导出代码。 |
+
+## 7. 参考
+
+- [`p1_2_target_review_2026-12-27.md`](p1_2_target_review_2026-12-27.md)
+- [`writer_pool_target_redefinition_proposal_2026-12-27.md`](writer_pool_target_redefinition_proposal_2026-12-27.md)
+- [`writer_pool_slow_consumer_validation_2026-12-27.md`](writer_pool_slow_consumer_validation_2026-12-27.md)
+- [`writer_pool_soak_50k_r3_2026-12-27.md`](writer_pool_soak_50k_r3_2026-12-27.md)
+- [`writer_pool_slow_consumer_matrix_2026-12-29.md`](writer_pool_slow_consumer_matrix_2026-12-29.md)
+- [`../design/observability_monitoring_2026-12-29.md`](../design/observability_monitoring_2026-12-29.md)
