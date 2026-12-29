@@ -147,6 +147,10 @@
 
 ## 文档目录
 
+| 文档 | 说明 |
+|---|---|
+| [`kratos_integration.md`](kratos_integration.md) | Kratos HTTP Server 接入可运行指南（`adapters/kratos` + Kratos v3 `Handle` 路由，本地已验证 101 升级；含示例代码、验证命令与接入注意事项） |
+
 ### 设计与审查（`docs/design/`）
 
 | 文档 | 内容 |
