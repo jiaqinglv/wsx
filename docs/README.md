@@ -149,7 +149,7 @@
 
 | 文档 | 说明 |
 |---|---|
-| [`docs/kratos_integration.md`](kratos_integration.md) | Kratos HTTP Server 接入可运行指南（`adapters/kratos` + Kratos v3 `Handle` 路由，本地已验证 101 升级；含示例代码、验证命令与接入注意事项） |
+| [`docs/kratos_integration.md`](kratos_integration.md) | Kratos HTTP Server 接入可运行指南（`adapters/kratos` + Kratos v3 `Handle` 路由，本地已验证 101 升级；含示例代码、验证命令、接入注意事项，以及 §5 配置化独立内部 `/metrics` 端口 + mTLS/Basic Auth 实现与 Prometheus 抓取配置） |
 | [`docs/design/kratos_deployment_validation_2026-12-29.md`](design/kratos_deployment_validation_2026-12-29.md) | 本地 Kratos 实际部署验证记录（mTLS/SNI 双证书+证书轮换 9m soak、shadow 观测 0 失配、canary 重启/优雅停止；阻塞项逐项验证与边界；证据 `testdata/bench/kratos-deploy-2026-12-29/`） |
 
 ### 设计与审查（`docs/design/`）
