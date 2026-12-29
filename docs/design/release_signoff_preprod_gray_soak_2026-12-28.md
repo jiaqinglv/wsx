@@ -349,7 +349,7 @@ GOTOOLCHAIN=go1.26.12 go build -o /tmp/loadtest-wsx ./scripts/loadtest
 | 正式独立评审 | 未完成 | 本记录由本地验证汇总起草，不是独立评审 | 独立 reviewer 复核本记录、证据与残余风险，给出逐项结论/豁免、姓名与日期；不得由本文件代签 | **阻塞正式签核** |
 | 生产外部部署与灰度观察 | 未完成 | 无真实生产部署、真实网络与线上灰度观测 | 按发布流程完成预发/生产部署、灰度放量与观察；归档线上指标、告警、回滚预案演练结果 | **阻塞生产发布** |
 | Provenance 差异确认 | **已关闭（2026-12-29 决策）** | 仓库版本声明统一为 `go 1.27.5`；历史 loadtest 灰度/长稳证据中的 `GOTOOLCHAIN=go1.26.12` 保留为原始事实，新基线与库级验证使用 go1.27.5 | 已按统一口径关闭，不再作为签核差异项 | 已关闭 |
-| 30 分钟/1 小时长稳 | **30m + 1h 本地 loopback 已 PASS；真实生产网络未做** | 2026-12-29 完成 50k/pool4 30m 与 1h 本地 loopback soak PASS（1h echo/广播 100%、0 错误、server RSS 1.096–1.338GiB 稳定、清理归零；证据 `testdata/bench/writer-pool-soak-50k-1h-2026-12-29-*`，见 [`../performance/writer_pool_soak_50k_1h_2026-12-29.md`](../performance/writer_pool_soak_50k_1h_2026-12-29.md)）；真实生产网络、TLS/Nginx、独立 driver 未做 | 本地 1h 证据可评审；真实生产网络 1h 仍需在目标环境复跑 | 真实生产网络长稳仍为外部待办 |
+| 30 分钟/1 小时长稳 | **30m + 1h 本地 loopback 已 PASS；真实生产网络未做** | 2026-12-29/30 完成 50k/pool4 30m 与 1h 本地 loopback soak PASS（1h r2（loadtest 内存修复后）echo/广播 100%、0 错误、server RSS 1.100–1.327GiB 稳定、driver heap 峰值约 1.41GiB、清理归零；证据 `testdata/bench/writer-pool-soak-50k-1h-2026-12-29-r2-*`，见 [`../performance/writer_pool_soak_50k_1h_2026-12-29.md`](../performance/writer_pool_soak_50k_1h_2026-12-29.md)）；真实生产网络、TLS/Nginx、独立 driver 未做 | 本地 1h 证据可评审；真实生产网络 1h 仍需在目标环境复跑 | 真实生产网络长稳仍为外部待办 |
 
 ## 5. 灰度/长稳 checklist 勾选表
 
@@ -372,7 +372,7 @@ GOTOOLCHAIN=go1.26.12 go build -o /tmp/loadtest-wsx ./scripts/loadtest
 | 外部 TLS | 部署侧 mTLS/SNI 长稳与 reload 失败/回滚观测 | [ ] | §4；本地 TLS 静态/热更新 soaking 与 2026-12-29 mTLS+SNI harness 50/100 soak 均为 loopback 短时证据，部署环境长稳仍待外部 |
 | 发布评审 | 正式独立评审、豁免与责任人签核 | [ ] | §4；本记录不代签 |
 | 生产发布 | 生产外部部署、灰度放量与线上观察 | [ ] | §4；未完成 |
-| 可选长稳 | 30 分钟/1 小时长稳（如外部明确要求） | [x] | 2026-12-29 30m 与 1h 本地 loopback PASS（`writer-pool-soak-50k-1h-2026-12-29-*`）；真实生产网络长稳仍为外部待办 |
+| 可选长稳 | 30 分钟/1 小时长稳（如外部明确要求） | [x] | 2026-12-29/30 30m 与 1h 本地 loopback PASS（`writer-pool-soak-50k-1h-2026-12-29-r2-*`；r2 为 loadtest 内存修复后）；真实生产网络长稳仍为外部待办 |
 | 回滚演练 | 旧实现临时回退的代码级演练（§3.3） | [x] | 2026-12-29 已在临时 worktree 真实执行（Map.Range 旧实现测试/race/覆盖率/基准对比并恢复），证据 `testdata/bench/rollback-drill-2026-12-29-maprange-*`，见 [`migration_rollback_review_2026-12-27.md`](migration_rollback_review_2026-12-27.md) §5 |
 
 ## 6. 残余风险与回滚

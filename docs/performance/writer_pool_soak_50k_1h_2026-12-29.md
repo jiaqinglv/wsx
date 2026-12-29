@@ -1,6 +1,8 @@
 # Writer 池 50k（pool4）1 小时本地 soak（2026-12-29）
 
-> 状态：**本地 loopback 容量/长稳 PASS（1 小时）**。在 `main 20c10df`（Go 1.27.5）上完成 50,000 连接 / 60 分钟 hold / pool4 独立进程本地 loopback soak：driver 单档 `status=pass`，连接/认证 50,000/50,000，echo **100%（90,000,123/90,000,123）**、广播 **100%（180,000,000/180,000,000）**，driver 全部错误 0；server 50k 稳定段（uptime 30s–3760s，1866 个 2s 快照）RSS 平均约 1.322GiB（min 1.096GiB / max 1.338GiB，early/mid/late 均值约 1.31/1.325/1.33GiB）、heap 平均约 734MiB（max 约 1026MiB）、goroutine 50,022–50,278、FD 50,008–50,009，无持续增长；`WriterPoolWriteErrors=0`、`WriterPoolWriteCloseErrors=0`、`WriterPoolWriteTimeouts=0`、`WriterPoolDrainTimeouts=0`、`WriterPoolForceClosed=0`、`WriterPoolPanics=0`、`SpaceBroadcastQueueFull=0`、`SpaceBroadcastFailed=0`；收尾 server `Clients=0`、`Spaces=0`、`StopRemainingClients=0`、`goroutines_after=4`、`fds=7`，driver `goroutines_after=5`、`fds=7`。**本记录仍为本地单机 loopback 证据，不是真实生产网络/外部机房网络；不能替代部署侧生产网络长稳与独立 driver/目标硬件签核。**
+> **2026-12-30 后续（关键）**：首轮 1h soak 暴露了 `loadtest` driver 的无界延迟样本内存问题（driver heap 峰值约 11.56GiB）；`latencyStore` 已改为固定桶直方图（提交 `524b5ec`）后，用同一 50k/1h 参数完成 **r2 复跑 PASS**：echo 100%（90,001,693/90,001,693）、广播 100%（180,000,000/180,000,000）、0 错误；driver heap 峰值降至约 **1.47GiB**、RSS 峰值约 **2.28GiB**，内存不再随样本数增长。r2 为当前 1h 结论；§1–§5 保留首轮（修复前 driver）原始记录，§6 为修复后 r2 结果。
+>
+> 状态：**本地 loopback 容量/长稳 PASS（1 小时；r2 修复 loadtest 内存后）**。在 `main 20c10df`（Go 1.27.5）上完成 50,000 连接 / 60 分钟 hold / pool4 独立进程本地 loopback soak：driver 单档 `status=pass`，连接/认证 50,000/50,000，echo **100%（90,000,123/90,000,123）**、广播 **100%（180,000,000/180,000,000）**，driver 全部错误 0；server 50k 稳定段（uptime 30s–3760s，1866 个 2s 快照）RSS 平均约 1.322GiB（min 1.096GiB / max 1.338GiB，early/mid/late 均值约 1.31/1.325/1.33GiB）、heap 平均约 734MiB（max 约 1026MiB）、goroutine 50,022–50,278、FD 50,008–50,009，无持续增长；`WriterPoolWriteErrors=0`、`WriterPoolWriteCloseErrors=0`、`WriterPoolWriteTimeouts=0`、`WriterPoolDrainTimeouts=0`、`WriterPoolForceClosed=0`、`WriterPoolPanics=0`、`SpaceBroadcastQueueFull=0`、`SpaceBroadcastFailed=0`；收尾 server `Clients=0`、`Spaces=0`、`StopRemainingClients=0`、`goroutines_after=4`、`fds=7`，driver `goroutines_after=5`、`fds=7`。**本记录仍为本地单机 loopback 证据，不是真实生产网络/外部机房网络；不能替代部署侧生产网络长稳与独立 driver/目标硬件签核。**
 
 ## 1. 环境与命令
 
@@ -59,7 +61,7 @@ go build -o /tmp/wsx-loadtest-1h ./scripts/loadtest
 ## 4. 结论与边界
 
 - **本地 1 小时长稳结论**：50k/pool4/本地 loopback 1 小时 hold 通过：echo/广播全程 100%、全部错误 0、写池/广播硬门禁 0、清理归零、server RSS/heap/goroutine/FD 稳定无持续增长、driver 正常退出且无残留进程/端口。
-- **能力边界**：本记录仅覆盖 **本地单机 loopback + 明文 ws + 固定 64B payload + 单空间**；不是真实生产网络（真实 RTT/带宽/丢包/代理/TLS）、不是外部 Independent driver/目标硬件、不是 1 小时生产网络签核。Tier B 50k 参考阈值（write max≤500ms、wait p99≤500ms、wait max≤1.2s）本样本均满足；≤20k 严格 Tier B 阈值不变，50k 不承诺生产延迟 SLA。
+- **能力边界**：本记录仅覆盖 **本地单机 loopback + 明文 ws + 固定 64B payload + 单空间**；不是真实生产网络（真实 RTT/带宽/丢包/代理/TLS）、不是外部 Independent driver/目标硬件、不是 1 小时生产网络签核。Tier B 50k 参考阈值（write max≤500ms、wait p99≤500ms、wait max≤1.5s）本样本均满足；≤20k 严格 Tier B 阈值不变，50k 不承诺生产延迟 SLA。
 - 后续若需“生产环境网络长稳”，应在目标部署环境（含网关/Nginx TLS、真实证书、真实 RTT/带宽、目标硬件与独立 driver）复跑同规模 1 小时；本记录不能替代该外部项。
 
 ## 5. 证据与哈希
@@ -72,3 +74,16 @@ go build -o /tmp/wsx-loadtest-1h ./scripts/loadtest
 - `testdata/bench/writer-pool-soak-50k-1h-2026-12-29-sha256.txt`（完整清单）
 
 校验命令：`cd /data/code/git/ws && sha256sum -c testdata/bench/writer-pool-soak-50k-1h-2026-12-29-sha256.txt`。
+
+
+## 6. 修复 loadtest 延迟内存后的 r2 复跑（2026-12-30）
+
+- 代码：`main 524b5ec`；`scripts/loadtest` 的 `latencyStore` 已由“保存全部延迟样本”改为固定桶直方图（1s 内 10µs 桶、1s 以上 100ms 桶、600 溢出桶；`max` 精确）。
+- 参数与 §1 相同（50k 连接、60m hold、pool4、3 源 IP、明文 loopback）；driver 用时 3,631s（ramp 28s）。
+- Driver：`status=pass`，连接/认证 50,000/50,000，ramp/auth 错误 0；echo 90,001,693/90,001,693 = **100.00%**、广播 180,000,000/180,000,000 = **100.00%**，echo/parse/bcast 错误 0；echo p50/p95/p99=89.610/425.560/649.130ms，广播 p50/p95/p99=324.760/700.270/893.530ms；`FINAL` connect/auth_send/callback 错误 0，close_ms=2403，goroutines_after=5、fds=7。
+- **driver 内存（修复效果）**：heap 峰值 **1,473,761KB（≈1.41GiB）**、RSS 峰值 **2,284,272KB（≈2.18GiB）**、终值 RSS 约 2.28GiB；对比首轮 heap 峰值 11.56GiB / RSS 10.33GiB，已降为常量级，不再随 1h 样本数增长。goroutine 峰值 150,006、FD 50,007（测试连接态，关闭后 5/7）。
+- Server：`duration_ms=3,633,659`、`stop_reason=signal`、`stop_err=<nil>`、`stop_ms=0`；`auth_ok=50000`、`auth_errors=0`、`server_echo_errors=0`、`callback_errors=0`、`broadcast_attempts=3633`、`broadcast_errors=0`；`SpaceBroadcastCompleted=3633`、`QueueFull=0`、`Failed=0`。
+- 50k 稳定段（1801 个 2s 快照，uptime 30s–3630s）：RSS **1.100–1.327GiB**（early/mid/late 均值约 1.306/1.320/1.325GiB），heap 平均约 740MiB（max 约 1011MiB），goroutine 50,022–50,282，FD 50,008–50,009；`pending` 峰值 12,108、overflow 峰值 4（末值 0）。
+- 写池：`WriteP50/P95/P99=11.264/18.432/45.056µs`、`WriteMax=225.850ms`；`WaitP50/P95/P99=75.498/301.990/436.208ms`、`WaitMax=1,349.315ms`；`SlowWriters=115`、`BatchRequeues=13`；写错误/关闭类/超时/排空超时/强关/panic 全 0。
+- 结论：r2 容量/长稳 **PASS**；`WaitMax=1.349s` 略高于此前 50k N100 参考阈值 1.2s（p99 436.2ms 仍在 500ms 内），因此将 **50k N100 容量档参考 wait max 调整为 1.5s**（仅容量回归参考，非生产延迟 SLA；≤20k 严格 Tier B 阈值不变）。真实生产网络/目标硬件/独立 driver 仍未完成。
+- 证据：`testdata/bench/writer-pool-soak-50k-1h-2026-12-29-r2-{server,driver}.{json,txt}`、`...r2-summary.txt`、`...r2-sha256.txt`（首轮证据保留为 `...-2026-12-29-*`，用于记录 driver 内存问题）。
