@@ -694,12 +694,12 @@ func TestCoverageEnvSimpleHelpersAndCallbacks(t *testing.T) {
 	// finalizeTrafficSnapshot branches.
 	e.role = "client"
 	snap := trafficSnapshot{}
-	e.finalizeTrafficSnapshot(&snap, 0)
+	e.finalizeTrafficSnapshot(&snap, 0, 0, 0)
 	e.ctr = &counters{}
 	e.resetTraffic()
 	e.ctr.observeBroadcastSeq(1)
 	e.ctr.recordBroadcastReceipt(1)
-	e.finalizeTrafficSnapshot(&snap, 1)
+	e.finalizeTrafficSnapshot(&snap, 1, 0, 0)
 	if snap.bcastExpected != 1 {
 		t.Fatalf("finalize expected = %d", snap.bcastExpected)
 	}
@@ -823,5 +823,37 @@ func TestCoverageEnvBinaryMessageHandlers(t *testing.T) {
 	case <-done:
 	case <-time.After(time.Second):
 		t.Fatal("slow delay cancel did not return")
+	}
+}
+
+func TestFinalizeTrafficSnapshotMinRounds(t *testing.T) {
+	c := &counters{}
+	c.bcastBase.Store(1)
+	c.bcastMinWin.Store(2)
+	c.bcastMaxWin.Store(3)
+	for seq := uint64(2); seq <= 3; seq++ {
+		for i := 0; i < 2; i++ {
+			c.recordBroadcastReceipt(seq)
+		}
+	}
+	e := &env{role: "client", ctr: c}
+	// connected=2, no slow consumer => fast=2; window 5s / interval 1s => minRounds=5.
+	var snap trafficSnapshot
+	e.finalizeTrafficSnapshot(&snap, 2, 5*time.Second, time.Second)
+	if snap.bcastRecv != 4 || snap.bcastExpected != 10 {
+		t.Fatalf("finalize minRounds recv/expected=%d/%d, want 4/10", snap.bcastRecv, snap.bcastExpected)
+	}
+	// window/interval invalid => minRounds=0; rounds observed 2 => expected 4.
+	var snap2 trafficSnapshot
+	e.finalizeTrafficSnapshot(&snap2, 2, 0, 0)
+	if snap2.bcastRecv != 4 || snap2.bcastExpected != 4 {
+		t.Fatalf("finalize zero window recv/expected=%d/%d, want 4/4", snap2.bcastRecv, snap2.bcastExpected)
+	}
+	// role != client returns untouched.
+	e2 := &env{role: "server", ctr: c}
+	var snap3 trafficSnapshot
+	e2.finalizeTrafficSnapshot(&snap3, 2, 5*time.Second, time.Second)
+	if snap3.bcastExpected != 0 {
+		t.Fatalf("server finalize mutated expected=%d", snap3.bcastExpected)
 	}
 }

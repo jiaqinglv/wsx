@@ -1,6 +1,8 @@
 # Writer 池慢消费者隔离矩阵验证（2026-12-27）
 
 > 状态：**通过（3/3 用例；快速 cohort 硬门禁全部通过；后续压力用例 §5 已触发有界溢出与强制关闭路径且快速 cohort 仍 100% pass）**。在 `pool4`/`pool16` 下以 5% stall 与 10% slow(100ms) 真实读阻塞/延迟模拟慢消费者，3 个用例的快速 cohort 均保持 echo/广播 100% 完整、0 错误、stage `pass`；服务端 `WriterPoolWriteErrors/WriteTimeouts/OverflowWorkers/DrainTimeouts/ForceClosed/PendingClients=0`、`SpaceBroadcastQueueFull/Failed=0`，关闭后 `Clients=0`、`Spaces=0`、`StopNotifyDropped=0`、goroutine/FD 回收正常（server `goroutines_after=5/fds=7`，driver `goroutines_after=5/fds=7`）。需如实说明：初始 3 个短时（5s hold）小消息用例未触发溢出/强制关闭，验证的是“慢 cohort 不拖累快速 cohort + 清理回收 + 计数隔离”；**后续 §5 压力用例（25 stall + 1MiB 慢 echo + max_queued_bytes=2MiB/slow_consumer_max_drops=1）已实测触发 `OverflowWorkers=4`、`ForceClosed=20/24`、`DrainTimeouts=20/24`，快速 cohort 仍 100% pass**。
+>
+> **2026-12-29 后续状态更新（追加，不覆盖 2026-12-27 原始记录）**：完整 `0/1/5/10% × workers 1/4/8/16` 矩阵已由 [`writer_pool_slow_consumer_matrix_2026-12-29.md`](writer_pool_slow_consumer_matrix_2026-12-29.md) 于 2026-12-29 实测 **16/16 PASS**（10k 连接、5s hold、64B 小消息、本地 loopback；默认矩阵未触发溢出/强制关闭），证据 `testdata/bench/writer-pool-slow-consumer-matrix-2026-12-29/`；本文 §4/§5.4 “未覆盖完整矩阵/不是 5–10% 慢连接矩阵”为 2026-12-27 时点边界，5–10% 大消息慢消费者仍待专项评估；外部真实网络/TLS/长稳与独立 driver 复核仍为未完成项。
 
 ## 1. 环境与模型
 
@@ -73,7 +75,7 @@
 
 ## 4. 限制与后续
 
-- 限制：本机 4 核 loopback、同机双进程、10k 单源 IP、5s 短时 hold、小消息体；仅覆盖 3 个用例（5% stall pool4/pool16、10% slow100ms pool4），不代表完整 0/1/5/10% × workers 1/4/8/16 矩阵，也未覆盖长时间长稳与真实网络 RTT/TLS（性能配置为 ws）。
+- 限制：本机 4 核 loopback、同机双进程、10k 单源 IP、5s 短时 hold、小消息体；仅覆盖 3 个用例（5% stall pool4/pool16、10% slow100ms pool4），不代表完整 0/1/5/10% × workers 1/4/8/16 矩阵，也未覆盖长时间长稳与真实网络 RTT/TLS（性能配置为 ws）。（**2026-12-29 更新**：完整 16 组矩阵已实测 16/16 PASS，见 [`writer_pool_slow_consumer_matrix_2026-12-29.md`](writer_pool_slow_consumer_matrix_2026-12-29.md)；本条保留 2026-12-27 时点表述。）
 - 为覆盖有界溢出/强制关闭路径，后续需增加慢消费者测试压力：更长 hold/soak、更大广播/echo 消息体以尽快填满 `send_queue_size`/`max_queued_bytes`，或使用更小的队列预算配置，并检查 `WriterPoolForceClosed`、`DrainTimeouts`、慢连接关闭耗时与快速 cohort 延迟/完整率；同时关注 `OnAuth` 并发上限在更高爬坡并发下的拒绝风险（本轮 16 ramp-workers 认证 100% 通过，未触发）。**该后续已按 §5 完成：10k/pool4/pool16 压力用例均触发 `OverflowWorkers`/`ForceClosed`/`DrainTimeouts`，快速 cohort 100% pass。**
 - 本轮 3 用例无失败；无源码修改。
 
@@ -146,7 +148,7 @@
 
 ### 5.4 限制
 
-- 本轮压力用例仅覆盖 2 个用例（25 个 stall 慢连接 + 1MiB 慢 echo，`max_queued_bytes=2MiB`、`slow_consumer_max_drops=1`，pool4/pool16），不是 5–10% 慢连接矩阵；5–10% 大慢 echo 在 4/16 worker 池下会饱和全部 worker，快速 cohort 隔离不成立，需配合更高溢出上限/写超时/独立 driver 进一步评估。
+- 本轮压力用例仅覆盖 2 个用例（25 个 stall 慢连接 + 1MiB 慢 echo，`max_queued_bytes=2MiB`、`slow_consumer_max_drops=1`，pool4/pool16），不是 5–10% 慢连接矩阵；5–10% 大慢 echo 在 4/16 worker 池下会饱和全部 worker，快速 cohort 隔离不成立，需配合更高溢出上限/写超时/独立 driver 进一步评估。（**2026-12-29 更新**：64B 小消息完整 16 组矩阵已 16/16 PASS；5–10% 大消息慢消费者边界仍待专项评估，不将小消息矩阵外推为大消息结论。）
 - 压力为 25s hold、单机 loopback 双进程、ws 明文；未覆盖长稳 soak、TLS、真实网络 RTT、`WriterPoolPanics` 故障注入与不同 `writer_pool_overflow_workers` 取值组合。
 - 广播 payload 未放大（保持默认基础 JSON），大消息压力集中在慢消费者 echo 路径；`slow_send_errors` 属慢 cohort（隔离关闭导致），按设计不计入快速门禁。
 - 本轮仅修改 `scripts/loadtest`（payload 大小控制与测试/README）并新增证据文件；未修改根包代码或 `example/config.performance.json`。

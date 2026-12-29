@@ -13,7 +13,7 @@
 矩阵范围说明：
 
 - 默认 payload 为 64B echo/广播（与 2026-12-27 常规慢消费者验证一致）；可用 `--echo-payload-size`、`--broadcast-payload-size`、`--slow-echo-payload-size` 覆盖做压力/大消息专项，但默认 16 组矩阵不把 1MiB 慢 echo 压力参数混入，避免把“有界隔离是否成立”与“5–10% 大消息饱和全部 worker”混为一谈（后者见 validation §5.4 记录）。
-- 不依赖其他代理将新增的 mTLS/SNI flags；脚本只使用 `scripts/loadtest` 现有 flags（`-role`、`-profile`、`-config`、`-listen`、`-server-url`、`-server-duration`、`-stats-interval`、`-broadcast-interval`、`-write-model`、`-write-workers`、`-mode`、`-stages`、`-hold`、`-send-interval`、`-ramp-workers`、`-source-ips`、`-echo-payload-size`、`-broadcast-payload-size`、`-slow-echo-payload-size`、`-slow-consumer-ratio`、`-slow-consumer-mode`、`-slow-consumer-delay`、`-out`）。
+- 不依赖 `scripts/loadtest` 的 mTLS/SNI flags（2026-12-29 已支持 `-mtls`/`-client-ca`/`-client-cert`/`-client-key`/`-server-name`，默认关闭，不在本矩阵使用）；脚本只使用既有 flags（`-role`、`-profile`、`-config`、`-listen`、`-server-url`、`-server-duration`、`-stats-interval`、`-broadcast-interval`、`-write-model`、`-write-workers`、`-mode`、`-stages`、`-hold`、`-send-interval`、`-ramp-workers`、`-source-ips`、`-echo-payload-size`、`-broadcast-payload-size`、`-slow-echo-payload-size`、`-slow-consumer-ratio`、`-slow-consumer-mode`、`-slow-consumer-delay`、`-out`）。
 - 本矩阵默认跑 performance profile 的明文 `ws`；TLS/真实网络/独立 driver 主机不在本矩阵覆盖范围。
 
 ## 2. 矩阵设计
@@ -196,34 +196,34 @@ Server（`-role server` 报告）：
 
 ## 5. 实测结果（2026-12-29）
 
-> 结果来源：`testdata/bench/writer-pool-slow-consumer-matrix-2026-12-29/summary.json` 与 `report.md`（本表由实际运行 JSON 生成，未手工填写数值）；16/16 PASS，任一门禁均无失败。首次使用单源 IP `127.0.0.5` 运行时因累积 10k×16 的 TIME_WAIT 临时端口耗尽导致多组 `ramp_errors`，将默认 `--source-ips` 扩为 8 个本地源 IP 后重跑 16/16 全部通过；这是客户端源端口资源问题，不是服务端广播/writer 池错误。
+> 结果来源：`testdata/bench/writer-pool-slow-consumer-matrix-2026-12-29/summary.json` 与 `report.md`（本表由实际运行 JSON 生成）；16/16 PASS。首次单源 IP 运行因累积 10k×16 的 TIME_WAIT 临时端口耗尽导致多组 `ramp_errors`，将默认 `--source-ips` 扩为 8 个本地源 IP 后 16/16 通过；2026-12-29 修复广播期望最小轮数后重跑仍 16/16 PASS。
 
 - 环境：Linux x86_64，Intel N100 4 核，15GiB RAM，kernel `6.6.165-1-MANJARO`，本机 loopback；`go version go1.27.5-X:nodwarf5 linux/amd64`。
-- 代码基线：`c5980c4` + 2026-12-29 未提交改动（含 go.mod go1.27.5、loadtest mTLS/SNI 扩展与矩阵脚本）。
-- 配置/负载：`example/config.performance.json`，`-profile performance -write-model pool -write-workers {1,4,8,16}`；driver `-mode ramp -stages 10000 -hold 5s -send-interval 2s -broadcast-interval 1s -ramp-workers 16`，echo/broadcast payload 64B，`--slow-consumer-mode stall`（ratio 0 为 `none`），8 个源 IP `127.0.0.5-12`；server `-stats-interval 2s`，driver 结束后 `SIGINT` 优雅停止。
-- 生成时间：`2026-12-29T03:10:41Z`，16 组总耗时约 2m21s（每组约 8–10s）。
-- 证据哈希：`summary.json` sha256 `c5bccb01c5f468f3d7ded22ac12d8352b6beac928055ee404b0137ac8db1be24`；`report.md` sha256 `5b01a951a3baa2c3768275c6346e62a79cfdd1709037f2d2ec797437d5525ce0`；每组原始 `server.json/server.txt/driver.json/driver.txt` 位于 `testdata/bench/writer-pool-slow-consumer-matrix-2026-12-29/<case-id>/`。
+- 代码基线：`e870888` + 2026-12-29 后续未提交改动（loadtest 广播完整率最小期望轮数修复/ mTLS 动态证书重载等；配置 `example/config.performance.json`）。
+- 配置/负载：`-profile performance -write-model pool -write-workers {1,4,8,16}`；driver `-mode ramp -stages 10000 -hold 5s -send-interval 2s -broadcast-interval 1s -ramp-workers 16`，echo/broadcast payload 64B，`--slow-consumer-mode stall`（ratio 0 为 `none`），8 个源 IP `127.0.0.5-12`；server `-stats-interval 2s`，driver 结束后 `SIGINT` 优雅停止。
+- 生成时间：`2026-12-29T06:38:39Z``；16 组总耗时约 2m22s。
+- 证据哈希：`summary.json` sha256 `53e94d06346dbaac6ff01cf36da8229a671350a6c2c760a9ead208863bc5eebd`；`report.md` sha256 `eb86dcf2eacb826000c87fa38394807e13efea252229d00d3fdaecc07b848292`。
 
 | Case | ratio | workers | 状态 | fast echo % | fast bcast % | echo p99 ms | bcast p99 ms | server gor peak/after | driver gor peak | server RSS GiB | driver RSS GiB | write err/close/timeout | drain/force closed | queue full/failed | clients after | 证据 |
 |---|---:|---:|---|---:|---:|---:|---:|---|---:|---:|---:|---|---|---|---:|---|
-| `r00-w1` | 0% | 1 | PASS | 100.00 | 100.00 | 112.1 | 172.5 | 10026/4 | 30006 | 0.22 | 0.38 | 0/0/0 | 0/0 | 0/0 | 0 | `testdata/bench/writer-pool-slow-consumer-matrix-2026-12-29/r00-w1/` |
-| `r00-w4` | 0% | 4 | PASS | 100.00 | 100.00 | 59.3 | 143.1 | 10036/4 | 30006 | 0.22 | 0.38 | 0/0/0 | 0/0 | 0/0 | 0 | `testdata/bench/writer-pool-slow-consumer-matrix-2026-12-29/r00-w4/` |
-| `r00-w8` | 0% | 8 | PASS | 100.00 | 100.00 | 70.4 | 154.5 | 10035/4 | 30006 | 0.22 | 0.38 | 0/0/0 | 0/0 | 0/0 | 0 | `testdata/bench/writer-pool-slow-consumer-matrix-2026-12-29/r00-w8/` |
-| `r00-w16` | 0% | 16 | PASS | 100.00 | 100.00 | 60.9 | 107.0 | 10045/4 | 30006 | 0.21 | 0.36 | 0/0/0 | 0/0 | 0/0 | 0 | `testdata/bench/writer-pool-slow-consumer-matrix-2026-12-29/r00-w16/` |
-| `r01-w1` | 1% | 1 | PASS | 100.00 | 100.00 | 116.4 | 178.0 | 10028/4 | 30006 | 0.24 | 0.37 | 0/0/0 | 0/0 | 0/0 | 0 | `testdata/bench/writer-pool-slow-consumer-matrix-2026-12-29/r01-w1/` |
-| `r01-w4` | 1% | 4 | PASS | 100.00 | 100.00 | 56.8 | 109.3 | 10031/4 | 30006 | 0.23 | 0.37 | 0/0/0 | 0/0 | 0/0 | 0 | `testdata/bench/writer-pool-slow-consumer-matrix-2026-12-29/r01-w4/` |
-| `r01-w8` | 1% | 8 | PASS | 100.00 | 100.00 | 49.1 | 105.9 | 10056/4 | 30006 | 0.24 | 0.38 | 0/0/0 | 0/0 | 0/0 | 0 | `testdata/bench/writer-pool-slow-consumer-matrix-2026-12-29/r01-w8/` |
-| `r01-w16` | 1% | 16 | PASS | 100.00 | 100.00 | 74.9 | 147.3 | 10050/4 | 30006 | 0.25 | 0.35 | 0/0/0 | 0/0 | 0/0 | 0 | `testdata/bench/writer-pool-slow-consumer-matrix-2026-12-29/r01-w16/` |
-| `r05-w1` | 5% | 1 | PASS | 100.00 | 100.00 | 109.2 | 166.8 | 10026/4 | 30006 | 0.23 | 0.38 | 0/0/0 | 0/0 | 0/0 | 0 | `testdata/bench/writer-pool-slow-consumer-matrix-2026-12-29/r05-w1/` |
-| `r05-w4` | 5% | 4 | PASS | 100.00 | 100.00 | 52.4 | 101.1 | 10052/4 | 30006 | 0.23 | 0.37 | 0/0/0 | 0/0 | 0/0 | 0 | `testdata/bench/writer-pool-slow-consumer-matrix-2026-12-29/r05-w4/` |
-| `r05-w8` | 5% | 8 | PASS | 100.00 | 100.00 | 69.8 | 135.1 | 10034/4 | 30006 | 0.22 | 0.35 | 0/0/0 | 0/0 | 0/0 | 0 | `testdata/bench/writer-pool-slow-consumer-matrix-2026-12-29/r05-w8/` |
-| `r05-w16` | 5% | 16 | PASS | 100.00 | 100.00 | 61.5 | 102.2 | 10040/4 | 30006 | 0.22 | 0.37 | 0/0/0 | 0/0 | 0/0 | 0 | `testdata/bench/writer-pool-slow-consumer-matrix-2026-12-29/r05-w16/` |
-| `r10-w1` | 10% | 1 | PASS | 100.00 | 100.00 | 116.5 | 171.6 | 10027/4 | 30006 | 0.23 | 0.36 | 0/0/0 | 0/0 | 0/0 | 0 | `testdata/bench/writer-pool-slow-consumer-matrix-2026-12-29/r10-w1/` |
-| `r10-w4` | 10% | 4 | PASS | 100.00 | 100.00 | 65.3 | 136.9 | 10035/4 | 30006 | 0.24 | 0.34 | 0/0/0 | 0/0 | 0/0 | 0 | `testdata/bench/writer-pool-slow-consumer-matrix-2026-12-29/r10-w4/` |
-| `r10-w8` | 10% | 8 | PASS | 100.00 | 100.00 | 61.7 | 140.9 | 10036/4 | 30006 | 0.24 | 0.34 | 0/0/0 | 0/0 | 0/0 | 0 | `testdata/bench/writer-pool-slow-consumer-matrix-2026-12-29/r10-w8/` |
-| `r10-w16` | 10% | 16 | PASS | 100.00 | 100.00 | 52.9 | 132.8 | 10044/4 | 30006 | 0.23 | 0.36 | 0/0/0 | 0/0 | 0/0 | 0 | `testdata/bench/writer-pool-slow-consumer-matrix-2026-12-29/r10-w16/` |
+| `r00-w1` | 0% | 1 | PASS | 100.00 | 100.00 | 113.2 | 173.1 | 10029/4 | 30006 | 0.23 | 0.38 | 0/0/0 | 0/0 | 0/0 | 0 | `testdata/bench/writer-pool-slow-consumer-matrix-2026-12-29/r00-w1/` |
+| `r00-w4` | 0% | 4 | PASS | 100.00 | 100.00 | 62.2 | 105.6 | 10043/4 | 30006 | 0.23 | 0.38 | 0/0/0 | 0/0 | 0/0 | 0 | `testdata/bench/writer-pool-slow-consumer-matrix-2026-12-29/r00-w4/` |
+| `r00-w8` | 0% | 8 | PASS | 100.00 | 100.00 | 62.9 | 114.5 | 10036/4 | 30006 | 0.23 | 0.37 | 0/0/0 | 0/0 | 0/0 | 0 | `testdata/bench/writer-pool-slow-consumer-matrix-2026-12-29/r00-w8/` |
+| `r00-w16` | 0% | 16 | PASS | 100.00 | 100.00 | 52.0 | 106.0 | 10043/4 | 30006 | 0.23 | 0.37 | 0/0/0 | 0/0 | 0/0 | 0 | `testdata/bench/writer-pool-slow-consumer-matrix-2026-12-29/r00-w16/` |
+| `r01-w1` | 1% | 1 | PASS | 100.00 | 100.00 | 116.3 | 172.4 | 10025/4 | 30006 | 0.23 | 0.38 | 0/0/0 | 0/0 | 0/0 | 0 | `testdata/bench/writer-pool-slow-consumer-matrix-2026-12-29/r01-w1/` |
+| `r01-w4` | 1% | 4 | PASS | 100.00 | 100.00 | 60.5 | 138.7 | 10032/4 | 30006 | 0.22 | 0.38 | 0/0/0 | 0/0 | 0/0 | 0 | `testdata/bench/writer-pool-slow-consumer-matrix-2026-12-29/r01-w4/` |
+| `r01-w8` | 1% | 8 | PASS | 100.00 | 100.00 | 57.9 | 133.1 | 10050/4 | 30006 | 0.22 | 0.37 | 0/0/0 | 0/0 | 0/0 | 0 | `testdata/bench/writer-pool-slow-consumer-matrix-2026-12-29/r01-w8/` |
+| `r01-w16` | 1% | 16 | PASS | 100.00 | 100.00 | 66.4 | 110.4 | 10062/4 | 30006 | 0.22 | 0.36 | 0/0/0 | 0/0 | 0/0 | 0 | `testdata/bench/writer-pool-slow-consumer-matrix-2026-12-29/r01-w16/` |
+| `r05-w1` | 5% | 1 | PASS | 100.00 | 100.00 | 116.5 | 209.0 | 10031/4 | 30006 | 0.22 | 0.37 | 0/0/0 | 0/0 | 0/0 | 0 | `testdata/bench/writer-pool-slow-consumer-matrix-2026-12-29/r05-w1/` |
+| `r05-w4` | 5% | 4 | PASS | 100.00 | 100.00 | 61.8 | 119.9 | 10035/4 | 30006 | 0.23 | 0.38 | 0/0/0 | 0/0 | 0/0 | 0 | `testdata/bench/writer-pool-slow-consumer-matrix-2026-12-29/r05-w4/` |
+| `r05-w8` | 5% | 8 | PASS | 100.00 | 100.00 | 59.1 | 109.5 | 10035/4 | 30006 | 0.24 | 0.36 | 0/0/0 | 0/0 | 0/0 | 0 | `testdata/bench/writer-pool-slow-consumer-matrix-2026-12-29/r05-w8/` |
+| `r05-w16` | 5% | 16 | PASS | 100.00 | 100.00 | 61.7 | 118.5 | 10044/4 | 30006 | 0.22 | 0.37 | 0/0/0 | 0/0 | 0/0 | 0 | `testdata/bench/writer-pool-slow-consumer-matrix-2026-12-29/r05-w16/` |
+| `r10-w1` | 10% | 1 | PASS | 100.00 | 100.00 | 113.9 | 172.2 | 10026/4 | 30006 | 0.22 | 0.38 | 0/0/0 | 0/0 | 0/0 | 0 | `testdata/bench/writer-pool-slow-consumer-matrix-2026-12-29/r10-w1/` |
+| `r10-w4` | 10% | 4 | PASS | 100.00 | 100.00 | 54.4 | 106.8 | 10039/4 | 30006 | 0.24 | 0.37 | 0/0/0 | 0/0 | 0/0 | 0 | `testdata/bench/writer-pool-slow-consumer-matrix-2026-12-29/r10-w4/` |
+| `r10-w8` | 10% | 8 | PASS | 100.00 | 100.00 | 56.3 | 104.6 | 10033/4 | 30006 | 0.22 | 0.37 | 0/0/0 | 0/0 | 0/0 | 0 | `testdata/bench/writer-pool-slow-consumer-matrix-2026-12-29/r10-w8/` |
+| `r10-w16` | 10% | 16 | PASS | 100.00 | 100.00 | 59.8 | 104.6 | 10045/4 | 30006 | 0.22 | 0.37 | 0/0/0 | 0/0 | 0/0 | 0 | `testdata/bench/writer-pool-slow-consumer-matrix-2026-12-29/r10-w16/` |
 
-关键观测：所有 16 组 fast cohort echo/广播 100%、0 错误、`SpaceBroadcastQueueFull/Failed=0`、`WriterPoolWriteErrors/WriteCloseErrors/WriteTimeouts/DrainTimeouts/ForceClosed/Panics=0`、收尾 `Clients=Spaces=StopRemainingClients=0`、goroutine/FD 回落；ratio 0/1/5/10% 与 workers 1/4/8/16 全部通过严格默认门禁。非门禁 `StopNotifyDropped` 等观测详见原始 JSON/summary.json。
+关键观测：16 组 fast cohort echo/广播 100%、0 错误、`SpaceBroadcastQueueFull/Failed=0`、Writer 池错误/强制关闭/超时/清理全 0、收尾 `Clients=Spaces=StopRemainingClients=0`、goroutine/FD 回落；ratio 0/1/5/10% 与 workers 1/4/8/16 全部通过严格默认门禁。非门禁 `StopNotifyDropped` 等观测详见原始 JSON/summary.json。
 
 ## 6. 与已归档 3/3 + 2/2 证据的关系
 
@@ -238,6 +238,6 @@ Server（`-role server` 报告）：
 
 - 同机 N100 4 核 loopback、双进程竞争，结果仅用于内部回归/容量与隔离验证，不是生产 SLA；Tier C 正式值需独立 driver 主机/真实网络签核（见 [`slo_decision_2026-12-29.md`](slo_decision_2026-12-29.md)）。
 - 默认矩阵 5s hold 属短时矩阵，不替代 50k 10m soak；长稳、30m 长稳（已决策不做）、TLS/真实网络 RTT、pool8/16 50k 等不在本矩阵覆盖。
-- 脚本使用 `-role server/client` 现有行为；若其他代理在本分支新增 mTLS/SNI flags，本脚本不会传这些 flags，也不依赖其默认值改变性能配置路径；如后续安全 profile 需要 TLS，应另加开关/专门文档与参数，不在本矩阵默认范围。
+- 脚本使用 `-role server/client` 现有行为；`scripts/loadtest` 已于 2026-12-29 新增 opt-in mTLS/SNI flags（默认关闭），本矩阵不传这些 flags、也不依赖其默认值改变性能配置路径；安全 profile TLS 另见 `mtls_sni_harness_soak_2026-12-29.md`/`mtls_sni_reload_soak_2026-12-29.md`。
 - 2026-12-29 已完成第 5 节回填；后续如需更大规模/更长 hold/pool8/16 50k/TLS 矩阵，应另立专项并保持本默认矩阵严格门禁不变。
 - 重复运行 10k×16 时须使用多源 IP（脚本默认已设为 8 个），避免本机 TIME_WAIT 临时端口耗尽造成 `ramp_errors` 误判。

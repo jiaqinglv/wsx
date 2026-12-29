@@ -15,6 +15,9 @@
   - mTLS/SNI+证书轮换 harness（`.github/scripts/run_mtls_sni_soak.py`）本地 soak 50/100 两档、3/3 轮换生效 PASS；修复 loadtest `-mtls` 自定义 `tls.Config` 无动态证书重载问题（`GetCertificate` 按文件重新加载，覆盖测试 100%）。
   - ubuntu-latest 真实基准基线由新增 `.github/workflows/bench-baseline.yml` 生成（run `52446986163`，`1.27.5-linux-amd64-wsx.txt` sha256 `82b45bff...`），并修复 nightly benchstat 按 `cpu:` 元数据拆分导致不同 runner CPU 不可比的问题；nightly 增加基线文件 push 触发复核。
   - 修复 root/connect/internal/pkg/pool 在 `-race -count=3 -shuffle=on` / `ws_faultinject` 下偶发失败根因（唤醒阻塞死锁、握手回调超时统计、异步认证中间断言竞态、pool fake clock timer 注册顺序/瞬态过载、reconnect 关闭竞态重复 OnClose、Close 终态槽位释放顺序）。
+  - 新增 Prometheus opt-in `WriterPoolMetricsText`/`WriteWriterPoolMetrics`（28 项 writer pool + space manager shadow 指标，不自动注册、默认 `MetricsText`/`Handler` 输出不变）。
+  - 完成 5–10% 大消息慢消费者边界评估（16 组实验：默认配置饱和、2MiB/1-drop 有界隔离；证据 `slow-consumer-large-message-2026-12-29-*`）与批处理热点基准验证（`SetSpaceBroadcastBatchSize` 默认保持 1，writer batch 默认 32/opt-in 仍关闭；证据 `broadcast-batch-2026-12-29-*`）。
+  - 修复 loadtest 广播完整率窗口遮蔽：新增按 window/broadcast_interval 计算的最小期望轮数下限，暴露尾部整轮广播未被 fast 客户端收到的情况（含零收件），并补单测保持 scripts/loadtest 100% 覆盖。
 
 ## [v2.1.0] - 2026-12-28
 

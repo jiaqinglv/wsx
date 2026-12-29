@@ -33,6 +33,14 @@
 - 范围外四项未实现：服务端 AUTH ACK/会话恢复、每 IP 限流、严格 `wss` 默认、`Origin` 白名单。
 - 远程 CI（Release Gate）由标签推送触发；若远端 runner 未运行/失败，需在 CI 结果处复核。
 
+> **2026-12-29 后续状态更新（追加，不篡改上方 §3 历史豁免记录）**：
+> - 上列“pool16 50k 未测；慢消费者完整矩阵未穷举”已更新：pool16 50k 容量实测 **PASS**（本地硬门禁通过，但 Tier B wait/write max 超阈值，见 [`writer_pool_pool16_50k_2026-12-29.md`](../performance/writer_pool_pool16_50k_2026-12-29.md)）；慢消费者 `0/1/5/10% × workers 1/4/8/16` 完整矩阵 **16/16 PASS**（10k/5s/64B 本地 loopback，见 [`writer_pool_slow_consumer_matrix_2026-12-29.md`](../performance/writer_pool_slow_consumer_matrix_2026-12-29.md)）；5–10% 大消息慢消费者边界仍待评估。
+> - 上列“`ubuntu-latest` 固定环境 benchstat 基线未完成”已关闭：`bench-baseline.yml` 在 ubuntu-latest 真实生成基线（run `52446986163`，`testdata/bench/1.27.5-linux-amd64-wsx.txt` sha256 `82b45bff...`），push 基线触发的 Nightly 复核 run `52459486644` **success**；详见 [`ubuntu_baseline_generation_2026-12-29.md`](ubuntu_baseline_generation_2026-12-29.md)。
+> - 迁移/回滚：`Map.Range` 旧实现代码级回滚演练已于 2026-12-29 在临时 worktree 真实执行并恢复，见 [`migration_rollback_review_2026-12-27.md`](migration_rollback_review_2026-12-27.md) §5；正式评审记录仍未完成。
+> - 本地 mTLS/SNI：`scripts/loadtest` 已支持 `-mtls`/`-client-ca`/`-client-cert`/`-client-key`/`-server-name`，本地 harness soak 与证书轮换 soak **PASS**（3/3 轮换生效，见 [`mtls_sni_reload_soak_2026-12-29.md`](../performance/mtls_sni_reload_soak_2026-12-29.md)）；**部署侧 mTLS/SNI 长稳观测仍为未完成外部项**。
+> - 范围外四项（AUTH ACK/会话恢复、每 IP 限流、严格 `wss` 默认、`Origin` 白名单）按 2026-12-29 [`scope_boundaries.md`](scope_boundaries.md) 口径已关闭，不计入生产前缺口（历史“未实现”表述保留）。
+> - 仍未完成外部项（不得宣称生产签核/独立评审通过）：生产长期 shadow、部署侧 mTLS/SNI 长稳观测、正式独立评审、生产外部部署与灰度、`release.yml` 远端实跑复核；此外当前 `main` 已推送 `e870888`，CI run `52461521612` 9/9 job success（对应 `e870888`）。
+
 ## 4. 本地门禁执行记录（2026-12-28）
 
 - `gofmt -l .`：无输出；`go vet ./...`：通过；`git diff --check`：通过。
@@ -71,5 +79,7 @@
 - 部署侧 mTLS/SNI 长稳观测；
 - 正式独立评审（外部 reviewer 签核）；
 - `release.yml` 远端 CI 结果需以远端 runner 实际结果复核。
+
+> **2026-12-29 后续状态**：上述 `ubuntu-latest` 基线已关闭（`bench-baseline.yml` run `52446986163` 生成，sha256 `82b45bff...`；Nightly run `52459486644` success）；本地 mTLS/SNI+证书轮换 harness soak 已 PASS（见 [`mtls_sni_reload_soak_2026-12-29.md`](../performance/mtls_sni_reload_soak_2026-12-29.md)）；pool16 50k 容量与慢消费者 16/16 矩阵已补测。**仍为外部未完成项**：生产长期 shadow、部署侧 mTLS/SNI 长稳观测、正式独立评审、生产外部部署与灰度、`release.yml` 实跑复核。
 
 本节仅如实记录本地验证状态；除上述 PASS 项外，不声称独立评审或外部生产环境签核已完成。

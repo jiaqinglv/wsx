@@ -1,6 +1,6 @@
 # 生产使用前未关闭缺口独立核对审计（2026-12-29）
 
-> **2026-12-29 后续更新**：`ubuntu-latest` 基线（`bench-baseline.yml` run `52446986163`）已真实生成并替换，Nightly push 复核 run `52459486644` **success**（该项关闭）；mTLS+SNI+证书轮换本地 harness soak 3/3 轮换生效 PASS（[`../performance/mtls_sni_reload_soak_2026-12-29.md`](../performance/mtls_sni_reload_soak_2026-12-29.md)）；root/connect/pool race/faultinject 偶发失败与 lograte/callbackcontrol 覆盖率偶发漏覆盖已修复。其余外部缺口状态见 [`release_signoff_preprod_gray_soak_2026-12-28.md`](release_signoff_preprod_gray_soak_2026-12-28.md) 与 [`remaining_batches_blockers.md`](remaining_batches_blockers.md) 最新更新块。
+> **2026-12-29 后续更新**：`ubuntu-latest` 基线（`bench-baseline.yml` run `52446986163`）已真实生成并替换，Nightly push 复核 run `52459486644` **success**（该项关闭）；mTLS+SNI+证书轮换本地 harness soak 3/3 轮换生效 PASS（[`../performance/mtls_sni_reload_soak_2026-12-29.md`](../performance/mtls_sni_reload_soak_2026-12-29.md)）；root/connect/pool race/faultinject 偶发失败与 lograte/callbackcontrol 覆盖率偶发漏覆盖已修复；`main` 已推 `e870888`，CI run `52461521612` 9/9 success；本地 mTLS/SNI 50/100 soak 与 16/16 慢消费者矩阵、pool16 50k 容量、`Map.Range` 代码级回滚演练均已有证据。其余外部缺口状态见 [`release_signoff_preprod_gray_soak_2026-12-28.md`](release_signoff_preprod_gray_soak_2026-12-28.md) 与 [`remaining_batches_blockers.md`](remaining_batches_blockers.md) 最新更新块；审计时点记录与后续更新见 §6。
 
 > 审计性质：**仓库内只读核对 + 本审计文档新建**；不修改其他文件、不提交、不推送。本文不构成正式独立评审签字或生产放行结论，所有“未完成/阻塞”项保持原状态；不伪造 PASS、数值或签名。
 >
@@ -9,6 +9,8 @@
 > 基线：用户指定 `main` 基线 `78f5693`（已推送；远端 CI run `52443455194` 即该提交）。审计启动时工作区实际 `HEAD = 7bbaa1a`（`78f5693` 之上 1 个 docs-only 提交，仅修改 `docs/design/release_signoff_preprod_gray_soak_2026-12-28.md` 4 行），工作区 `git status --short` 为空。本文同时记录 `78f5693` 与 `7bbaa1a` 的差异影响；未假设其他并行代理的未落盘改动。
 >
 > 核对范围：`docs/performance/slo_decision_2026-12-29.md` §6、`docs/design/release_signoff_preprod_gray_soak_2026-12-28.md` §4/§5/§7、`testdata/bench/` 证据、GitHub Actions 远端 API 结果、文档内部一致性 grep。
+>
+> **时点说明**：§0–§5 为审计执行时（2026-12-29 较早时点，基线 `78f5693`/`7bbaa1a`）的原始记录，早于后续 `bench-baseline.yml`/Nightly 复核、本地 mTLS reload harness 与 CI 修复落地；**当前状态以顶部更新与本文件 §6 为准**，未完成外部项（生产 shadow、部署侧 mTLS/SNI 长稳、正式独立评审、生产灰度、`release.yml` 实跑）保持未完成。
 
 ## 0. 远端 API 与本地门禁核对记录
 
@@ -83,6 +85,8 @@
 | 9 | `docs/performance/writer_pool_slow_consumer_matrix_2026-12-29.md:16,241` | “不依赖其他代理将新增的 mTLS/SNI flags”“若其他代理在本分支新增 mTLS/SNI flags…” | mTLS/SNI flags 已在本轮落地（`mtls_sni_harness_soak_2026-12-29.md`）；措辞仍为“将新增/若…新增”，易误读为尚未支持。功能结论“脚本不传这些 flags”仍正确；另已确认旧表述“loadtest 不支持 mTLS”已由 `HEAD 7bbaa1a` 在 signoff `:368` 修正，grep 无残留 | 改为“脚本仅使用现有 flags、不传 mTLS/SNI flags（loadtest 已支持这些 flags，但本矩阵为明文性能矩阵）”；保留不依赖其默认值改变的说明 |
 | 10 | `docs/design/remaining_batches_blockers.md:14,17-22` 与 `post_v2_release_readiness_2026-12-27.md:138` | 仍有“范围外四项保持未实现”“未实现（保持范围外）”及旧基线 `35c88bc`/建议 `release_signoff_v2.0.0.md` 等历史文本 | 与 `scope_boundaries.md:1`“已关闭、不属生产前缺口”及已有 `release_signoff_v2.1.0.md` 并存；属历史记录与 2026-12-29 口径叠加，非事实冲突但易误读。注意 `remaining_batches_blockers.md` 的“当前基线 commit”是 releasecheck 强校验字段，修改需与 plan 同步 | 在历史表旁追加 2026-12-29 状态列/注记说明“已按范围外关闭、不计缺口”和 v2.1.0 签核记录；修改基线字段须与 `remaining_batches_execution_plan_round2.md` 同步并过 releasecheck |
 
+> **2026-12-29 后续处理说明**：上表 #4、#5、#6、#7 涉及本代理独占文档（`release_signoff_v2.1.0.md`、`post_v2_release_readiness_2026-12-27.md`、`next_optimization_plan_2026-12-24.md`、`remaining_plans_status.md`、`writer_pool_p3_50k_2026-12-27.md`、`writer_pool_slow_consumer_validation_2026-12-27.md`），本轮已追加 2026-12-29 更新注记并保留历史时点事实；#1/#2/#3/#8/#9/#10 属其他文档，不在本次修改范围，以对应文件当前状态为准。
+
 ## 5. 审计结论与风险摘要
 
 **确认仍阻塞的缺口（不得宣称生产放行/正式签核）**：
@@ -116,3 +120,21 @@ $ go run scripts/releasecheck/main.go
 releasecheck: OK
 EXIT=0
 ```
+
+## 6. 2026-12-29 后续状态更新（追加，不覆盖 §0–§5 审计时点记录）
+
+> 本节记录审计时点之后的进展与仍开放缺口；不构成正式独立评审或生产放行结论，不伪造 PASS/签核。
+
+| 项 | 审计时点（§0–§3） | 后续状态（2026-12-29 更新） | 当前证据 / 说明 |
+|---|---|---|---|
+| `ubuntu-latest` 固定环境 benchstat 基线 | 未完成；nightly run `52428671798` step 4 失败；无基线生成 workflow | **已关闭（PASS）** | `bench-baseline.yml` 在 ubuntu-latest 真实生成（run `52446986163`），`testdata/bench/1.27.5-linux-amd64-wsx.txt` sha256 `82b45bff...`；Nightly push 复核 run `52459486644` **success**；见 [`ubuntu_baseline_generation_2026-12-29.md`](ubuntu_baseline_generation_2026-12-29.md) |
+| CI 全绿（当前 `main`） | run `52443455194` 对应 `78f5693` 9/9 success | **仍为 success，最新 `main` `e870888`** | CI run `52461521612` 9/9 job success；覆盖 root/connect/pool race/faultinject 偶发修复与 lograte/callbackcontrol 覆盖率修复 |
+| 慢消费者完整矩阵 16 组 | §3 已核对 16/16 PASS | **保持 PASS（无变化）** | [`../performance/writer_pool_slow_consumer_matrix_2026-12-29.md`](../performance/writer_pool_slow_consumer_matrix_2026-12-29.md)；证据 `testdata/bench/writer-pool-slow-consumer-matrix-2026-12-29/` |
+| pool16 50k 容量 | §3 已核对硬门禁 PASS | **保持 PASS（Tier B wait/write max 超阈值，未达标）** | [`../performance/writer_pool_pool16_50k_2026-12-29.md`](../performance/writer_pool_pool16_50k_2026-12-29.md) |
+| `Map.Range` 旧实现代码级回滚演练 | §3 已确认文件/hash 一致 | **已完成（本地临时 worktree 执行并恢复）** | [`migration_rollback_review_2026-12-27.md`](migration_rollback_review_2026-12-27.md) §5；`testdata/bench/rollback-drill-2026-12-29-maprange-*` |
+| mTLS/SNI 库级与本地 harness | 本地 50/100 harness soak 已出现；部署侧缺口未关闭 | **本地 harness/证书轮换 soak PASS；部署侧仍为未完成外部项** | [`../performance/mtls_sni_reload_soak_2026-12-29.md`](../performance/mtls_sni_reload_soak_2026-12-29.md)（50/100、3/3 轮换生效）；`scripts/loadtest` 已支持 mTLS/SNI flags；真实部署环境长稳未完成 |
+| 生产/预发长期 shadow、正式独立评审、生产外部部署与灰度、`release.yml` 实跑复核 | 未完成 | **仍未完成（保持阻塞）** | 无 `shadow-prod*` 证据；独立评审/发布负责人签核栏待填；`release.yml` 仍为 tag/手动触发、无实跑记录（见 [`release_signoff_preprod_gray_soak_2026-12-28.md`](release_signoff_preprod_gray_soak_2026-12-28.md) §4） |
+| 性能/SLO 未关闭风险 | 见 §2 | **保持**：Tier C 独立 driver/真实网络/目标硬件、生产目标硬件基线、Tier B 50k 超阈值、5–10% 大消息边界、旧 P1-2 目标未达成、30m/1h 未做、批处理收益未验证、writer pool 默认化未决、Prometheus 默认导出缺口与残余非门禁观测 | [`../performance/slo_decision_2026-12-29.md`](../performance/slo_decision_2026-12-29.md)、[`evidence_boundaries_2026-12-29.md`](evidence_boundaries_2026-12-29.md) |
+| 范围外四项 | §3 已确认按 2026-12-29 口径关闭 | **关闭、不计生产前缺口** | [`scope_boundaries.md`](scope_boundaries.md)；历史“未实现”文本保留为范围外边界说明 |
+
+**当前仍阻塞生产放行/正式签核的外部项**：生产/预发长期 shadow；部署侧 mTLS/SNI 长稳（真实证书/代理/DNS/SNI/过期窗口）；正式独立评审签字；生产外部部署与灰度；`release.yml` 实跑复核；以及 §2 性能/SLO 风险项中的外部复测与评审输入。`ubuntu-latest` 基线与本地 harness 证据关闭/补齐不改变上述外部缺口状态。

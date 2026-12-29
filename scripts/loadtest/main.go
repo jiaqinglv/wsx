@@ -984,11 +984,22 @@ func (c *counters) broadcastWindowStart(fast, minSeq, maxSeq uint64) (uint64, bo
 // broadcastWindowStats 依据每轮收件计数计算有效窗口：忽略起始边界半轮后从首个
 // 收齐/不可跳过轮开始统计；后续任一未收齐轮次仍会拉低完整率并触发门禁。
 func (c *counters) broadcastWindowStats(fast uint64) (recv, expected uint64) {
+	return c.broadcastWindowStatsMinRounds(fast, 0)
+}
+
+// broadcastWindowStatsMinRounds 与 broadcastWindowStats 相同，但额外以窗口时长内
+// 至少应到达的广播轮数 minRounds 作为期望下限：当所有 fast 客户端都未收到尾部
+// 若干轮广播时，仅靠已观察到的最大序号会低估 expected 而掩盖广播饥饿；minRounds
+// 由调用方按 hold/load 窗口与 broadcast_interval 计算（0 表示不启用该下限）。
+func (c *counters) broadcastWindowStatsMinRounds(fast, minRounds uint64) (recv, expected uint64) {
 	if fast == 0 {
 		return 0, 0
 	}
 	minSeq, maxSeq := c.broadcastWindowRange()
 	if minSeq == 0 {
+		if minRounds > 0 {
+			return 0, fast * minRounds
+		}
 		return 0, 0
 	}
 	start, _ := c.broadcastWindowStart(fast, minSeq, maxSeq)
@@ -1002,7 +1013,11 @@ func (c *counters) broadcastWindowStats(fast uint64) (recv, expected uint64) {
 		}
 		recv += cnt
 	}
-	expected = fast * (maxSeq - start + 1)
+	rounds := maxSeq - start + 1
+	if minRounds > rounds {
+		rounds = minRounds
+	}
+	expected = fast * rounds
 	return recv, expected
 }
 
@@ -1470,13 +1485,17 @@ func (e *env) waitBroadcastDrain(fast uint64, timeout time.Duration) {
 	}
 }
 
-func (e *env) finalizeTrafficSnapshot(snap *trafficSnapshot, connected int) {
+func (e *env) finalizeTrafficSnapshot(snap *trafficSnapshot, connected int, window, broadcastInterval time.Duration) {
 	if e.role != "client" || connected <= 0 {
 		return
 	}
 	fast := e.fastConnectedCount(connected)
-	if rounds := e.ctr.broadcastRounds(); rounds > 0 && fast > 0 {
-		snap.bcastRecv, snap.bcastExpected = e.ctr.broadcastWindowStats(uint64(fast))
+	var minRounds uint64
+	if window > 0 && broadcastInterval > 0 {
+		minRounds = uint64(window / broadcastInterval)
+	}
+	if rounds := e.ctr.broadcastRounds(); (rounds > 0 || minRounds > 0) && fast > 0 {
+		snap.bcastRecv, snap.bcastExpected = e.ctr.broadcastWindowStatsMinRounds(uint64(fast), minRounds)
 	}
 }
 
@@ -2997,7 +3016,7 @@ func runLoad(ctx context.Context, cfg *config, e *env, addr, authMode string) in
 	time.Sleep(50 * time.Millisecond) // 等待在途回显/广播写出
 	cpu := cpuCores(cpuStartTicks, cpuOK, cpuStart)
 	snap := e.ctr.snapshotTraffic()
-	e.finalizeTrafficSnapshot(&snap, len(clients))
+	e.finalizeTrafficSnapshot(&snap, len(clients), loadDuration, cfg.broadcastInterval)
 	echoP50, echoP95, echoP99 := e.lat.percentiles()
 	bcastP50, bcastP95, bcastP99 := e.bcastLat.percentiles()
 	serverBcast := e.serverBroadcastSummary()
@@ -3265,7 +3284,8 @@ func runRamp(ctx context.Context, cfg *config, e *env, addr, authMode string) in
 			case <-ctx.Done():
 			}
 			holdTimer.Stop()
-			holdMS = time.Since(holdStart).Milliseconds()
+			holdElapsed := time.Since(holdStart)
+			holdMS = holdElapsed.Milliseconds()
 			if e.srv != nil {
 				close(bcastStop)
 				bcastWG.Wait()
@@ -3294,7 +3314,7 @@ func runRamp(ctx context.Context, cfg *config, e *env, addr, authMode string) in
 			time.Sleep(50 * time.Millisecond)
 			cpu = cpuCores(cpuStartTicks, cpuOK, cpuStart)
 			snap = e.ctr.snapshotTraffic()
-			e.finalizeTrafficSnapshot(&snap, len(allClients))
+			e.finalizeTrafficSnapshot(&snap, len(allClients), holdElapsed, cfg.broadcastInterval)
 			echoP50, echoP95, echoP99 = e.lat.percentiles()
 			bcastP50, bcastP95, bcastP99 = e.bcastLat.percentiles()
 			serverBcast = e.serverBroadcastSummary()

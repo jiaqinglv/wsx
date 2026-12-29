@@ -1395,3 +1395,32 @@ func TestSlowCountersSnapshotAndCohorts(t *testing.T) {
 		t.Fatalf("slowClientCount(2) = %d, want 2", got)
 	}
 }
+
+func TestBroadcastWindowStatsMinRoundsTrailingStarvation(t *testing.T) {
+	var c counters
+	c.bcastBase.Store(10)
+	c.bcastMinWin.Store(11)
+	c.bcastMaxWin.Store(13)
+	for seq := uint64(11); seq <= 13; seq++ {
+		for i := 0; i < 10; i++ {
+			c.recordBroadcastReceipt(seq)
+		}
+	}
+	recv, expected := c.broadcastWindowStatsMinRounds(10, 5)
+	if recv != 30 || expected != 50 {
+		t.Fatalf("trailing starvation recv/expected=%d/%d, want 30/50", recv, expected)
+	}
+	// minRounds 小于已观测轮数时保持按序号窗口计算。
+	recv, expected = c.broadcastWindowStatsMinRounds(10, 2)
+	if recv != 30 || expected != 30 {
+		t.Fatalf("min below observed recv/expected=%d/%d, want 30/30", recv, expected)
+	}
+	// 完全未收到广播但窗口时长期望轮数>0 时应暴露为 0 收件而非 0/0 通过。
+	var empty counters
+	if recv, expected = empty.broadcastWindowStatsMinRounds(10, 4); recv != 0 || expected != 40 {
+		t.Fatalf("zero receipt recv/expected=%d/%d, want 0/40", recv, expected)
+	}
+	if recv, expected = empty.broadcastWindowStatsMinRounds(0, 4); recv != 0 || expected != 0 {
+		t.Fatalf("fast=0 recv/expected=%d/%d, want 0/0", recv, expected)
+	}
+}
