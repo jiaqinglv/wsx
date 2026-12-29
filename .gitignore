@@ -24,5 +24,8 @@ go.work
 .idea
 .vscode
 
+# Security scan / local agent tooling artifacts
+.codebuddy/
+
 # 用于测试
 cmd 
