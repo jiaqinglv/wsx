@@ -45,7 +45,18 @@ jobs:
       - name: Run releasecheck
         env:
           RELEASE_BASE: ${{ steps.base.outputs.base }}
-        run: go run scripts/releasecheck/main.go -base "$RELEASE_BASE"
+        run: |
+          set +e
+          out=$(go run scripts/releasecheck/main.go -base "$RELEASE_BASE" 2>&1)
+          rc=$?
+          printf '%s\n' "$out"
+          if [ "$rc" -ne 0 ]; then
+            printf '::error::releasecheck failed rc=%s RELEASE_BASE=[%s] HEAD=%s HEAD_PARENT=%s\n' "$rc" "$RELEASE_BASE" "$(git rev-parse HEAD)" "$(git rev-parse HEAD^ 2>/dev/null || echo none)"
+            printf '%s\n' "$out" | while IFS= read -r line; do
+              printf '::error::%s\n' "$(printf '%s' "$line" | sed 's/%/%25/g')"
+            done
+            exit "$rc"
+          fi
 
       - name: Full race compatibility regression
         run: go test -race -count=1 -timeout=10m -shuffle=on ./...
