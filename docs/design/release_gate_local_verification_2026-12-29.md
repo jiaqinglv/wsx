@@ -1,5 +1,7 @@
 # Release Gate 本地等价复核记录（2026-12-29）
 
+> **2026-12-29 后续更新**：远端 `Release Gate` 已通过受控 tag 实际触发并全绿——修复 `release-gate` 在 `releasecheck`（内部 `GOPROXY=off`）前缺少 `go mod download` 预热模块缓存的问题（`8d12b24`，诊断 annotation 改进 `c7a5240`）后，run `52514471246`（head `8d12b24`）`lockgraph`/`coverage`/`leak`/`vulncheck`/`release-gate` 5/5 job success。远端实跑与本地 Kratos 部署验证记录见 [`kratos_deployment_validation_2026-12-29.md`](kratos_deployment_validation_2026-12-29.md) §6；下方 §1–§4 保留 2026-12-29 较早时点的本地等价复核记录。
+
 > 状态：**本地等价复核记录，不是远端 `release.yml` 实跑，也不构成发布签核**。本文记录 2026-12-29 对 `.github/workflows/release.yml` 各 job 的门禁项、对应命令、本地实际执行情况与已有远端 CI 结果；未实际执行的项明确标注“未执行”，不以本地等价替代远端 release workflow。
 >
 > 代码基线：`main` `9f67227`（`fix: 修复 OnConnect/OnAuth 槽位释放顺序与异步收尾重复协程竞态`）。本地工具链：`go1.27.5-X:nodwarf5 linux/amd64`。事实来源：GitHub Actions API（CI run `52474423961`、Nightly run `52459486644`、`release.yml` runs）与本地 `releasecheck`/`lockgraph` 执行结果。

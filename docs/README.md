@@ -149,7 +149,8 @@
 
 | 文档 | 说明 |
 |---|---|
-| [`kratos_integration.md`](kratos_integration.md) | Kratos HTTP Server 接入可运行指南（`adapters/kratos` + Kratos v3 `Handle` 路由，本地已验证 101 升级；含示例代码、验证命令与接入注意事项） |
+| [`docs/kratos_integration.md`](kratos_integration.md) | Kratos HTTP Server 接入可运行指南（`adapters/kratos` + Kratos v3 `Handle` 路由，本地已验证 101 升级；含示例代码、验证命令与接入注意事项） |
+| [`docs/design/kratos_deployment_validation_2026-12-29.md`](design/kratos_deployment_validation_2026-12-29.md) | 本地 Kratos 实际部署验证记录（mTLS/SNI 双证书+证书轮换 9m soak、shadow 观测 0 失配、canary 重启/优雅停止；阻塞项逐项验证与边界；证据 `testdata/bench/kratos-deploy-2026-12-29/`） |
 
 ### 设计与审查（`docs/design/`）
 
@@ -179,7 +180,7 @@
 | [`lockgraph_unresolved_audit_2026-12-29.md`](design/lockgraph_unresolved_audit_2026-12-29.md) | lockgraph 143 个 unresolved 复核审计（按文件/函数/原因聚合分类、逐项核实为保守标记、无真实锁风险、未改基线 JSON） |
 | [`evidence_boundaries_2026-12-29.md`](design/evidence_boundaries_2026-12-29.md) | 证据边界声明（本地 loopback/N100、规模与时长、10m 非 30m、历史 commit/Go 版本、非生产 SLA/非正式签核边界汇总） |
 | [`prometheus_writerpool_export_2026-12-29.md`](design/prometheus_writerpool_export_2026-12-29.md) | Prometheus opt-in WriterPool/Shadow 导出（`WriterPoolMetricsText`/`WriteWriterPoolMetrics` 28 项指标，不自动注册/默认输出不变） |
-| [`release_gate_local_verification_2026-12-29.md`](design/release_gate_local_verification_2026-12-29.md) | release.yml 本地等价复核记录（releasecheck/lockgraph/coverage/leak/vulncheck/race/faultinject；远端 release.yml 实跑仍未完成） |
+| [`release_gate_local_verification_2026-12-29.md`](design/release_gate_local_verification_2026-12-29.md) | release.yml 本地等价复核记录（releasecheck/lockgraph/coverage/leak/vulncheck/race/faultinject；2026-12-29 后续远端 `Release Gate` run `52514471246` 已实跑 5/5 success，修复 go mod download 预热） |
 | [`signoff_gap_audit_2026-12-29.md`](design/signoff_gap_audit_2026-12-29.md) | 生产前未关闭缺口独立核对审计（外部阻塞项/性能 SLO 未闭环项/已关闭项/文档不一致清单与证据） |
 | [`ubuntu_baseline_generation_2026-12-29.md`](design/ubuntu_baseline_generation_2026-12-29.md) | ubuntu-latest 固定环境 benchstat 基线自动生成（nightly 失败诊断、`bench-baseline.yml` 设计/触发/取回流程、本地验证与边界） |
 

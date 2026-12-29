@@ -21,6 +21,8 @@
 
   - 完成 50k（pool4）**30 分钟本地 loopback soak PASS**：echo 100%（45,000,113/45,000,113）、广播 100%（90,000,000/90,000,000）、全部错误 0、Writer 错误/强制关闭/清理 0、RSS 1.095–1.330GiB 稳定；证据 `testdata/bench/writer-pool-soak-50k-30m-2026-12-29-*`（1 小时/生产网络/独立 driver 仍未做）。
   - **P1-2 目标按 N100 基线重设**：原 10k≤20ms / 20k≤100ms 目标设置不合理（与 N100 4 核同机 loopback 的 O(N) 入队/写 syscall 下界矛盾）并正式撤销；验收目标按 N100 4 核基线设置为 Tier A（10k p99≤100ms / 20k p99≤300ms、p50≤10ms）与 Tier C 同机记录门槛（10k echo≤80ms/广播≤150ms；20k echo≤120ms/广播≤300ms），50k 仅容量证据不设延迟阈值；对外 SLA 仍待独立 driver/目标硬件签核。见 `docs/performance/slo_decision_2026-12-29.md` §4、`docs/performance/p1_2_target_review_2026-12-27.md` §7。
+  - **`release.yml` 远端实跑修复**：`release-gate` 在 `releasecheck`（内部 `GOPROXY=off`）前新增 `go mod download` 预热模块缓存，解决 fresh runner 上 `go mod verify` 报 `go-playground/assert/v2` 模块未缓存失败；releasecheck 失败时输出 check annotation 诊断信息。远端受控 tag 触发 `Release Gate` 实跑（run `52514471246`）全 job 通过。
+  - **Kratos 本地实际部署验证**：基于 `adapters/kratos` 部署 Kratos HTTP Server（TLS/mTLS/双 SNI、证书轮换）并挂载 wsx，完成 100/300/600 连接 × 3m 共约 9m soak（echo/广播 100%、0 错误、shadow 失配 0、heartbeat shadow qualified）、canary 50 连接重启/优雅停止/资源回收验证；记录见 `docs/design/kratos_deployment_validation_2026-12-29.md`，证据 `testdata/bench/kratos-deploy-2026-12-29/`（仍为本地部署验证，非独立评审签字）。
 
 ## [v2.1.0] - 2026-12-28
 

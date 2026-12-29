@@ -1,0 +1,42 @@
+Kratos deployment validation summary (2026-12-29)
+Repo commit under test: 5016eeddd16d9787f6fe740a9b8949c7eef68b3f (wsx library code; later c7a5240/8d12b24 are workflow-only)
+Env: Linux amd64, 4 logical cores, Go 1.27.5-X:nodwarf5, github.com/go-kratos/kratos/v3 v3.0.0
+Topology: Kratos HTTP TLS/mTLS/SNI listener 127.0.0.1:18443 -> kratosadapter.RegisterPath("/ws") -> ws.Server (internal lifecycle listener 127.0.0.1:0, admin stats 127.0.0.1:18081)
+wsx config: heartbeat_scan_mode=shadow, space_manager_mode=shadow, require_tls=true, protocol_version=auto, malformed_frame_policy=strict, space_broadcast_async_enabled=true, max_connections=5000
+
+Certificates (self-signed local):
+- CA: CN=ws-deploy-ca
+- server A (SNI ws.deploy.test): serial 77ED725EFF6D3BFB96F71BA683529A583292266B, subject CN=server-a
+- server B (SNI alt.deploy.test): serial 77ED725EFF6D3BFB96F71BA683529A583292266C, subject CN=server-b
+- client mTLS: serial 77ED725EFF6D3BFB96F71BA683529A583292266D, subject CN=deploy-client
+- rotation cert A: serial 77ED725EFF6D3BFB96F71BA683529A583292266E, subject CN=server-a-rotated
+
+Negative/positive TLS checks:
+- health via SNI ws.deploy.test + client cert: HTTP 200 ok
+- health via SNI alt.deploy.test + client cert: HTTP 200 ok
+- health without client cert: TLS handshake rejected (certificate required)
+- health with untrusted/wrong SNI wrong.deploy.test: certificate hostname verification failed
+
+Cert rotation during soak:
+- rotated server-a.crt/key at 2026-12-29T19:40:06+08:00 while 100 connections active
+- subsequent TLS handshake served serial ...66E subject CN=server-a-rotated
+- server stats cert_loads: 2 -> 3, cert_reload_errors=0
+
+Main soak (loadtest -role client, wss + mTLS + SNI ws.deploy.test, stages 100,300,600 hold 180s each, echo 2s, broadcast 1s, ramp-workers=16):
+- driver duration ~9m2s; all 3 stages status=pass
+- stage 100: connected/auth_ok=100, ramp_errors=0, auth_errors=0, echo 9001/9001 100%, broadcast 18000/18000 100%, errors 0
+- stage 300: connected/auth_ok=300, ramp_errors=0, auth_errors=0, echo 27001/27001 100%, broadcast 54000/54000 100%, errors 0
+- stage 600: connected/auth_ok=600, ramp_errors=0, auth_errors=0, echo 54001/54001 100%, broadcast 108000/108000 100%, errors 0
+- FINAL: clients_total=600 connect_errors=0 auth_send_errors=0 callback_errors=0 close_ms=27 goroutines_base=5 goroutines_after=5 fds=7
+
+Server stats observed during/after soak:
+- uptime 206s (stage 300 active): heartbeat_scans=207, heartbeat_shadow_checks=207, heartbeat_shadow_mismatches=0, heartbeat_shadow_qualified=true, space_manager_shadow_checks=508, space_manager_shadow_mismatches=0, clients=300, auth_ok=300, auth_err=0, echo_err=0, bcast_err=0, bcast_submitted=207, cert_handshakes=302, cert_loads=3, cert_reload_errors=0
+- post-soak driver exit: heartbeat_scans=557, heartbeat_shadow_checks=557, heartbeat_shadow_mismatches=0, heartbeat_shadow_qualified=true, space_manager_shadow_checks=1758, space_manager_shadow_mismatches=0, clients=0, spaces=1, pending_connections=0, auth_ok=600, auth_err=0, echo_err=0, bcast_err=0, bcast_submitted=557, cert_handshakes=602, cert_loads=3, cert_reload_errors=0, goroutines=28, heap_alloc_bytes=13894528, rss_kib=68044
+- alt SNI smoke (stages 20 hold 5s, server-name alt.deploy.test): connected/auth_ok=20, echo 50/50 100%, broadcast 100/100 100%, errors 0
+- graceful SIGTERM stop: log "kratos deployment stopped" clients=0 spaces=0 heartbeat_shadow_checks=579 heartbeat_shadow_mismatches=0 space_manager_shadow_checks=1821 space_manager_shadow_mismatches=0; ports 18443/18081 released
+
+Canary restart:
+- restart server at 19:50:00; health 200 via mTLS+SNI
+- ramp 50 clients hold 10s: connected/auth_ok=50, echo 250/250 100%, broadcast 500/500 100%, errors 0, close_ms=6, goroutines_after=5, fds=7
+- server stats: auth_ok=50, auth_err=0, echo_err=0, bcast_err=0, cert_handshakes=51, cert_loads=2, cert_reload_errors=0, heartbeat_shadow_checks=59, heartbeat_shadow_mismatches=0, space_manager_shadow_checks=160, space_manager_shadow_mismatches=0, clients=0, spaces=1
+- graceful SIGTERM stop: log "kratos deployment stopped" clients=0 spaces=0 heartbeat_shadow_checks=59 heartbeat_shadow_mismatches=0 space_manager_shadow_checks=161 space_manager_shadow_mismatches=0; ports released
