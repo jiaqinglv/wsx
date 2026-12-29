@@ -693,6 +693,34 @@ func TestLatencyStoreSummaryAndReuse(t *testing.T) {
 	}
 }
 
+func TestLatencyStoreHistogramOverflowAndClamp(t *testing.T) {
+	var l latencyStore
+	// 500ms 落在精确桶；2s 与 61s 走溢出桶，61s 触发末桶钳制。
+	l.add(500 * time.Millisecond)
+	l.add(2 * time.Second)
+	l.add(61 * time.Second)
+	s := l.summary()
+	if s.calls != 3 || s.maxUS != 61_000_000 {
+		t.Fatalf("overflow summary calls/max = %d/%d, want 3/61000000", s.calls, s.maxUS)
+	}
+	if s.p50US <= 0 || s.p50US >= 61_000_000 || s.p95US < 1_000_000 || s.p99US < 1_000_000 {
+		t.Fatalf("overflow percentiles = %+v", s)
+	}
+	// 覆盖 rank 下限/上限钳制；百分位 0 与 >100 不 panic。
+	if got := l.percentileLocked(0); got <= 0 {
+		t.Fatalf("p0 = %d", got)
+	}
+	if got := l.percentileLocked(101); got <= 0 {
+		t.Fatalf("p101 = %d", got)
+	}
+
+	// 构造异常状态（calls>0 但无桶计数）覆盖防御性 max 兜底。
+	forced := &latencyStore{calls: 1}
+	if got := forced.summary(); got.calls != 1 || got.p50US != 0 || got.maxUS != 0 {
+		t.Fatalf("forced fallback summary = %+v", got)
+	}
+}
+
 func TestSelectedStatsBroadcastFieldsLinesAndJSON(t *testing.T) {
 	st := ws.ServerStats{
 		Clients:                             7,

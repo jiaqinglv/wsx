@@ -207,6 +207,7 @@ go test ./scripts/loadtest
 - **mTLS/SNI 限制**：`-mtls` 仅覆盖本 harness 的 `server`/`all` 监听路径，通过自定义 `tls.Config` 注入；库内文件 watcher 在自定义配置下不启动（`tls_reload_interval_seconds` watcher 不生效），loadtest 通过自定义 `GetCertificate` 在新握手时按文件重新加载证书实现轮换（已有连接不中断）；`server` 角色不会使用 `-client-cert`/`-client-key`/`-server-name`（参数校验报错），客户端身份只能在 `client`/`all` 提供。`-server-name` 只影响客户端拨号与证书校验，不改变服务端监听/证书选择；本机 loopback 证书需包含对应 SAN（如 `localhost`/`127.0.0.1` 或自定义 SNI 名称）才能通过主机名校验。mTLS/SNI 本地 harness 验证仅证明脚本/库 TLS 配置与探测链路可用，不等同于部署侧生产签核。
 - 单机 loopback 的 driver 受 `net.ipv4.ip_local_port_range` 临时端口数量限制（如 `32768 60999` 约 2.82 万/源 IP）；超过该规模时使用 `-source-ips` 分配多个源 IP（每源端口需求均需小于临时端口范围）或调整系统端口范围，生产独立 driver 主机通常不受此限。
 - 性能配置 50k 上限评估记录见 `docs/performance/performance_config_50k_upper_bound_2026-12-27.md`。
+- **延迟分位内存边界**：driver 的 echo/广播延迟统计使用固定桶直方图（1s 内 10µs 桶、1s 以上 100ms 桶，固定 600 个溢出桶），内存为常量级，不再按样本数保存全部延迟；分位值为桶下界近似（低延迟误差 <10µs、1s 以上 <100ms），`max` 单独精确记录。
 - 资源峰值采样间隔 100ms，瞬态峰值可能低估；Linux `/proc` 指标在其他平台返回 0；`CPU` 为角色进程累计平均核数。
 - `-cpuprofile` 覆盖当前角色整轮运行（含建连/爬坡/保持/关闭），未按阶段拆分。
 - `all` 角色默认不发送认证确认（使用进程内 `OnAuth` 计数），以保持原有负载行为；`server` 角色每连接增加一条 102 小消息用于跨进程认证确认。

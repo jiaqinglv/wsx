@@ -1050,9 +1050,24 @@ func (c *counters) broadcastRounds() uint64 {
 	return maxSeq - minSeq + 1
 }
 
+// latencyStore 使用有界直方图统计延迟，避免长稳测试按样本数线性增长内存。
+// 1s 以内按 10µs 桶精确；超过 1s 按 100ms 桶（最多 600 个，覆盖到约 61s），
+// 超出范围的值归入最后一个溢出桶；max 单独精确记录。分位值为桶下界近似值
+// （低延迟误差 <10µs，超过 1s 的尾部误差 <100ms），足以用于负载/回归观测。
+const (
+	latencyExactBucketUS    = 10
+	latencyExactMaxUS       = 1_000_000 // 1s
+	latencyExactBuckets     = latencyExactMaxUS/latencyExactBucketUS + 1
+	latencyOverflowBucketUS = 100_000 // 100ms
+	latencyOverflowBuckets  = 600     // 1s..61s
+)
+
 type latencyStore struct {
-	mu   sync.Mutex
-	data []int64
+	mu       sync.Mutex
+	exact    []uint64
+	overflow []uint64
+	calls    uint64
+	maxUS    int64
 }
 
 func (l *latencyStore) add(d time.Duration) {
@@ -1061,21 +1076,71 @@ func (l *latencyStore) add(d time.Duration) {
 	}
 	us := d.Microseconds()
 	l.mu.Lock()
-	l.data = append(l.data, us)
-	l.mu.Unlock()
+	defer l.mu.Unlock()
+	if us <= latencyExactMaxUS {
+		if l.exact == nil {
+			l.exact = make([]uint64, latencyExactBuckets)
+		}
+		l.exact[int(us/latencyExactBucketUS)]++
+	} else {
+		if l.overflow == nil {
+			l.overflow = make([]uint64, latencyOverflowBuckets)
+		}
+		idx := int((us - latencyExactMaxUS) / latencyOverflowBucketUS)
+		if idx >= len(l.overflow) {
+			idx = len(l.overflow) - 1
+		}
+		l.overflow[idx]++
+	}
+	l.calls++
+	if us > l.maxUS {
+		l.maxUS = us
+	}
 }
 
 func (l *latencyStore) reset() {
 	l.mu.Lock()
-	l.data = nil
-	l.mu.Unlock()
+	defer l.mu.Unlock()
+	clear(l.exact)
+	clear(l.overflow)
+	l.calls = 0
+	l.maxUS = 0
 }
 
 func (l *latencyStore) percentiles() (int64, int64, int64) {
 	l.mu.Lock()
-	vals := append([]int64(nil), l.data...)
-	l.mu.Unlock()
-	return percentile(vals, 50), percentile(vals, 95), percentile(vals, 99)
+	defer l.mu.Unlock()
+	if l.calls == 0 {
+		return 0, 0, 0
+	}
+	return l.percentileLocked(50), l.percentileLocked(95), l.percentileLocked(99)
+}
+
+// percentileLocked 在持锁状态下从直方图累计计数定位分位桶；调用方已持有 l.mu。
+func (l *latencyStore) percentileLocked(p int) int64 {
+	rank := uint64((int64(p)*int64(l.calls) + 99) / 100)
+	if rank < 1 {
+		rank = 1
+	}
+	if rank > l.calls {
+		rank = l.calls
+	}
+	rank--
+	var cum uint64
+	for i, count := range l.exact {
+		cum += count
+		if cum > rank {
+			return int64(i) * latencyExactBucketUS
+		}
+	}
+	for i, count := range l.overflow {
+		cum += count
+		if cum > rank {
+			return int64(latencyExactMaxUS + i*latencyOverflowBucketUS)
+		}
+	}
+	// 理论上不可达（calls 与桶计数一致）；返回精确 max 作为兜底。
+	return l.maxUS
 }
 
 type latencySummary struct {
@@ -1088,18 +1153,14 @@ type latencySummary struct {
 
 func (l *latencyStore) summary() latencySummary {
 	l.mu.Lock()
-	vals := append([]int64(nil), l.data...)
-	l.mu.Unlock()
-	s := latencySummary{calls: int64(len(vals))}
-	if len(vals) == 0 {
+	defer l.mu.Unlock()
+	s := latencySummary{calls: int64(l.calls), maxUS: l.maxUS}
+	if l.calls == 0 {
 		return s
 	}
-	sort.Slice(vals, func(i, j int) bool { return vals[i] < vals[j] })
-	n := len(vals)
-	s.p50US = vals[percentileIndex(n, 50)]
-	s.p95US = vals[percentileIndex(n, 95)]
-	s.p99US = vals[percentileIndex(n, 99)]
-	s.maxUS = vals[n-1]
+	s.p50US = l.percentileLocked(50)
+	s.p95US = l.percentileLocked(95)
+	s.p99US = l.percentileLocked(99)
 	return s
 }
 
