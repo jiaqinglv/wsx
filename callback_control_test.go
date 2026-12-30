@@ -147,7 +147,7 @@ func TestCallbackControlStatsDisabledDefault(t *testing.T) {
 		st.CallbackAcquired != 0 || st.CallbackRejected != 0 {
 		t.Fatalf("default callback stats = %+v", st)
 	}
-	if srv.callbackCtrl != nil {
+	if srv.callbackCtrl.Load() != nil {
 		t.Fatal("default server must not create callback controller")
 	}
 	client := covNewClient(1, nil, srv)

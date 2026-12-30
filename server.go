@@ -266,7 +266,7 @@ type Server struct {
 	upgradeSemOnce            sync.Once                                  // 惰性初始化升级准入信号量（opt-in，仅配置正数时创建）
 	upgradeSem                chan struct{}                              // 同时进入升级/未注册流程的有界并发信号量（nil 或容量 0 表示不限制）
 	callbackControlMu         sync.Mutex                                 // 保护回调控制 Controller 惰性初始化/关闭标记
-	callbackCtrl              *callbackcontrol.Controller                // 共享回调控制 Controller（仅 opt-in 启用时创建）
+	callbackCtrl              atomic.Pointer[callbackcontrol.Controller] // 共享回调控制 Controller（仅 opt-in 启用时创建，原子读取快路径）
 	callbackCtrlClosed        bool                                       // 回调控制 Controller 是否已请求关闭
 	authMu                    sync.Mutex                                 // 保护 OnAuth 信号量惰性初始化
 	authSem                   chan struct{}                              // OnAuth 有界并发信号量
@@ -3859,9 +3859,7 @@ func (ws *Server) Stats() ServerStats {
 		stats.OnConnectActive = len(ws.onConnectSem)
 	}
 	ws.onConnectMu.Unlock()
-	ws.callbackControlMu.Lock()
-	ctrl := ws.callbackCtrl
-	ws.callbackControlMu.Unlock()
+	ctrl := ws.callbackCtrl.Load()
 	if ctrl != nil {
 		cs := ctrl.Stats()
 		stats.CallbackActive = cs.Active

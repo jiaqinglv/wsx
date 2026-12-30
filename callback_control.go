@@ -45,21 +45,26 @@ func callbackMaxConcurrency(cfg *WSConfig) int {
 }
 
 // callbackController 惰性创建并返回共享 Controller；未启用时返回 nil 且不创建对象。
+// 已创建后通过 atomic.Pointer 无锁读取，仅首次初始化/关闭标记需要互斥。
 func (ws *Server) callbackController() *callbackcontrol.Controller {
 	if !ws.callbackControlEnabled() {
 		return nil
 	}
+	if ctrl := ws.callbackCtrl.Load(); ctrl != nil {
+		return ctrl
+	}
 	cfg := ws.configSnapshot()
 	ws.callbackControlMu.Lock()
 	defer ws.callbackControlMu.Unlock()
-	if ws.callbackCtrl == nil {
-		ctrl, _ := callbackcontrol.New(callbackMaxConcurrency(cfg))
-		if ws.callbackCtrlClosed {
-			ctrl.Close()
-		}
-		ws.callbackCtrl = ctrl
+	if ctrl := ws.callbackCtrl.Load(); ctrl != nil {
+		return ctrl
 	}
-	return ws.callbackCtrl
+	ctrl, _ := callbackcontrol.New(callbackMaxConcurrency(cfg))
+	if ws.callbackCtrlClosed {
+		ctrl.Close()
+	}
+	ws.callbackCtrl.Store(ctrl)
+	return ctrl
 }
 
 // closeCallbackController 幂等关闭共享 Controller，使后续回调被拒绝且不阻塞已运行回调。
@@ -69,7 +74,7 @@ func (ws *Server) closeCallbackController() {
 	}
 	ws.callbackControlMu.Lock()
 	ws.callbackCtrlClosed = true
-	ctrl := ws.callbackCtrl
+	ctrl := ws.callbackCtrl.Load()
 	ws.callbackControlMu.Unlock()
 	if ctrl != nil {
 		ctrl.Close()
