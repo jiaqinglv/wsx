@@ -204,7 +204,7 @@
 | PF-09 分配/拷贝/缓冲 | PRF-4a | `client.go`、`space.go`、`protocol`、`clientstate` | alloc/op、B/op、RSS/GC、golden/fuzz | 部分实施（入队去逃逸） |
 | PF-10 协议/事件/日志热路径 | PRF-4a | `protocol_codec.go`、`internal/protocol`、`logsample` | 微基准/事件延迟、fuzz；无收益可关闭 | 部分实施（auto 锁定快路径）；其余待实测 |
 | PF-11 connect 协程/重连/clientServer | PRF-6a | `connect/*` | goroutine/RSS/重连风暴/Stop | 待实施 |
-| PF-12 回调/关闭/TLS/配置 | PRF-4b | `callback_control.go`、`stop_notify.go`、`tls_server.go`、`config` | race/faultinject/锁等待/握手延迟 | 部分实施（TLS 原子读）；其余待实施 |
+| PF-12 回调/关闭/TLS/配置 | PRF-4b | `callback_control.go`、`stop_notify.go`、`tls_server.go`、`config` | race/faultinject/锁等待/握手延迟 | 部分实施（TLS 原子读、callback 原子快路径）；其余待实施 |
 | PF-13 验证门禁/默认路径脱节 | PRF-1 | `.github/workflows`、loadtest、docs | 双基线与门禁可复现/预算 | 待实施 |
 | PF-14 阈值/观测/loadtest/导出 | PRF-1、PRF-6b/6c | `slo_decision`、`scripts/loadtest`、`prometheus` | 口径统一/导出/签核模板 | 待实施/待签核 |
 
@@ -221,6 +221,7 @@
 1. **PF-10 auto 锁定快路径**（PRF-4a）：根包 `protocol_codec.go` 与 `connect/protocol.go` 在 auto 已锁定 v2 后直接解码，仅在解码失败时回退 `DetectCodec`，保持短帧/版本混用/非法帧错误优先级；connect 增加覆盖成功/短帧/锁定 v1 解码错误测试。
 2. **PF-09 入队去逃逸**（PRF-4a）：`enqueueQueuedLocked` 改为返回值 + `release` 标志，调用方按值归还预算，消除 `&msg` 导致 `outboundMessage` 逃逸；既有预算/队列/关闭/租约语义与测试保持不变。
 3. **PF-12 TLS 证书槽原子读**（PRF-4b）：`serverCertificate` 直接 `atomic.Pointer.Load()` 读取证书槽，移除每次 TLS 握手 `tlsReloadMu.Lock()`；证书写路径仍由该锁串行化。
+4. **PF-12 callback controller 无锁快路径**（PRF-4b）：`Server.callbackCtrl` 改为 `atomic.Pointer`，已创建后回调路径无锁读取；仅首次初始化/关闭标记持 `callbackControlMu`，Stats 同步改为原子读取。
 
 **验证结果**：
 
