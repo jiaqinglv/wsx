@@ -84,20 +84,20 @@ func TestLogRateAllowWindowClockBoundaryAndRollback(t *testing.T) {
 
 func TestLogRateAllowWindowSaturationAndConcurrentCAS(t *testing.T) {
 	const window = time.Second
-	max := int64(^uint64(0) >> 1)
-	min := -max - 1
+	maxVal := int64(^uint64(0) >> 1)
+	minVal := -maxVal - 1
 	var saturated atomic.Int64
-	saturated.Store(min)
-	if !logRateAllowWindow(&saturated, clock.NewFake(time.Unix(0, max)), window) {
+	saturated.Store(minVal)
+	if !logRateAllowWindow(&saturated, clock.NewFake(time.Unix(0, maxVal)), window) {
 		t.Fatal("int64 range difference should open window without overflow")
 	}
-	if got := saturated.Load(); got != max {
-		t.Fatalf("saturated last = %d, want %d", got, max)
+	if got := saturated.Load(); got != maxVal {
+		t.Fatalf("saturated last = %d, want %d", got, maxVal)
 	}
-	if logRateAllowWindow(&saturated, clock.NewFake(time.Unix(0, max)), window) {
+	if logRateAllowWindow(&saturated, clock.NewFake(time.Unix(0, maxVal)), window) {
 		t.Fatal("same saturated timestamp should stay suppressed")
 	}
-	if !logRateAllowWindow(&saturated, clock.NewFake(time.Unix(0, min)), window) {
+	if !logRateAllowWindow(&saturated, clock.NewFake(time.Unix(0, minVal)), window) {
 		t.Fatal("rollback from saturated timestamp should open")
 	}
 

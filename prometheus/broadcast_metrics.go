@@ -32,6 +32,7 @@ var broadcastMetrics = []metric{
 	{name: "ws_server_space_broadcast_sync_fanout_max_nanoseconds", help: "Maximum synchronous space broadcast fanout duration in nanoseconds.", kind: gauge, value: int64Value(func(s ws.ServerStats) int64 { return s.SpaceBroadcastSyncFanoutMaxNanos })},
 }
 
+// appendBroadcastMetrics 将广播指标以 Prometheus 文本格式追加到 buf。
 func appendBroadcastMetrics(buf *bytes.Buffer, stats ws.ServerStats) {
 	for _, m := range broadcastMetrics {
 		buf.WriteString("# HELP ")

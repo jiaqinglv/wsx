@@ -11,7 +11,7 @@ import (
 	"unicode/utf8"
 )
 
-// 事件消息
+// EventMessage 表示完整事件消息。
 //
 // Data 在 JSON 编解码中使用标准库 []byte 约定：JSON 字段中为 base64 字符串
 // （encoding/json 自动编码/解码），回调中以解码后的原始字节切片传递给业务层。
@@ -19,9 +19,12 @@ import (
 // 但 OnSystemMessage/OnTextMessage 回调签名仅传递 EventName 与 Data，不传递 MessageID；
 // 需要完整 EventMessage（含 MessageID）时业务可在 Data 内自行携带。
 type EventMessage struct {
+	// EventName 事件名。
 	EventName string `json:"event_name"`
+	// MessageID 消息 ID。
 	MessageID string `json:"message_id"`
-	Data      []byte `json:"data"`
+	// Data 事件负载字节。
+	Data []byte `json:"data"`
 }
 
 // ParseEventMessage 严格解析入站 EventMessage JSON：
@@ -36,7 +39,7 @@ func ValidateEventName(name string) error {
 	return validateEventName(name)
 }
 
-// 客户端事件
+// ClientEvent 是客户端事件回调函数类型。
 type ClientEvent func(message *[]byte) error
 
 // ClientEvents 事件名到客户端事件回调的映射。

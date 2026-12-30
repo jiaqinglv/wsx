@@ -1771,7 +1771,7 @@ func TestSharedFrameBudgetConcurrentBroadcastAndClose(t *testing.T) {
 	bStart := make(chan struct{})
 	for g := 0; g < 4; g++ {
 		bwg.Add(1)
-		go func(g int) {
+		go func(_ int) {
 			defer bwg.Done()
 			<-bStart
 			payload := []byte("raceclose")

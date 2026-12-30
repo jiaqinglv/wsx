@@ -62,7 +62,7 @@ func safeInvoke(logger *slog.Logger, where string, fn func()) (panicErr error) {
 
 // safeInvokeErr 执行返回 error 的回调并隔离 panic。
 // panic 时返回转换后的 error 与 panicked=true。
-func safeInvokeErr(logger *slog.Logger, where string, fn func() error) (err error, panicked bool) {
+func safeInvokeErr(logger *slog.Logger, where string, fn func() error) (panicked bool, err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			err = panicToError(r)
@@ -70,7 +70,7 @@ func safeInvokeErr(logger *slog.Logger, where string, fn func() error) (err erro
 			safeLogPanic(logger, where, r, debug.Stack())
 		}
 	}()
-	return fn(), false
+	return false, fn()
 }
 
 // parseGoroutineID 从 runtime.Stack 首行解析 goroutine ID，无法解析时返回 0。
@@ -118,6 +118,7 @@ func segmentMarksFollowingSecret(lower string) bool {
 	}
 }
 
+// redactedError 包装已脱敏的错误文本并保留底层错误。
 type redactedError struct {
 	msg string
 	err error

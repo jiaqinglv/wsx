@@ -141,7 +141,7 @@ func TestSupportSendMessageWithObjectMarshalError(t *testing.T) {
 func TestSupportRouterCallbackError(t *testing.T) {
 	r := &BinaryRouter{}
 	sentinel := errors.New("handler failed")
-	r.Use(42, func(c *Client, message *[]byte) error {
+	r.Use(42, func(_ *Client, _ *[]byte) error {
 		return sentinel
 	})
 	if err := r.Emit(42, nil, nil); !errors.Is(err, sentinel) {
@@ -320,7 +320,7 @@ func TestSupportSpaceNewAndJoinBranches(t *testing.T) {
 	}
 
 	// SpaceAuth rejection.
-	rejectSpace, err := NewSpace("reject", func(c *Client) bool { return false })
+	rejectSpace, err := NewSpace("reject", func(_ *Client) bool { return false })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -371,7 +371,7 @@ func TestSupportSpaceNewAndJoinBranches(t *testing.T) {
 	}
 
 	// SpaceAuth success + duplicate join.
-	authSpace, err := NewSpace("auth-ok", func(c *Client) bool { return true })
+	authSpace, err := NewSpace("auth-ok", func(_ *Client) bool { return true })
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,5 +1,6 @@
 // map.go 是公开并发集合 API 的适配层：类型与 NewMap 委托给 internal/pkg/concurrentmap。
 // 包内保留 mapEntry 与 snapshotMapInto 兼容名称，避免调用方与既有测试源破坏。
+
 package ws
 
 import "github.com/jiaqinglv/wsx/internal/pkg/concurrentmap"

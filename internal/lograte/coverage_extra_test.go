@@ -53,7 +53,7 @@ func TestCoverageAllowWindowCASFailures(t *testing.T) {
 		_ = name
 	}
 	// initial zero CAS failure
-	run("zero", 500, func(l *atomic.Int64) {}, base, 0)
+	run("zero", 500, func(_ *atomic.Int64) {}, base, 0)
 	// forward CAS failure
 	run("forward", 500, func(l *atomic.Int64) { l.Store(base.UnixNano()) }, base.Add(2*time.Second), 0)
 	// backward CAS failure

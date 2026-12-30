@@ -6,15 +6,25 @@ import "sync"
 type Stage uint8
 
 const (
+	// StagePrecheck 停止前预检查阶段。
 	StagePrecheck Stage = iota
+	// StageHeartbeat 停止心跳扫描阶段。
 	StageHeartbeat
+	// StageWaitInFlight 等待在途请求/任务完成阶段。
 	StageWaitInFlight
+	// StageCloseClients 关闭所有客户端连接阶段。
 	StageCloseClients
+	// StageHTTPShutdown 关闭 HTTP 服务阶段。
 	StageHTTPShutdown
+	// StageWaitGroup 等待后台 goroutine 退出阶段。
 	StageWaitGroup
+	// StageReleaseTask 释放内部任务池阶段。
 	StageReleaseTask
+	// StageDrainCallbacks 排空异步回调阶段。
 	StageDrainCallbacks
+	// StageClearSpaces 清理空间状态阶段。
 	StageClearSpaces
+	// StageCount 阶段总数（哨兵值，不可作为合法阶段）。
 	StageCount
 )
 
@@ -88,7 +98,9 @@ func (p *StopProgress) ClearLastErrorStage() {
 
 // StopProgressSnapshot 是 StopProgress 的只读值快照。
 type StopProgressSnapshot struct {
-	Done           [StageCount]bool
+	// Done 各阶段完成标记。
+	Done [StageCount]bool
+	// LastErrorStage 最近失败阶段名。
 	LastErrorStage string
 }
 

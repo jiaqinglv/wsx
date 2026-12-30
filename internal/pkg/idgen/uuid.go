@@ -17,6 +17,7 @@ import (
 	"github.com/google/uuid"
 )
 
+// uuidGenerator 是返回 UUID 的熵源函数类型。
 type uuidGenerator func() (uuid.UUID, error)
 
 // NewUUIDWithError 返回新的时间有序 UUIDv7，可处理熵源错误。安全敏感或
@@ -25,6 +26,7 @@ func NewUUIDWithError() (uuid.UUID, error) {
 	return newUUIDWithError(uuid.NewV7)
 }
 
+// newUUIDWithError 调用熵源生成 UUIDv7 并透传错误。
 func newUUIDWithError(generate uuidGenerator) (uuid.UUID, error) {
 	id, err := generate()
 	if err != nil {
@@ -38,6 +40,7 @@ func NewUUID() uuid.UUID {
 	return newUUID(uuid.NewV7)
 }
 
+// newUUID 生成 UUIDv7；熵源失败时回退 panic。
 func newUUID(generate uuidGenerator) uuid.UUID {
 	id, err := newUUIDWithError(generate)
 	if err != nil {
@@ -51,6 +54,7 @@ func NewUUIDStringWithError() (string, error) {
 	return newUUIDStringWithError(uuid.NewV7)
 }
 
+// newUUIDStringWithError 生成 UUIDv7 字符串并透传错误。
 func newUUIDStringWithError(generate uuidGenerator) (string, error) {
 	id, err := newUUIDWithError(generate)
 	if err != nil {
@@ -66,6 +70,7 @@ func NewUUIDString() string {
 	return newUUIDString(uuid.NewV7)
 }
 
+// newUUIDString 生成 UUIDv7 字符串；熵源失败时回退 panic。
 func newUUIDString(generate uuidGenerator) string {
 	id, err := newUUIDWithError(generate)
 	if err != nil {

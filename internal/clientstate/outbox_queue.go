@@ -287,6 +287,7 @@ func (q *OutboxQueue[M]) closeLocked() {
 	}
 }
 
+// lenLocked 在持锁状态下返回队列当前长度。
 func (q *OutboxQueue[M]) lenLocked() int {
 	if q.ch != nil {
 		return len(q.ch)
@@ -305,6 +306,7 @@ func (q *OutboxQueue[M]) signalLocked() {
 	}
 }
 
+// pushLocked 在持锁状态下追加消息并按需扩容环形缓冲。
 func (q *OutboxQueue[M]) pushLocked(msg M) {
 	if len(q.buf) == 0 {
 		initial := outboxMinRingCap
@@ -320,6 +322,7 @@ func (q *OutboxQueue[M]) pushLocked(msg M) {
 	q.size++
 }
 
+// growLocked 在持锁状态下将环形缓冲容量翻倍（不超过上限）。
 func (q *OutboxQueue[M]) growLocked() {
 	newCap := len(q.buf) * 2
 	if newCap > q.capacity {
@@ -336,6 +339,7 @@ func (q *OutboxQueue[M]) growLocked() {
 	q.head = 0
 }
 
+// popLocked 在持锁状态下弹出队头消息并推进头指针。
 func (q *OutboxQueue[M]) popLocked() (msg M) {
 	msg = q.buf[q.head]
 	var zero M
@@ -358,6 +362,7 @@ func (q *OutboxQueue[M]) shrinkLocked() {
 	q.head = 0
 }
 
+// drainLocked 在持锁状态下取出全部消息并重置队列。
 func (q *OutboxQueue[M]) drainLocked() []M {
 	n := q.lenLocked()
 	if n == 0 {

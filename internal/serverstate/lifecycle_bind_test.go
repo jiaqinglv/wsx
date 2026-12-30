@@ -37,7 +37,7 @@ func TestLifecycleBindState(t *testing.T) {
 	}
 
 	// 重复绑定保留首次绑定存储。
-	var other int32 = int32(StateRunning)
+	var other = int32(StateRunning)
 	l.BindState(&other)
 	if l.Load() != StateStopped || other != int32(StateRunning) {
 		t.Fatalf("rebind changed binding: load=%v other=%d", l.Load(), other)

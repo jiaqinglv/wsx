@@ -69,7 +69,7 @@ func TestStopNotifyHelperEdgeBranches(t *testing.T) {
 		t.Fatalf("pending joined err = %v", err)
 	}
 
-	if entry, owner, err := (*Server)(nil).admitStopCallback(nil, nil, nil, time.Time{}, nil, 0); entry != nil || owner || err != nil {
+	if entry, owner, err := (*Server)(nil).admitStopCallback(nil, nil, nil, nil, time.Time{}, 0); entry != nil || owner || err != nil {
 		t.Fatalf("nil admit = %v,%v,%v", entry, owner, err)
 	}
 	srv := covManualServer()
@@ -80,40 +80,40 @@ func TestStopNotifyHelperEdgeBranches(t *testing.T) {
 	}
 	c := covNewClient(9970, nil, srv)
 	outcome := c.ensureCloseOutcome()
-	entry, owner, err := srv.admitStopCallback(c, outcome, notify, time.Now().Add(time.Second), nil, 7)
+	entry, owner, err := srv.admitStopCallback(nil, c, outcome, notify, time.Now().Add(time.Second), 7)
 	if err != nil || !owner || entry == nil {
 		t.Fatalf("first admit = %v,%v,%v", entry, owner, err)
 	}
-	entryAgain, ownerAgain, errAgain := srv.admitStopCallback(c, outcome, notify, time.Now().Add(time.Second), nil, 8)
+	entryAgain, ownerAgain, errAgain := srv.admitStopCallback(nil, c, outcome, notify, time.Now().Add(time.Second), 8)
 	if errAgain != nil || ownerAgain || entryAgain != entry {
 		t.Fatalf("second admit = %v,%v,%v", entryAgain, ownerAgain, errAgain)
 	}
 	canceled, cancel := context.WithCancel(context.Background())
 	cancel()
 	c2 := covNewClient(9971, nil, srv)
-	if entry, owner, err := srv.admitStopCallback(c2, c2.ensureCloseOutcome(), notify, time.Now().Add(time.Second), canceled, 0); entry != nil || owner || !errors.Is(err, ErrStopCallbacksPending) || !errors.Is(err, context.Canceled) {
+	if entry, owner, err := srv.admitStopCallback(canceled, c2, c2.ensureCloseOutcome(), notify, time.Now().Add(time.Second), 0); entry != nil || owner || !errors.Is(err, ErrStopCallbacksPending) || !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled admit = %v,%v,%v", entry, owner, err)
 	}
 	srv.releaseStopCallback(entry, nil)
 	srv.shutdownStopNotifier(time.Now().Add(2 * time.Second))
 
 	// waitForStopSlot edges.
-	if err := waitForStopSlot(make(chan struct{}), nil, time.Now().Add(-time.Second)); !errors.Is(err, errStopSlotWaitTimeout) {
+	if err := waitForStopSlot(nil, make(chan struct{}), time.Now().Add(-time.Second)); !errors.Is(err, errStopSlotWaitTimeout) {
 		t.Fatalf("past deadline slot wait = %v", err)
 	}
-	if err := waitForStopSlot(make(chan struct{}), canceled, time.Now().Add(-time.Second)); !errors.Is(err, context.Canceled) {
+	if err := waitForStopSlot(canceled, make(chan struct{}), time.Now().Add(-time.Second)); !errors.Is(err, context.Canceled) {
 		t.Fatalf("past deadline canceled slot wait = %v", err)
 	}
 	wake := make(chan struct{})
 	close(wake)
-	if err := waitForStopSlot(wake, nil, time.Now().Add(time.Second)); err != nil {
+	if err := waitForStopSlot(nil, wake, time.Now().Add(time.Second)); err != nil {
 		t.Fatalf("wake slot wait = %v", err)
 	}
-	if err := waitForStopSlot(make(chan struct{}), canceled, time.Time{}); !errors.Is(err, context.Canceled) {
+	if err := waitForStopSlot(canceled, make(chan struct{}), time.Time{}); !errors.Is(err, context.Canceled) {
 		t.Fatalf("ctx-done slot wait = %v", err)
 	}
 	customCtx := stopNotifyTestCtx{err: context.Canceled}
-	if err := waitForStopSlot(make(chan struct{}), customCtx, time.Now().Add(10*time.Millisecond)); !errors.Is(err, context.Canceled) {
+	if err := waitForStopSlot(customCtx, make(chan struct{}), time.Now().Add(10*time.Millisecond)); !errors.Is(err, context.Canceled) {
 		t.Fatalf("timer ctx-err slot wait = %v", err)
 	}
 
@@ -561,7 +561,7 @@ func TestClientOutcomeHelperEdgeBranches(t *testing.T) {
 	ncOut := nc.ensureCloseOutcome()
 	nc.finishCloseResource(ncOut, nil)
 	notifyNC, _ := notClosedSrv.prepareStopNotifier(normalizeStopNotifyConfig(notClosedSrv.config))
-	ncEntry, _, _ := notClosedSrv.admitStopCallback(nc, ncOut, notifyNC, time.Now().Add(time.Second), nil, 0)
+	ncEntry, _, _ := notClosedSrv.admitStopCallback(nil, nc, ncOut, notifyNC, time.Now().Add(time.Second), 0)
 	if _, fatal := notClosedSrv.closeClientsDetailedWithConfig(context.Background(), normalizeStopNotifyConfig(notClosedSrv.config)); fatal == nil {
 		t.Fatal("async closeClients should fail for unclosed client")
 	}
@@ -650,7 +650,7 @@ func TestStopNotifyAsyncOwnerReuseAndDirectEdges(t *testing.T) {
 	c := covNewClient(10100, nil, srv)
 	out := c.ensureCloseOutcome()
 	notify, _ := srv.prepareStopNotifier(cfg)
-	entry, owner, err := srv.admitStopCallback(c, out, notify, time.Now().Add(time.Second), nil, 0)
+	entry, owner, err := srv.admitStopCallback(nil, c, out, notify, time.Now().Add(time.Second), 0)
 	if err != nil || !owner {
 		t.Fatalf("pre-admit = %v %v", owner, err)
 	}
@@ -670,7 +670,7 @@ func TestStopNotifyAsyncOwnerReuseAndDirectEdges(t *testing.T) {
 	// closeForStopAsync owner=false wait resource path.
 	cf := covNewClient(10101, nil, srv)
 	outf := cf.ensureCloseOutcome()
-	entryF, ownerF, errF := srv.admitStopCallback(cf, outf, notify, time.Now().Add(time.Second), nil, 0)
+	entryF, ownerF, errF := srv.admitStopCallback(nil, cf, outf, notify, time.Now().Add(time.Second), 0)
 	if errF != nil || !ownerF {
 		t.Fatalf("pre-admit stop = %v %v", ownerF, errF)
 	}
@@ -697,7 +697,7 @@ func TestStopNotifyAsyncRunOwnerClosedRaceBranches(t *testing.T) {
 	o1 := c1.ensureCloseOutcome()
 	testSetClientStatus(c1, CLOSED)
 	c1.signalCloseDone()
-	e1, _, _ := srv.admitStopCallback(c1, o1, notify, deadline, nil, 0)
+	e1, _, _ := srv.admitStopCallback(nil, c1, o1, notify, deadline, 0)
 	if err := c1.runAsyncCloseOwner(cfg, e1, o1, deadline, true); err != nil {
 		t.Fatalf("closed race wait true = %v", err)
 	}
@@ -705,7 +705,7 @@ func TestStopNotifyAsyncRunOwnerClosedRaceBranches(t *testing.T) {
 	o1b := c1b.ensureCloseOutcome()
 	testSetClientStatus(c1b, CLOSED)
 	c1b.signalCloseDone()
-	e1b, _, _ := srv.admitStopCallback(c1b, o1b, notify, deadline, nil, 0)
+	e1b, _, _ := srv.admitStopCallback(nil, c1b, o1b, notify, deadline, 0)
 	if err := c1b.runAsyncCloseOwner(cfg, e1b, o1b, deadline, false); err != nil {
 		t.Fatalf("closed race wait false = %v", err)
 	}
@@ -715,7 +715,7 @@ func TestStopNotifyAsyncRunOwnerClosedRaceBranches(t *testing.T) {
 	o2 := c2.ensureCloseOutcome()
 	testSetClientStatus(c2, CLOSED)
 	c2.finishCloseResource(o2, nil)
-	e2, _, _ := srv.admitStopCallback(c2, o2, notify, deadline, nil, 0)
+	e2, _, _ := srv.admitStopCallback(nil, c2, o2, notify, deadline, 0)
 	if err := c2.runAsyncCloseOwner(cfg, e2, o2, deadline, true); err != nil {
 		t.Fatalf("closed race open wait true = %v", err)
 	}
@@ -723,7 +723,7 @@ func TestStopNotifyAsyncRunOwnerClosedRaceBranches(t *testing.T) {
 	o2b := c2b.ensureCloseOutcome()
 	testSetClientStatus(c2b, CLOSED)
 	c2b.finishCloseResource(o2b, nil)
-	e2b, _, _ := srv.admitStopCallback(c2b, o2b, notify, deadline, nil, 0)
+	e2b, _, _ := srv.admitStopCallback(nil, c2b, o2b, notify, deadline, 0)
 	if err := c2b.runAsyncCloseOwner(cfg, e2b, o2b, deadline, false); err != nil {
 		t.Fatalf("closed race open wait false = %v", err)
 	}
@@ -733,7 +733,7 @@ func TestStopNotifyAsyncRunOwnerClosedRaceBranches(t *testing.T) {
 	testSetClientStatus(c3, CLOSED)
 	c3.closeDone = nil
 	c3.finishCloseResource(o3, nil)
-	e3, _, _ := srv.admitStopCallback(c3, o3, notify, deadline, nil, 0)
+	e3, _, _ := srv.admitStopCallback(nil, c3, o3, notify, deadline, 0)
 	if err := c3.runAsyncCloseOwner(cfg, e3, o3, deadline, false); err != nil {
 		t.Fatalf("closed race nil done = %v", err)
 	}
@@ -843,7 +843,7 @@ func TestStopNotifyAsyncCloseClientsAsyncEdges(t *testing.T) {
 	notify2, _ := srv2.prepareStopNotifier(fastCfg)
 	cp := covNewClient(10142, nil, srv2)
 	op := &closeOutcome{resourceDone: make(chan struct{}), closeDone: make(chan struct{})}
-	ep, _, _ := srv2.admitStopCallback(cp, op, notify2, time.Now().Add(time.Second), nil, 0)
+	ep, _, _ := srv2.admitStopCallback(nil, cp, op, notify2, time.Now().Add(time.Second), 0)
 	if _, fatal := srv2.closeClientsDetailedWithConfig(context.Background(), fastCfg); !errors.Is(fatal, ErrStopCallbacksPending) {
 		t.Fatalf("resource wait fatal async closeClients = %v", fatal)
 	}
@@ -859,8 +859,8 @@ func TestStopNotifyAsyncCloseClientsAsyncEdges(t *testing.T) {
 	cb := covNewClient(10144, nil, srv3)
 	oa := &closeOutcome{resourceDone: make(chan struct{}), closeDone: make(chan struct{})}
 	ob := &closeOutcome{resourceDone: make(chan struct{}), closeDone: make(chan struct{})}
-	ea, _, _ := srv3.admitStopCallback(ca, oa, notify3, time.Now().Add(time.Second), nil, 0)
-	eb, _, _ := srv3.admitStopCallback(cb, ob, notify3, time.Now().Add(time.Second), nil, 0)
+	ea, _, _ := srv3.admitStopCallback(nil, ca, oa, notify3, time.Now().Add(time.Second), 0)
+	eb, _, _ := srv3.admitStopCallback(nil, cb, ob, notify3, time.Now().Add(time.Second), 0)
 	entries := srv3.pendingAdmittedEntries()
 	if len(entries) != 2 || entries[0] != eb || entries[1] != ea {
 		t.Fatalf("pendingAdmittedEntries order = %+v", entries)
@@ -1001,7 +1001,7 @@ func TestStopNotifyAsyncRunOwnerPanicNilResultBranch(t *testing.T) {
 	outcome := c.ensureCloseOutcome()
 	// Pre-complete resource with nil base error so panic path finalize result stays nil.
 	c.finishCloseResource(outcome, nil)
-	entry, owner, err := srv.admitStopCallback(c, outcome, notify, time.Now().Add(time.Second), nil, 0)
+	entry, owner, err := srv.admitStopCallback(nil, c, outcome, notify, time.Now().Add(time.Second), 0)
 	if err != nil || !owner {
 		t.Fatalf("pre-admit = %v %v", owner, err)
 	}

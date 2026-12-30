@@ -72,7 +72,7 @@ func TestOnEventMessageReceivesFullMessageAndSkipsEventTable(t *testing.T) {
 
 func TestOnEventMessageServerDispatch(t *testing.T) {
 	ts := newTestWSServer(t, nil)
-	c := connectCovDial(t, context.Background(), &ClientConfig{
+	c := connectCovDial(context.Background(), t, &ClientConfig{
 		ConnectUrl:    ts.wsURL,
 		NoAuth:        true,
 		HeartbeatTime: time.Hour,

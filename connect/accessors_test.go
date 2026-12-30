@@ -455,7 +455,7 @@ func TestClientConnectCallbackSettersConcurrent(t *testing.T) {
 	var wg sync.WaitGroup
 	for i := 0; i < 4; i++ {
 		wg.Add(1)
-		go func(worker int) {
+		go func(_ int) {
 			defer wg.Done()
 			for j := 0; j < 50; j++ {
 				client.SetOnError(func(ws.EventError, error) {})

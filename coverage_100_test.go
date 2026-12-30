@@ -492,17 +492,17 @@ func TestCov100ServerHelperEdges(t *testing.T) {
 	if got := parseAddrHost("[::1]:8080"); got != netip.MustParseAddr("::1") {
 		t.Fatalf("parseAddrHost ipv6 = %v", got)
 	}
-	if eff, real := resolveRemoteAddr(nil, nil); eff != "" || real != "" {
+	if eff, realAddr := resolveRemoteAddr(nil, nil); eff != "" || realAddr != "" {
 		t.Fatal("resolveRemoteAddr nil should empty")
 	}
-	if eff, real := resolveRemoteAddr(&http.Request{RemoteAddr: "1.2.3.4:5"}, nil); eff != "1.2.3.4:5" || real != "1.2.3.4:5" {
+	if eff, realAddr := resolveRemoteAddr(&http.Request{RemoteAddr: "1.2.3.4:5"}, nil); eff != "1.2.3.4:5" || realAddr != "1.2.3.4:5" {
 		t.Fatal("resolveRemoteAddr nil config mismatch")
 	}
 	// TrustProxy + 非法直连地址直接返回。
 	reqBadDirect := httptest.NewRequest(http.MethodGet, "/", nil)
 	reqBadDirect.RemoteAddr = "not-an-ip"
 	reqBadDirect.Header.Set("X-Forwarded-For", "8.8.8.8")
-	if eff, real := resolveRemoteAddr(reqBadDirect, &WSConfig{TrustProxy: true}); eff != "not-an-ip" || real != "not-an-ip" {
+	if eff, realAddr := resolveRemoteAddr(reqBadDirect, &WSConfig{TrustProxy: true}); eff != "not-an-ip" || realAddr != "not-an-ip" {
 		t.Fatal("invalid direct addr should not proxy resolve")
 	}
 	// TrustProxy + 非可信代理直连，忽略 XFF。
@@ -522,8 +522,8 @@ func TestCov100ServerHelperEdges(t *testing.T) {
 	reqAllTrusted := httptest.NewRequest(http.MethodGet, "/", nil)
 	reqAllTrusted.RemoteAddr = "127.0.0.1:1234"
 	reqAllTrusted.Header.Set("X-Forwarded-For", "127.0.0.2, 127.0.0.3")
-	if eff, real := resolveRemoteAddr(reqAllTrusted, &WSConfig{TrustProxy: true}); eff != "127.0.0.1:1234" || real != "127.0.0.1:1234" {
-		t.Fatalf("all trusted chain effective = %q real = %q", eff, real)
+	if eff, realAddr := resolveRemoteAddr(reqAllTrusted, &WSConfig{TrustProxy: true}); eff != "127.0.0.1:1234" || realAddr != "127.0.0.1:1234" {
+		t.Fatalf("all trusted chain effective = %q real = %q", eff, realAddr)
 	}
 	// 默认回环信任下 XFP 仍要求直连对端可信：不可信直连伪造 XFP 不生效。
 	xfpSrv := covManualServer()
@@ -888,9 +888,7 @@ func nilServerJoinSpace() error {
 
 func TestCov100ServerSpaceSimpleEdges(t *testing.T) {
 	srv := covManualServer()
-	if srv.DeleteSpace("") == nil {
-		// 空注册表删除通常返回 space not found；仅确保覆盖 nil 分支
-	}
+	_ = srv.DeleteSpace("") // 空注册表删除通常返回 space not found；确保覆盖 nil 分支
 	var nilSrv *Server
 	if err := nilSrv.DeleteSpace("x"); err == nil {
 		t.Fatal("nil DeleteSpace should error")
@@ -1143,7 +1141,7 @@ func TestCov100ClientEdgeBranches(t *testing.T) {
 	_ = sc3
 	c7.SetAuth(true)
 	errs := make(chan EventError, 10)
-	c7.OnError = func(et EventError, err error) {
+	c7.OnError = func(et EventError, _ error) {
 		select {
 		case errs <- et:
 		default:
@@ -1304,9 +1302,7 @@ func TestCov100ClientPanicAndCloseEdges(t *testing.T) {
 	// sendPreparedBinary/Text with no server and queued byte release.
 	c6 := covNewClient(17, nil, nil)
 	c6.enqueue(websocket.BinaryMessage, []byte("x"), true)
-	if c6.DroppedMessageCount() == 0 {
-		// not necessarily dropped
-	}
+	_ = c6.DroppedMessageCount() // not necessarily dropped
 	// trigger send queue full drop count branches:
 	c7 := covNewClient(18, nil, nil)
 	testSetSendQueue(c7, 0)

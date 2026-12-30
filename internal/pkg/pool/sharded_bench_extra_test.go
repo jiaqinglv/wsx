@@ -47,7 +47,7 @@ func BenchmarkShardedPoolSubmitDistribution(b *testing.B) {
 			submit: func(p *ShardedPool, task func(context.Context)) error {
 				return p.shards[0].SubmitGuarded(context.Background(), task)
 			},
-			perShard: func(n, shards int) float64 {
+			perShard: func(n, _ int) float64 {
 				return float64(n)
 			},
 		},

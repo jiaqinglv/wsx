@@ -24,6 +24,7 @@ var (
 
 // PanicError 将回调 panic 转换为错误，不向调用方传播 panic。
 type PanicError struct {
+	// Value 捕获的 panic 值。
 	Value any
 }
 
@@ -32,6 +33,7 @@ func (e *PanicError) Error() string {
 	return fmt.Sprintf("callbackcontrol: panic: %v", e.Value)
 }
 
+// invoke 执行回调并捕获 panic 转为错误。
 func invoke(fn func()) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -42,6 +44,7 @@ func invoke(fn func()) (err error) {
 	return nil
 }
 
+// invokeGID 以指定 goroutine ID 执行回调并捕获 panic。
 func invokeGID(fn func(uint64), gid uint64) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -52,6 +55,7 @@ func invokeGID(fn func(uint64), gid uint64) (err error) {
 	return nil
 }
 
+// invokeTask 按 fnGID/fn 二选一执行回调并捕获 panic。
 func invokeTask(fnGID func(uint64), fn func(), gid uint64) (err error) {
 	defer func() {
 		if r := recover(); r != nil {

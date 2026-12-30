@@ -728,7 +728,7 @@ func TestWhiteboxSpaceSnapshotAccessors(t *testing.T) {
 	var wg sync.WaitGroup
 	for w := 0; w < 4; w++ {
 		wg.Add(1)
-		go func(worker int) {
+		go func(_ int) {
 			defer wg.Done()
 			for j := 0; j < 80; j++ {
 				s := concurrentSpace.Snapshot()
@@ -911,7 +911,7 @@ func TestWhiteboxServerSnapshotAccessors(t *testing.T) {
 	var wg sync.WaitGroup
 	for w := 0; w < 4; w++ {
 		wg.Add(1)
-		go func(worker int) {
+		go func(_ int) {
 			defer wg.Done()
 			for j := 0; j < 60; j++ {
 				_ = srv.Snapshot()

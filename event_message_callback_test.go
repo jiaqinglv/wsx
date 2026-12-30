@@ -82,7 +82,7 @@ func TestOnEventMessageNilPreservesOldCallbacksAndUnsupportedErrors(t *testing.T
 	makeClient := func(ch chan EventError) *Client {
 		c := covNewClient(2, nil, srv)
 		c.SetAuth(true)
-		c.OnError = func(et EventError, err error) {
+		c.OnError = func(et EventError, _ error) {
 			select {
 			case ch <- et:
 			default:
@@ -110,13 +110,13 @@ func TestOnEventMessageNilPreservesOldCallbacksAndUnsupportedErrors(t *testing.T
 	var sysName, textName string
 	var sysData, textData []byte
 	calls := 0
-	srv.OnSystemMessage = func(client *Client, eventName string, message *[]byte) error {
+	srv.OnSystemMessage = func(_ *Client, eventName string, message *[]byte) error {
 		calls++
 		sysName = eventName
 		sysData = append([]byte(nil), (*message)...)
 		return nil
 	}
-	srv.OnTextMessage = func(client *Client, eventName string, message *[]byte) error {
+	srv.OnTextMessage = func(_ *Client, eventName string, message *[]byte) error {
 		calls++
 		textName = eventName
 		textData = append([]byte(nil), (*message)...)
@@ -216,7 +216,7 @@ func TestOnEventMessageValidationBeforeCallback(t *testing.T) {
 	c := covNewClient(4, cc, srv)
 	c.SetAuth(true)
 	errEvents := make(chan EventError, 16)
-	c.OnError = func(et EventError, err error) {
+	c.OnError = func(et EventError, _ error) {
 		select {
 		case errEvents <- et:
 		default:
@@ -273,7 +273,7 @@ func TestOnEventMessageNilServerAndConcurrentCallbacks(t *testing.T) {
 	c := covNewClient(5, nil, nil)
 	c.SetAuth(true)
 	errEvents := make(chan EventError, 2)
-	c.OnError = func(et EventError, err error) {
+	c.OnError = func(et EventError, _ error) {
 		select {
 		case errEvents <- et:
 		default:
@@ -297,7 +297,7 @@ func TestOnEventMessageNilServerAndConcurrentCallbacks(t *testing.T) {
 	var count atomic.Int32
 	var mu sync.Mutex
 	ids := make(map[string]int)
-	srv.OnEventMessage = func(client *Client, message *EventMessage) error {
+	srv.OnEventMessage = func(_ *Client, message *EventMessage) error {
 		lock := srv.serverLock()
 		lock.RLock()
 		lock.RUnlock()

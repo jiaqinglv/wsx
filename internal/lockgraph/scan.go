@@ -17,17 +17,20 @@ import (
 	"strings"
 )
 
+// fileInfo 是已解析 Go 源文件及其 import 别名映射。
 type fileInfo struct {
 	rel     string
 	imports map[string]string
 	file    *ast.File
 }
 
+// rangeInfo 是 range 迭代中 key/value 变量类型信息。
 type rangeInfo struct {
 	key   string
 	value string
 }
 
+// pkgInfo 是待分析包的 AST、文件与类型信息集合。
 type pkgInfo struct {
 	dirRel          string
 	prefix          string
@@ -51,6 +54,7 @@ type pkgInfo struct {
 	fset            *token.FileSet
 }
 
+// collector 收集锁节点、锁边与未解析记录以构建锁图。
 type collector struct {
 	fset       *token.FileSet
 	nodes      map[string]Node
@@ -58,6 +62,7 @@ type collector struct {
 	unresolved map[string]Unresolved
 }
 
+// state 是单个分析路径上的锁持有状态集合。
 type state struct {
 	held    map[string]struct{} // may-held locks (union across branches)
 	must    map[string]struct{} // definitely-held locks (intersection across branches)
@@ -110,6 +115,7 @@ func Scan(cfg ScanConfig) (*Graph, error) {
 	return c.graph(), nil
 }
 
+// normalizeConfig 校验并补全扫描配置默认值。
 func normalizeConfig(cfg ScanConfig) (ScanConfig, error) {
 	if cfg.Root == "" {
 		cfg.Root = "."
@@ -120,6 +126,7 @@ func normalizeConfig(cfg ScanConfig) (ScanConfig, error) {
 	return cfg, nil
 }
 
+// collectFiles 按配置收集待扫描的 Go 源文件列表。
 func collectFiles(rootAbs string, cfg ScanConfig) ([]string, error) {
 	seen := map[string]bool{}
 	var files []string
@@ -181,14 +188,17 @@ func collectFiles(rootAbs string, cfg ScanConfig) ([]string, error) {
 	return files, nil
 }
 
+// shouldSkipDir 判断目录是否应跳过（隐藏目录或配置名称）。
 func shouldSkipDir(name string, skip map[string]bool) bool {
 	return strings.HasPrefix(name, ".") || skip[name]
 }
 
+// isGoSource 判断文件是否为非测试 Go 源文件。
 func isGoSource(name string) bool {
 	return strings.HasSuffix(name, ".go") && !strings.HasSuffix(name, "_test.go")
 }
 
+// parseImports 解析文件 import 别名到包路径的映射。
 func parseImports(f *ast.File) map[string]string {
 	m := map[string]string{}
 	for _, imp := range f.Imports {
@@ -208,6 +218,7 @@ func parseImports(f *ast.File) map[string]string {
 	return m
 }
 
+// newPkg 创建包信息并解析包内源文件 AST 与类型声明。
 func newPkg(dirRel string, fset *token.FileSet) *pkgInfo {
 	prefix := ""
 	if dirRel != "." && dirRel != "" {
@@ -236,6 +247,7 @@ func newPkg(dirRel string, fset *token.FileSet) *pkgInfo {
 	}
 }
 
+// joinID 使用分隔符拼接节点 ID 片段。
 func joinID(parts ...string) string {
 	out := make([]string, 0, len(parts))
 	for _, p := range parts {
@@ -246,10 +258,12 @@ func joinID(parts ...string) string {
 	return strings.Join(out, ".")
 }
 
+// lineAt 将 token 位置转换为源码行号。
 func lineAt(fset *token.FileSet, pos token.Pos) int {
 	return fset.Position(pos).Line
 }
 
+// collectDecls 收集包内类型、结构体字段锁与声明信息。
 func (p *pkgInfo) collectDecls(c *collector) {
 	for i := range p.files {
 		fi := &p.files[i]
@@ -311,6 +325,7 @@ func (p *pkgInfo) collectDecls(c *collector) {
 	}
 }
 
+// unwrapStructType 去除括号并返回结构体类型。
 func unwrapStructType(expr ast.Expr) (*ast.StructType, bool) {
 	for {
 		p, ok := expr.(*ast.ParenExpr)
@@ -323,6 +338,7 @@ func unwrapStructType(expr ast.Expr) (*ast.StructType, bool) {
 	return st, ok
 }
 
+// collectStruct 收集结构体字段中的锁节点与类型信息。
 func (p *pkgInfo) collectStruct(owner string, st *ast.StructType, fi *fileInfo, c *collector) {
 	fields := map[string]string{}
 	for _, field := range st.Fields.List {
@@ -358,6 +374,7 @@ func (p *pkgInfo) collectStruct(owner string, st *ast.StructType, fi *fileInfo, 
 	}
 }
 
+// canonicalType 解析类型别名/本地类型并返回规范类型名。
 func (p *pkgInfo) canonicalType(name string) string {
 	seen := map[string]bool{}
 	for name != "" && !seen[name] {
@@ -371,6 +388,7 @@ func (p *pkgInfo) canonicalType(name string) string {
 	return name
 }
 
+// collectFunctionInfo 收集函数/方法签名与返回值信息。
 func (p *pkgInfo) collectFunctionInfo() {
 	methodIDs := map[string]map[string]bool{}
 	for i := range p.files {
@@ -428,6 +446,7 @@ func (p *pkgInfo) collectFunctionInfo() {
 	}
 }
 
+// receiverType 返回方法接收者类型名。
 func receiverType(fd *ast.FuncDecl) string {
 	if fd.Recv == nil || len(fd.Recv.List) == 0 {
 		return ""
@@ -435,6 +454,7 @@ func receiverType(fd *ast.FuncDecl) string {
 	return baseTypeName(fd.Recv.List[0].Type)
 }
 
+// firstResultType 返回函数第一个返回值的类型名。
 func firstResultType(fd *ast.FuncDecl) string {
 	if fd.Type.Results == nil || len(fd.Type.Results.List) == 0 {
 		return ""
@@ -442,6 +462,7 @@ func firstResultType(fd *ast.FuncDecl) string {
 	return baseTypeName(fd.Type.Results.List[0].Type)
 }
 
+// funcLabel 返回函数或方法的可读标签（接收者.名称）。
 func funcLabel(fd *ast.FuncDecl) string {
 	if recv := receiverType(fd); recv != "" {
 		return recv + "." + fd.Name.Name
@@ -449,6 +470,7 @@ func funcLabel(fd *ast.FuncDecl) string {
 	return fd.Name.Name
 }
 
+// returnsMutex 判断函数返回值是否包含锁类型或锁指针。
 func returnsMutex(fd *ast.FuncDecl, imports map[string]string) bool {
 	if fd.Type.Results == nil {
 		return false
@@ -461,6 +483,7 @@ func returnsMutex(fd *ast.FuncDecl, imports map[string]string) bool {
 	return false
 }
 
+// helperReturnLocks 推断 helper 返回的锁节点 ID 列表。
 func helperReturnLocks(fd *ast.FuncDecl, p *pkgInfo, recv string) []string {
 	if fd.Body == nil {
 		return nil
@@ -484,6 +507,7 @@ func helperReturnLocks(fd *ast.FuncDecl, p *pkgInfo, recv string) []string {
 	return ids
 }
 
+// resolveHelperReturnExpr 将 return 表达式解析为锁节点 ID。
 func resolveHelperReturnExpr(expr ast.Expr, p *pkgInfo, recv string) string {
 	expr = unwrapParen(expr)
 	if u, ok := expr.(*ast.UnaryExpr); ok && u.Op == token.AND {
@@ -507,6 +531,7 @@ func resolveHelperReturnExpr(expr ast.Expr, p *pkgInfo, recv string) string {
 	return ""
 }
 
+// chooseHelperNode 从候选节点中按接收者优先选择 helper 返回锁节点。
 func chooseHelperNode(ids []string, recv string, p *pkgInfo) string {
 	if recv != "" {
 		for _, id := range ids {
@@ -525,6 +550,7 @@ func chooseHelperNode(ids []string, recv string, p *pkgInfo) string {
 	return sorted[0]
 }
 
+// analyzeFunctions 对包内全部函数声明执行锁图分析。
 func (p *pkgInfo) analyzeFunctions(c *collector) {
 	var decls []struct {
 		fi *fileInfo
@@ -583,6 +609,7 @@ func (p *pkgInfo) analyzeFunctions(c *collector) {
 	}
 }
 
+// unwrapParen 去除多层括号表达式。
 func unwrapParen(expr ast.Expr) ast.Expr {
 	for {
 		p, ok := expr.(*ast.ParenExpr)
@@ -593,6 +620,7 @@ func unwrapParen(expr ast.Expr) ast.Expr {
 	}
 }
 
+// mutexType 判断 AST 类型表达式是否表示受支持的锁类型。
 func mutexType(expr ast.Expr, imports map[string]string) (string, bool) {
 	if expr == nil {
 		return "", false
@@ -627,6 +655,7 @@ func mutexType(expr ast.Expr, imports map[string]string) (string, bool) {
 	return name, true
 }
 
+// baseTypeName 返回表达式的基础类型名（去除指针/选择器）。
 func baseTypeName(expr ast.Expr) string {
 	if expr == nil {
 		return ""
@@ -657,6 +686,7 @@ func baseTypeName(expr ast.Expr) string {
 	}
 }
 
+// rangeFieldType 返回 range 表达式 key/value 的类型名。
 func rangeFieldType(expr ast.Expr) (string, string) {
 	expr = unwrapParen(expr)
 	switch e := expr.(type) {
@@ -670,6 +700,7 @@ func rangeFieldType(expr ast.Expr) (string, string) {
 	return "", ""
 }
 
+// newState 创建空的锁持有状态。
 func newState() *state {
 	return &state{
 		held:    map[string]struct{}{},
@@ -679,6 +710,7 @@ func newState() *state {
 	}
 }
 
+// clone 深拷贝锁持有状态集合。
 func (s *state) clone() *state {
 	out := newState()
 	for k := range s.held {
@@ -696,6 +728,7 @@ func (s *state) clone() *state {
 	return out
 }
 
+// mergeStates 合并两个分支状态的 may-held 与 must-held 集合。
 func mergeStates(a, b *state) *state {
 	if a == nil {
 		return b
@@ -742,6 +775,7 @@ func mergeStates(a, b *state) *state {
 	return out
 }
 
+// mergeAll 合并多个分支状态。
 func mergeAll(states []*state) *state {
 	var out *state
 	for _, s := range states {
@@ -750,6 +784,7 @@ func mergeAll(states []*state) *state {
 	return out
 }
 
+// exprType 在本地类型环境中推断表达式的类型名。
 func (p *pkgInfo) exprType(expr ast.Expr, types map[string]string) string {
 	switch e := expr.(type) {
 	case *ast.Ident:
@@ -796,6 +831,7 @@ func (p *pkgInfo) exprType(expr ast.Expr, types map[string]string) string {
 	return ""
 }
 
+// rangeTypes 推断 range 表达式 key/value 的类型名。
 func (p *pkgInfo) rangeTypes(expr ast.Expr, types map[string]string) (string, string) {
 	expr = unwrapParen(expr)
 	if sel, ok := expr.(*ast.SelectorExpr); ok {
@@ -807,6 +843,7 @@ func (p *pkgInfo) rangeTypes(expr ast.Expr, types map[string]string) (string, st
 	return "", p.exprType(expr, types)
 }
 
+// resolveLockRef 将锁表达式解析为锁节点 ID 与解析失败原因。
 func (p *pkgInfo) resolveLockRef(expr ast.Expr, st *state) (string, string) {
 	expr = unwrapParen(expr)
 	switch e := expr.(type) {
@@ -851,6 +888,7 @@ func (p *pkgInfo) resolveLockRef(expr ast.Expr, st *state) (string, string) {
 	}
 }
 
+// resolveHelperCall 解析返回锁的 helper 调用目标。
 func (p *pkgInfo) resolveHelperCall(call *ast.CallExpr, st *state) (string, string) {
 	switch fun := unwrapParen(call.Fun).(type) {
 	case *ast.SelectorExpr:
@@ -876,6 +914,7 @@ func (p *pkgInfo) resolveHelperCall(call *ast.CallExpr, st *state) (string, stri
 	}
 }
 
+// funcAnalyzer 是单函数锁图分析器的运行状态。
 type funcAnalyzer struct {
 	p           *pkgInfo
 	c           *collector
@@ -885,6 +924,7 @@ type funcAnalyzer struct {
 	acquired    map[string]bool
 }
 
+// bindFieldList 将函数参数/接收者绑定到状态并注册锁节点。
 func (a *funcAnalyzer) bindFieldList(fl *ast.FieldList, st *state, allowMutex bool) {
 	for _, field := range fl.List {
 		mt, isLock := mutexType(field.Type, a.file.imports)
@@ -904,6 +944,7 @@ func (a *funcAnalyzer) bindFieldList(fl *ast.FieldList, st *state, allowMutex bo
 	}
 }
 
+// localNode 为局部锁变量创建/复用节点 ID。
 func (a *funcAnalyzer) localNode(name *ast.Ident, mt string) string {
 	id := joinID(a.p.prefix, a.label, "local", name.Name)
 	a.c.addNode(Node{
@@ -913,6 +954,7 @@ func (a *funcAnalyzer) localNode(name *ast.Ident, mt string) string {
 	return id
 }
 
+// addUnresolved 幂等记录未解析锁操作。
 func (a *funcAnalyzer) addUnresolved(pos token.Pos, action string, expr ast.Expr, reason string) {
 	if a.summaryOnly {
 		return
@@ -923,6 +965,7 @@ func (a *funcAnalyzer) addUnresolved(pos token.Pos, action string, expr ast.Expr
 	})
 }
 
+// acquire 为当前已持有锁集与新获取锁添加嵌套边。
 func (a *funcAnalyzer) acquire(st *state, node string, pos token.Pos) {
 	for held := range st.held {
 		a.c.addEdge(held, node, a.file.rel, a.label, lineAt(a.p.fset, pos))
@@ -934,6 +977,7 @@ func (a *funcAnalyzer) acquire(st *state, node string, pos token.Pos) {
 	st.must[node] = struct{}{}
 }
 
+// analyzeStmts 顺序分析语句列表并传递锁状态。
 func (a *funcAnalyzer) analyzeStmts(list []ast.Stmt, st *state) *state {
 	for _, stmt := range list {
 		st = a.analyzeStmt(stmt, st)
@@ -944,6 +988,7 @@ func (a *funcAnalyzer) analyzeStmts(list []ast.Stmt, st *state) *state {
 	return st
 }
 
+// analyzeStmt 按语句类型分派锁状态分析。
 func (a *funcAnalyzer) analyzeStmt(stmt ast.Stmt, st *state) *state {
 	switch s := stmt.(type) {
 	case *ast.BlockStmt:
@@ -995,6 +1040,7 @@ func (a *funcAnalyzer) analyzeStmt(stmt ast.Stmt, st *state) *state {
 	}
 }
 
+// analyzeExpr 分析表达式中的函数调用与锁操作副作用。
 func (a *funcAnalyzer) analyzeExpr(expr ast.Expr, st *state) *state {
 	if expr == nil || st == nil {
 		return st
@@ -1047,6 +1093,7 @@ func (a *funcAnalyzer) analyzeExpr(expr ast.Expr, st *state) *state {
 	return st
 }
 
+// analyzeCall 分析函数调用并更新锁状态。
 func (a *funcAnalyzer) analyzeCall(call *ast.CallExpr, st *state) *state {
 	if sel, ok := unwrapParen(call.Fun).(*ast.SelectorExpr); ok {
 		if action, isLock := lockMethodAction(sel.Sel.Name); isLock {
@@ -1076,6 +1123,7 @@ var builtinTypes = map[string]bool{
 	"uintptr": true,
 }
 
+// unwrapCallTarget 剥离括号并解析调用目标表达式。
 func unwrapCallTarget(expr ast.Expr) ast.Expr {
 	expr = unwrapParen(expr)
 	switch e := expr.(type) {
@@ -1087,6 +1135,7 @@ func unwrapCallTarget(expr ast.Expr) ast.Expr {
 	return expr
 }
 
+// propagateCall 将 helper 调用对锁状态的获取/释放传播到当前状态。
 func (a *funcAnalyzer) propagateCall(call *ast.CallExpr, st *state) {
 	if st == nil {
 		return
@@ -1146,6 +1195,7 @@ func (a *funcAnalyzer) propagateCall(call *ast.CallExpr, st *state) {
 	}
 }
 
+// lockMethodAction 将锁方法名映射为 acquire/release/unlock 动作。
 func lockMethodAction(name string) (string, bool) {
 	switch name {
 	case "Lock", "RLock", "TryLock", "TryRLock":
@@ -1156,6 +1206,7 @@ func lockMethodAction(name string) (string, bool) {
 	return "", false
 }
 
+// applyLockCall 将锁方法调用应用到状态并记录节点/边。
 func (a *funcAnalyzer) applyLockCall(call *ast.CallExpr, sel *ast.SelectorExpr, action string, st *state) *state {
 	node, reason := a.p.resolveLockRef(sel.X, st)
 	if node == "" {
@@ -1171,6 +1222,7 @@ func (a *funcAnalyzer) applyLockCall(call *ast.CallExpr, sel *ast.SelectorExpr, 
 	return st
 }
 
+// analyzeAssign 分析赋值右侧表达式并更新变量类型与锁状态。
 func (a *funcAnalyzer) analyzeAssign(s *ast.AssignStmt, st *state) *state {
 	for _, rhs := range s.Rhs {
 		st = a.analyzeExpr(rhs, st)
@@ -1205,6 +1257,7 @@ func (a *funcAnalyzer) analyzeAssign(s *ast.AssignStmt, st *state) *state {
 	return st
 }
 
+// analyzeDecl 分析 var 声明并注册局部锁变量。
 func (a *funcAnalyzer) analyzeDecl(s *ast.DeclStmt, st *state) *state {
 	gd, ok := s.Decl.(*ast.GenDecl)
 	if !ok || gd.Tok != token.VAR {
@@ -1244,6 +1297,7 @@ func (a *funcAnalyzer) analyzeDecl(s *ast.DeclStmt, st *state) *state {
 	return st
 }
 
+// analyzeIf 分析 if 语句各分支并合并锁状态。
 func (a *funcAnalyzer) analyzeIf(s *ast.IfStmt, st *state) *state {
 	if s.Init != nil {
 		st = a.analyzeStmt(s.Init, st)
@@ -1260,6 +1314,7 @@ func (a *funcAnalyzer) analyzeIf(s *ast.IfStmt, st *state) *state {
 	return mergeStates(thenState, elseState)
 }
 
+// tryLockCall 识别 TryLock 条件表达式及是否取反。
 func tryLockCall(cond ast.Expr) (ast.Expr, *ast.CallExpr, bool, bool) {
 	expr := unwrapParen(cond)
 	negated := false
@@ -1278,6 +1333,7 @@ func tryLockCall(cond ast.Expr) (ast.Expr, *ast.CallExpr, bool, bool) {
 	return sel.X, call, negated, true
 }
 
+// analyzeTryLockIf 分析 TryLock 条件 if 分支的锁获取与释放。
 func (a *funcAnalyzer) analyzeTryLockIf(s *ast.IfStmt, recv ast.Expr, call *ast.CallExpr, negated bool, st *state) *state {
 	st = a.analyzeExpr(recv, st)
 	succ := st.clone()
@@ -1306,6 +1362,7 @@ func (a *funcAnalyzer) analyzeTryLockIf(s *ast.IfStmt, recv ast.Expr, call *ast.
 	return mergeStates(thenState, elseState)
 }
 
+// analyzeFor 分析 for 循环并合并循环体锁状态。
 func (a *funcAnalyzer) analyzeFor(s *ast.ForStmt, st *state) *state {
 	if s.Init != nil {
 		st = a.analyzeStmt(s.Init, st)
@@ -1321,6 +1378,7 @@ func (a *funcAnalyzer) analyzeFor(s *ast.ForStmt, st *state) *state {
 	return mergeStates(pre, body)
 }
 
+// analyzeRange 分析 range 循环并推断迭代变量类型。
 func (a *funcAnalyzer) analyzeRange(s *ast.RangeStmt, st *state) *state {
 	st = a.analyzeExpr(s.X, st)
 	keyType, valType := a.p.rangeTypes(s.X, st.types)
@@ -1339,6 +1397,7 @@ func (a *funcAnalyzer) analyzeRange(s *ast.RangeStmt, st *state) *state {
 	return mergeStates(pre, body)
 }
 
+// analyzeSwitch 分析 switch 各分支并合并锁状态。
 func (a *funcAnalyzer) analyzeSwitch(s *ast.SwitchStmt, st *state) *state {
 	if s.Init != nil {
 		st = a.analyzeStmt(s.Init, st)
@@ -1367,6 +1426,7 @@ func (a *funcAnalyzer) analyzeSwitch(s *ast.SwitchStmt, st *state) *state {
 	return mergeAll(results)
 }
 
+// analyzeTypeSwitch 分析 type switch 各分支并合并锁状态。
 func (a *funcAnalyzer) analyzeTypeSwitch(s *ast.TypeSwitchStmt, st *state) *state {
 	if s.Init != nil {
 		st = a.analyzeStmt(s.Init, st)
@@ -1392,6 +1452,7 @@ func (a *funcAnalyzer) analyzeTypeSwitch(s *ast.TypeSwitchStmt, st *state) *stat
 	return mergeAll(results)
 }
 
+// analyzeSelect 分析 select 各 case 分支并合并锁状态。
 func (a *funcAnalyzer) analyzeSelect(s *ast.SelectStmt, st *state) *state {
 	base := st.clone()
 	var results []*state
@@ -1410,6 +1471,7 @@ func (a *funcAnalyzer) analyzeSelect(s *ast.SelectStmt, st *state) *state {
 	return mergeAll(results)
 }
 
+// analyzeDefer 分析 defer 调用中的解锁/加锁副作用。
 func (a *funcAnalyzer) analyzeDefer(s *ast.DeferStmt, st *state) *state {
 	if sel, ok := unwrapParen(s.Call.Fun).(*ast.SelectorExpr); ok {
 		if action, isLock := lockMethodAction(sel.Sel.Name); isLock {
@@ -1423,6 +1485,7 @@ func (a *funcAnalyzer) analyzeDefer(s *ast.DeferStmt, st *state) *state {
 	return a.analyzeExpr(s.Call, st)
 }
 
+// analyzeGo 分析 go 语句中的锁操作（新 goroutine 独立状态）。
 func (a *funcAnalyzer) analyzeGo(s *ast.GoStmt, st *state) *state {
 	if sel, ok := unwrapParen(s.Call.Fun).(*ast.SelectorExpr); ok {
 		if action, isLock := lockMethodAction(sel.Sel.Name); isLock {
@@ -1440,6 +1503,7 @@ func (a *funcAnalyzer) analyzeGo(s *ast.GoStmt, st *state) *state {
 	return st
 }
 
+// analyzeFuncLit 以继承的 may-held 状态分析函数字面量。
 func (a *funcAnalyzer) analyzeFuncLit(lit *ast.FuncLit, parent *state) {
 	st := newState()
 	for k := range parent.held {
@@ -1464,12 +1528,14 @@ func (a *funcAnalyzer) analyzeFuncLit(lit *ast.FuncLit, parent *state) {
 	child.analyzeStmts(lit.Body.List, st)
 }
 
+// exprString 将 AST 表达式格式化为源码文本。
 func exprString(fset *token.FileSet, expr ast.Expr) string {
 	var buf bytes.Buffer
 	_ = printer.Fprint(&buf, fset, expr)
 	return buf.String()
 }
 
+// addNode 幂等向锁图添加节点。
 func (c *collector) addNode(n Node) {
 	if _, exists := c.nodes[n.ID]; exists {
 		return
@@ -1477,6 +1543,7 @@ func (c *collector) addNode(n Node) {
 	c.nodes[n.ID] = n
 }
 
+// addEdge 幂等向锁图添加嵌套锁边。
 func (c *collector) addEdge(from, to, file, function string, line int) {
 	if from == "" || to == "" || from == to {
 		return
@@ -1488,6 +1555,7 @@ func (c *collector) addEdge(from, to, file, function string, line int) {
 	c.edges[key] = Edge{From: from, To: to, File: file, Line: line, Function: function}
 }
 
+// addUnresolved 幂等记录未解析锁操作。
 func (c *collector) addUnresolved(u Unresolved) {
 	key := strings.Join([]string{u.File, u.Function, u.Action, u.Expr, u.Reason}, "\x00")
 	if _, exists := c.unresolved[key]; exists {
@@ -1496,6 +1564,7 @@ func (c *collector) addUnresolved(u Unresolved) {
 	c.unresolved[key] = u
 }
 
+// graph 将收集结果排序并构建最终锁图。
 func (c *collector) graph() *Graph {
 	nodes := make([]Node, 0, len(c.nodes))
 	for _, n := range c.nodes {

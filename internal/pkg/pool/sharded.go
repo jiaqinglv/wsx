@@ -16,13 +16,20 @@ var ErrInvalidShards = errors.New("pool: shards must be a power of two in [1, 64
 
 // ShardedStats 是 ShardedPool 的聚合指标快照（各 shard Stats 之和/聚合，非跨 shard 原子一致快照）。
 type ShardedStats struct {
-	Shards         int    `json:"shards"`
-	Cap            int    `json:"cap"` // 各分片容量之和；任一分片无界（<0）时为 -1
-	Active         int    `json:"active"`
-	Waiting        int    `json:"waiting"`
-	RetryWaiting   int    `json:"retry_waiting"`
-	Running        int    `json:"running"`
-	OverloadRetry  uint64 `json:"overload_retry"`
+	// Shards 分片数。
+	Shards int `json:"shards"`
+	Cap    int `json:"cap"` // 各分片容量之和；任一分片无界（<0）时为 -1
+	// Active 已获得准入名额的任务数。
+	Active int `json:"active"`
+	// Waiting 等待准入名额的调用方数量。
+	Waiting int `json:"waiting"`
+	// RetryWaiting 准入后因底层过载等待重试的调用方数量。
+	RetryWaiting int `json:"retry_waiting"`
+	// Running 底层 ants worker 数。
+	Running int `json:"running"`
+	// OverloadRetry 准入后过载重试累计次数。
+	OverloadRetry uint64 `json:"overload_retry"`
+	// OverloadReject 因过载被拒绝的累计提交次数。
 	OverloadReject uint64 `json:"overload_reject"`
 	Release        uint64 `json:"release"` // ShardedPool 关闭类 API 调用累计
 	Closed         bool   `json:"closed"`  // 所有分片均已关闭
@@ -62,6 +69,7 @@ type ShardedPool struct {
 	selfCallDetected atomic.Uint64
 }
 
+// newShardedPoolWithDeps 按分片数与依赖创建 ShardedPool。
 func newShardedPoolWithDeps(opts Options, shards int, deps poolDeps) (*ShardedPool, error) {
 	if shards < 1 || shards > maxShardedPoolShards || shards&(shards-1) != 0 {
 		return nil, ErrInvalidShards
@@ -97,6 +105,7 @@ func (p *ShardedPool) ShardCount() int {
 	return len(p.shards)
 }
 
+// shardForNext 以轮询方式选择下一个分片。
 func (p *ShardedPool) shardForNext() *Pool {
 	idx := (p.next.Add(1) - 1) & uint64(len(p.shards)-1)
 	return p.shards[idx]
@@ -145,18 +154,21 @@ func (p *ShardedPool) TuneContext(ctx context.Context, size int) error {
 	return nil
 }
 
+// closeAllAdmission 关闭所有分片的准入。
 func (p *ShardedPool) closeAllAdmission() {
 	for _, sh := range p.shards {
 		sh.closeAdmission()
 	}
 }
 
+// releaseShards 释放所有分片底层 ants 池。
 func (p *ShardedPool) releaseShards() {
 	for _, sh := range p.shards {
 		sh.pool.Release()
 	}
 }
 
+// anyActive 报告任一分片是否仍有活跃任务。
 func (p *ShardedPool) anyActive() bool {
 	for _, sh := range p.shards {
 		sh.lock()
@@ -169,6 +181,7 @@ func (p *ShardedPool) anyActive() bool {
 	return false
 }
 
+// recordSelfCall 在开启扩展指标时累计自调用检测次数。
 func (p *ShardedPool) recordSelfCall() {
 	if p.extendedMetrics {
 		p.selfCallDetected.Add(1)

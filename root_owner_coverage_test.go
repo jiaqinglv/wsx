@@ -73,9 +73,7 @@ func TestRootAsyncOwnerCoverage(t *testing.T) {
 	hEmpty.handleJobSpacePanic(sp, errors.New("x"))
 	taskNilValue, _ := hEmpty.hub.SubmitWithValue(sp, 1, nil)
 	hEmpty.handleJobSpacePanic(sp, errors.New("x"))
-	if !taskNilValue.Started() {
-		// not started yet -> skip branch
-	}
+	_ = taskNilValue.Started() // not started yet -> 跳过对应分支
 	hEmpty.hub.Close()
 
 	// submitSpaceBroadcast h.hub nil 分支：配置启用但已有空 hub。

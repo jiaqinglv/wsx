@@ -347,7 +347,7 @@ func TestRound8BroadcastSkipPriorityAndRecheckCallback(t *testing.T) {
 			_ = c.ExitSpace(sp.GetName())
 			_ = sp.Join(c)
 		}, false, false, 2},
-		{"delete", func(sp *Space, c *Client) { sp.markDeleted() }, true, false, 1},
+		{"delete", func(sp *Space, _ *Client) { sp.markDeleted() }, true, false, 1},
 		{"close", func(_ *Space, c *Client) { supportSetStatus(c, CLOSED) }, false, false, 1},
 		{"async-close", func(_ *Space, c *Client) { c.asyncCloseStarted.Store(true) }, false, false, 1},
 	}

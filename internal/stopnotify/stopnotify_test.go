@@ -49,12 +49,12 @@ func TestNormalize(t *testing.T) {
 }
 
 func TestWaitForSlot(t *testing.T) {
-	if err := WaitForSlot(make(chan struct{}), nil, time.Now().Add(-time.Second)); !errors.Is(err, ErrSlotWaitTimeout) {
+	if err := WaitForSlot(nil, make(chan struct{}), time.Now().Add(-time.Second)); !errors.Is(err, ErrSlotWaitTimeout) {
 		t.Fatalf("expired no ctx err=%v", err)
 	}
 	canceled, cancel := context.WithCancel(context.Background())
 	cancel()
-	if err := WaitForSlot(make(chan struct{}), canceled, time.Now().Add(-time.Second)); !errors.Is(err, context.Canceled) {
+	if err := WaitForSlot(canceled, make(chan struct{}), time.Now().Add(-time.Second)); !errors.Is(err, context.Canceled) {
 		t.Fatalf("expired canceled err=%v", err)
 	}
 	wake := make(chan struct{})
@@ -64,20 +64,20 @@ func TestWaitForSlot(t *testing.T) {
 		<-entered
 		close(wake)
 	}()
-	if err := WaitForSlot(wake, ctx, time.Now().Add(time.Second)); err != nil {
+	if err := WaitForSlot(ctx, wake, time.Now().Add(time.Second)); err != nil {
 		t.Fatalf("wake err=%v", err)
 	}
-	if err := WaitForSlot(make(chan struct{}), canceled, time.Time{}); !errors.Is(err, context.Canceled) {
+	if err := WaitForSlot(canceled, make(chan struct{}), time.Time{}); !errors.Is(err, context.Canceled) {
 		t.Fatalf("ctx no deadline err=%v", err)
 	}
-	if err := WaitForSlot(make(chan struct{}), nil, time.Now().Add(5*time.Millisecond)); !errors.Is(err, ErrSlotWaitTimeout) {
+	if err := WaitForSlot(nil, make(chan struct{}), time.Now().Add(5*time.Millisecond)); !errors.Is(err, ErrSlotWaitTimeout) {
 		t.Fatalf("timer nil ctx err=%v", err)
 	}
-	if err := WaitForSlot(make(chan struct{}), context.Background(), time.Now().Add(5*time.Millisecond)); !errors.Is(err, ErrSlotWaitTimeout) {
+	if err := WaitForSlot(context.Background(), make(chan struct{}), time.Now().Add(5*time.Millisecond)); !errors.Is(err, ErrSlotWaitTimeout) {
 		t.Fatalf("timer background ctx err=%v", err)
 	}
 	custom := testCtx{deadline: time.Now().Add(-time.Second), hasDL: true, done: make(chan struct{}), err: context.Canceled}
-	if err := WaitForSlot(make(chan struct{}), custom, time.Now().Add(10*time.Millisecond)); !errors.Is(err, context.Canceled) {
+	if err := WaitForSlot(custom, make(chan struct{}), time.Now().Add(10*time.Millisecond)); !errors.Is(err, context.Canceled) {
 		t.Fatalf("timer expired ctx err=%v", err)
 	}
 }

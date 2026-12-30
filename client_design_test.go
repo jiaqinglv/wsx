@@ -162,7 +162,7 @@ func TestClientDesignWriteFailureAndAsyncClose(t *testing.T) {
 	fbErr := make(chan EventError, 1)
 	fallback := &Client{conn: fbCC, rwMutex: new(sync.RWMutex), sendMutex: new(sync.Mutex), closedCh: make(chan struct{}), closeDone: make(chan struct{}), writeTimeout: time.Second, connState: testClientConnState(CONNECTED, false, (fbCC != nil), "")}
 	testDisableSendQueue(fallback)
-	fallback.OnError = func(et EventError, err error) { fbErr <- et }
+	fallback.OnError = func(et EventError, _ error) { fbErr <- et }
 	_ = fbCC.Close()
 	if err := fallback.enqueue(websocket.BinaryMessage, []byte("x"), true); err == nil {
 		t.Fatal("fallback write on closed conn should error")
@@ -688,7 +688,7 @@ func TestClientDesignControlFramesAndAuth(t *testing.T) {
 	pc.SetAuth(true)
 	pc.OnPing = func(*[]byte) error { return errors.New("custom ping error") }
 	pingErrCh := make(chan EventError, 1)
-	pc.OnError = func(et EventError, err error) { pingErrCh <- et }
+	pc.OnError = func(et EventError, _ error) { pingErrCh <- et }
 	pong2 := make(chan string, 1)
 	psc.SetPongHandler(func(appData string) error {
 		pong2 <- appData
@@ -753,7 +753,7 @@ func TestClientDesignControlFramesAndAuth(t *testing.T) {
 	rc := covNewClient(43, rcc, covServer())
 	rc.OnPing = nil
 	rerr := make(chan EventError, 1)
-	rc.OnError = func(et EventError, err error) { rerr <- et }
+	rc.OnError = func(et EventError, _ error) { rerr <- et }
 	rc.rwMutex.Lock()
 	testSetClientConn(rc, nil)
 	rc.rwMutex.Unlock()
@@ -779,7 +779,7 @@ func TestClientDesignControlFramesAndAuth(t *testing.T) {
 	tc := covNewClient(44, tcc, covServer())
 	tc.OnPong = func(*[]byte) error { return errors.New("pong cb") }
 	terr := make(chan EventError, 1)
-	tc.OnError = func(et EventError, err error) { terr <- et }
+	tc.OnError = func(et EventError, _ error) { terr <- et }
 	tbefore := tc.GetHeartbeatTime()
 	if err := tsc.WriteControl(websocket.PongMessage, []byte("po"), time.Now().Add(time.Second)); err != nil {
 		t.Fatal(err)
@@ -859,7 +859,7 @@ func TestClientDesignAuthBranches(t *testing.T) {
 	esrv.OnAuth = func(*Client, *[]byte) error { return errors.New("auth failed") }
 	ec := covNewClient(51, ecc, esrv)
 	var es EventError
-	ec.OnError = func(et EventError, err error) { es = et }
+	ec.OnError = func(et EventError, _ error) { es = et }
 	if ec.handleMessageWithScope(websocket.BinaryMessage, covFrame(AUTH, []byte("a")), ecc, nil) {
 		t.Fatal("AUTH error should stop reading")
 	}

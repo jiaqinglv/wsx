@@ -20,12 +20,14 @@ const (
 	protocolModeAuto
 )
 
+// connProtocolState 是连接协议锁定后的编解码器与心跳帧缓存。
 type connProtocolState struct {
 	codec   protocol.Codec
 	version protocol.CodecVersion
 	locked  bool
 }
 
+// connProtocol 管理服务端连接级协议协商、锁定与帧编解码。
 type connProtocol struct {
 	mode      uint8
 	mapLegacy bool
@@ -35,6 +37,7 @@ type connProtocol struct {
 
 var autoUnlockedProtocolState = &connProtocolState{}
 
+// normalizeProtocolMode 将协议版本配置归一为内部模式常量。
 func normalizeProtocolMode(version string) uint8 {
 	switch version {
 	case "v1":
@@ -47,6 +50,7 @@ func normalizeProtocolMode(version string) uint8 {
 	}
 }
 
+// newConnProtocol 按版本配置创建服务端协议状态机。
 func newConnProtocol(version string, mapLegacy bool) *connProtocol {
 	p := &connProtocol{mode: normalizeProtocolMode(version), mapLegacy: mapLegacy}
 	switch p.mode {
@@ -66,6 +70,7 @@ var defaultV1ConnProtocol = newConnProtocol("v1", false)
 // defaultConnProtocol 为 nil 客户端使用的共享默认协议状态（默认版本 v2）。
 var defaultConnProtocol = newConnProtocol("v2", false)
 
+// connProtocolForConfig 从服务端配置创建协议状态机。
 func connProtocolForConfig(cfg *WSConfig) *connProtocol {
 	version := ""
 	mapLegacy := false
@@ -111,10 +116,12 @@ func (p *connProtocol) lockedState() *connProtocolState {
 	return st
 }
 
+// outboundVersion 返回当前出站协议版本。
 func (p *connProtocol) outboundVersion() protocol.CodecVersion {
 	return p.lockedState().version
 }
 
+// encodeFrame 使用当前锁定协议编码出站帧。
 func (p *connProtocol) encodeFrame(t ClientMessageType, payload []byte) ([]byte, error) {
 	return p.lockedState().codec.EncodeFrame(t, payload)
 }
@@ -132,6 +139,7 @@ func (p *connProtocol) encodeJSONFrame(t ClientMessageType, data any) ([]byte, e
 	return protocol.SealFrame(buf, protocol.MaxFrameHeaderSize, st.codec, t)
 }
 
+// protocolVersionMismatch 构造版本不匹配错误。
 func protocolVersionMismatch(locked, got protocol.CodecVersion) error {
 	return fmt.Errorf("%w: connection locked to protocol %s, frame is %s", ErrInvalidMessage, locked, got)
 }
@@ -160,23 +168,24 @@ func (p *connProtocol) validateOutboundFrame(frame []byte) error {
 	return nil
 }
 
-func decodeWithCodec(codec protocol.Codec, frame []byte, max int64, mapLegacy bool) (ClientMessageType, []byte, error) {
+// decodeWithCodec 按指定编解码器解码一帧并校验大小。
+func decodeWithCodec(codec protocol.Codec, frame []byte, maxSize int64, mapLegacy bool) (ClientMessageType, []byte, error) {
 	headerSize := int64(codec.FrameHeaderSize())
 	if int64(len(frame)) < headerSize {
 		return 0, nil, fmt.Errorf("%w: message shorter than %d-byte header", ErrInvalidMessage, headerSize)
 	}
-	if max < 0 {
+	if maxSize < 0 {
 		return 0, nil, fmt.Errorf("%w: max frame limit must not be negative", ErrInvalidMessage)
 	}
-	if max > 0 && max < headerSize {
-		return 0, nil, fmt.Errorf("%w: %w: max frame limit %d is smaller than %d-byte header", ErrInvalidMessage, ErrMessageTooLarge, max, headerSize)
+	if maxSize > 0 && maxSize < headerSize {
+		return 0, nil, fmt.Errorf("%w: %w: max frame limit %d is smaller than %d-byte header", ErrInvalidMessage, ErrMessageTooLarge, maxSize, headerSize)
 	}
 	msgType, payload, err := codec.DecodeFrame(frame)
 	if err != nil {
 		return 0, nil, err
 	}
-	if max > 0 && int64(len(frame)) > max {
-		return 0, nil, fmt.Errorf("%w: frame size %d exceeds limit %d", ErrMessageTooLarge, len(frame), max)
+	if maxSize > 0 && int64(len(frame)) > maxSize {
+		return 0, nil, fmt.Errorf("%w: frame size %d exceeds limit %d", ErrMessageTooLarge, len(frame), maxSize)
 	}
 	if mapLegacy && msgType == LegacySYSMessage {
 		msgType = SYS_MESSAGE
@@ -198,9 +207,9 @@ func (p *connProtocol) lockAutoInbound(detected protocol.Codec) {
 // protocolErr 表示协议级错误（显式 v1 之外的所有嗅探/版本混用/解码失败），
 // 调用方按畸形帧策略处理；显式 v1 解码错误保持既有立即关闭语义。
 // auto 模式仅在首帧解码成功后锁定版本，非法首帧不污染连接版本状态。
-func (p *connProtocol) decodeInbound(frame []byte, max int64) (ClientMessageType, []byte, bool, error) {
+func (p *connProtocol) decodeInbound(frame []byte, maxSize int64) (ClientMessageType, []byte, bool, error) {
 	if p.mode == protocolModeV1 {
-		typ, payload, err := decodeWithCodec(p.state.Load().codec, frame, max, p.mapLegacy)
+		typ, payload, err := decodeWithCodec(p.state.Load().codec, frame, maxSize, p.mapLegacy)
 		return typ, payload, false, err
 	}
 	if p.mode == protocolModeAuto {
@@ -210,7 +219,7 @@ func (p *connProtocol) decodeInbound(frame []byte, max int64) (ClientMessageType
 			return 0, nil, true, err
 		}
 		if !st.locked {
-			typ, payload, derr := decodeWithCodec(detected, frame, max, p.mapLegacy && detected.Version() == protocol.CodecVersionV1)
+			typ, payload, derr := decodeWithCodec(detected, frame, maxSize, p.mapLegacy && detected.Version() == protocol.CodecVersionV1)
 			if derr != nil {
 				return 0, nil, true, derr
 			}
@@ -224,14 +233,14 @@ func (p *connProtocol) decodeInbound(frame []byte, max int64) (ClientMessageType
 		if detected.Version() != st.version {
 			return 0, nil, true, protocolVersionMismatch(st.version, detected.Version())
 		}
-		typ, payload, err := decodeWithCodec(st.codec, frame, max, p.mapLegacy && st.version == protocol.CodecVersionV1)
+		typ, payload, err := decodeWithCodec(st.codec, frame, maxSize, p.mapLegacy && st.version == protocol.CodecVersionV1)
 		if err != nil {
 			return 0, nil, true, err
 		}
 		return typ, payload, false, nil
 	}
 	st := p.state.Load()
-	typ, payload, err := decodeWithCodec(st.codec, frame, max, false)
+	typ, payload, err := decodeWithCodec(st.codec, frame, maxSize, false)
 	if err != nil {
 		if detected, derr := protocol.DetectCodec(frame); derr == nil && detected.Version() != st.version {
 			return 0, nil, true, protocolVersionMismatch(st.version, detected.Version())

@@ -15,9 +15,12 @@ type Execute[E any] func(handler func(E, error), event E, err error)
 // ReportTask 是一次待串行执行的错误上报任务；Done 在回调执行完成后关闭，
 // 或被调用方在队列满淘汰时关闭。
 type ReportTask[E any] struct {
+	// Event 上报事件。
 	Event E
-	Err   error
-	Done  chan struct{}
+	// Err 上报错误。
+	Err error
+	// Done 回调执行完成或队列淘汰时关闭的通知 channel。
+	Done chan struct{}
 
 	handler  func(E, error)
 	critical bool

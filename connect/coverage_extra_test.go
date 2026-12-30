@@ -72,7 +72,7 @@ func TestCoverageAsyncSendRemainingBranches(t *testing.T) {
 	qw.mu.Lock()
 	qw.appendWaiterLocked(w)
 	qw.mu.Unlock()
-	if err := qw.waitForGrant(w, w.done, coverageDoneNilErrCtx{}); err == nil || err.Error() != "ctx error" {
+	if err := qw.waitForGrant(coverageDoneNilErrCtx{}, w, w.done); err == nil || err.Error() != "ctx error" {
 		t.Fatalf("waitForGrant timer ctx err=%v", err)
 	}
 

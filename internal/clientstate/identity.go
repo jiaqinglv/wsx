@@ -9,15 +9,24 @@ import (
 // IdentityFields 是客户端不可变身份字段的值快照集合。
 // 不包含 *Client/*Server/*websocket.Conn/配置指针等根包依赖。
 type IdentityFields struct {
-	ID             int64
-	Type           protocol.ClientType
-	Path           string
-	RemoteAddr     string
+	// ID 客户端唯一 ID。
+	ID int64
+	// Type 客户端类型。
+	Type protocol.ClientType
+	// Path 连接路由路径。
+	Path string
+	// RemoteAddr 规范化后的远端地址。
+	RemoteAddr string
+	// RealRemoteAddr 原始真实对端地址。
 	RealRemoteAddr string
-	ConnectTime    time.Time
-	TraceID        string
-	SpanID         string
-	TraceFlags     byte
+	// ConnectTime 连接建立时间。
+	ConnectTime time.Time
+	// TraceID 链路追踪 Trace ID。
+	TraceID string
+	// SpanID 链路追踪 Span ID。
+	SpanID string
+	// TraceFlags 链路追踪标志位。
+	TraceFlags byte
 }
 
 // Identity 是客户端不可变身份的纯只读容器：构造后字段不可修改，

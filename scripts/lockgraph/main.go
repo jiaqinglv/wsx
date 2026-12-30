@@ -25,6 +25,7 @@ import (
 	"github.com/jiaqinglv/wsx/internal/lockgraph"
 )
 
+// main 是锁图扫描/检查命令行入口。
 func main() {
 	check := flag.Bool("check", false, "校验基线而不是生成")
 	root := flag.String("root", ".", "仓库根目录")

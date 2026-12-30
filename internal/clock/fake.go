@@ -29,6 +29,7 @@ var (
 	_ Ticker = (*fakeTicker)(nil)
 )
 
+// taskKind 标识假时钟任务类型（定时器/周期 ticker）。
 type taskKind uint8
 
 const (
@@ -37,6 +38,7 @@ const (
 	taskAfterFunc
 )
 
+// fakeTask 是假时钟调度队列中的任务。
 type fakeTask struct {
 	clock    *Fake
 	deadline time.Time
@@ -111,6 +113,7 @@ func (f *Fake) AfterFunc(d time.Duration, fn func()) StopFunc {
 	}
 }
 
+// addTaskLocked 在锁内注册新假时钟任务。
 func (f *Fake) addTaskLocked(kind taskKind, d, interval time.Duration, fn func()) *fakeTask {
 	if f.tasks == nil {
 		f.tasks = make(map[*fakeTask]struct{})
@@ -183,6 +186,7 @@ func (f *Fake) Advance(d time.Duration) {
 	}
 }
 
+// nextDueLocked 返回目标时间前最早到期的任务。
 func (f *Fake) nextDueLocked(target time.Time) *fakeTask {
 	var next *fakeTask
 	for task := range f.tasks {
@@ -197,6 +201,7 @@ func (f *Fake) nextDueLocked(target time.Time) *fakeTask {
 	return next
 }
 
+// deliver 非阻塞投递时间事件，丢弃过期旧值。
 func deliver(ch chan time.Time, at time.Time) {
 	select {
 	case <-ch:
@@ -205,6 +210,7 @@ func deliver(ch chan time.Time, at time.Time) {
 	ch <- at
 }
 
+// fakeTimer 是假时钟 Timer 实例。
 type fakeTimer struct {
 	task *fakeTask
 }
@@ -237,6 +243,7 @@ func (t *fakeTimer) Reset(d time.Duration) bool {
 	return active
 }
 
+// fakeTicker 是假时钟 Ticker 实例。
 type fakeTicker struct {
 	task *fakeTask
 }

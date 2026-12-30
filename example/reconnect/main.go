@@ -1,3 +1,4 @@
+// Command reconnect 演示自动重连客户端与状态回调。
 package main
 
 import (
@@ -17,6 +18,7 @@ import (
 
 var exitFunc = os.Exit
 
+// reconnectClient 封装示例使用的重连客户端。
 type reconnectClient interface {
 	On(eventName string, event ws.ClientEvent)
 	SetOnBinaryMessage(handler func(messageType uint32, client *connect.ClientConnect, message *[]byte) error)
@@ -26,10 +28,12 @@ type reconnectClient interface {
 	Close() error
 }
 
+// reconnectHandlers 实现重连示例回调。
 type reconnectHandlers struct {
 	logger *slog.Logger
 }
 
+// onNews 处理 news 事件。
 func (h *reconnectHandlers) onNews(data *[]byte) error {
 	if data != nil {
 		h.logger.Info("收到事件", "data", string(*data))
@@ -37,28 +41,34 @@ func (h *reconnectHandlers) onNews(data *[]byte) error {
 	return nil
 }
 
+// onBinary 处理二进制消息。
 func (h *reconnectHandlers) onBinary(messageType uint32, c *connect.ClientConnect, _ *[]byte) error {
 	h.logger.Info("收到二进制消息", "type", messageType, "client_id", c.GetID())
 	return nil
 }
 
+// onError 记录错误事件。
 func (h *reconnectHandlers) onError(event ws.EventError, err error) {
 	h.logger.Error("客户端错误", "event", event, "error", err)
 }
 
+// onReconnected 记录重连成功。
 func (h *reconnectHandlers) onReconnected(attempt int) {
 	h.logger.Info("重连成功", "attempt", attempt)
 }
 
+// onReconnectFailed 记录重连失败。
 func (h *reconnectHandlers) onReconnectFailed(attempt int, err error) {
 	h.logger.Error("重连失败", "attempt", attempt, "error", err)
 }
 
+// reconnectDeps 汇总重连示例的可注入依赖。
 type reconnectDeps struct {
 	marshal   func(any) ([]byte, error)
 	newClient func(context.Context, connect.ReconnectConfig) (reconnectClient, error)
 }
 
+// defaultReconnectDeps 返回默认依赖集合。
 func defaultReconnectDeps() reconnectDeps {
 	return reconnectDeps{
 		marshal: json.Marshal,
@@ -68,6 +78,7 @@ func defaultReconnectDeps() reconnectDeps {
 	}
 }
 
+// main 启动重连示例。
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
@@ -76,10 +87,12 @@ func main() {
 	}
 }
 
+// run 按默认依赖运行示例。
 func run(ctx context.Context, args []string) int {
 	return runWithDeps(ctx, args, defaultReconnectDeps())
 }
 
+// runWithDeps 以指定依赖运行示例。
 func runWithDeps(ctx context.Context, args []string, deps reconnectDeps) int {
 	fs := flag.NewFlagSet("reconnect", flag.ContinueOnError)
 	url := fs.String("url", "ws://127.0.0.1:8080/", "WebSocket 服务地址")

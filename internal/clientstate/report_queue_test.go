@@ -61,7 +61,7 @@ func TestReportQueueFIFOAndExecute(t *testing.T) {
 	q := NewReportQueue[int](4, execute)
 	tasks := make([]*ReportTask[int], 0, 3)
 	for i := 0; i < 3; i++ {
-		handler := func(event int, err error) {
+		handler := func(_ int, err error) {
 			if err != nil {
 				t.Errorf("unexpected err %v", err)
 			}
@@ -157,7 +157,7 @@ func TestReportQueueLimitDropAndCriticalEvict(t *testing.T) {
 func TestReportQueueStopDrainAndRestart(t *testing.T) {
 	var mu sync.Mutex
 	var calls []int
-	handler := func(event int, err error) {
+	handler := func(event int, _ error) {
 		mu.Lock()
 		calls = append(calls, event)
 		mu.Unlock()

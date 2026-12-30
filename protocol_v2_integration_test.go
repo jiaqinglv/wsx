@@ -111,7 +111,7 @@ func TestRootV1GoldenAndLegacyType7(t *testing.T) {
 	c.SetAuth(true)
 	var binType ClientMessageType
 	var binPayload []byte
-	srv.OnBinaryMessage = func(messageType uint32, client *Client, message *[]byte) error {
+	srv.OnBinaryMessage = func(messageType uint32, _ *Client, message *[]byte) error {
 		binType = ClientMessageType(messageType)
 		binPayload = append([]byte(nil), (*message)...)
 		return nil
@@ -140,11 +140,11 @@ func TestRootV1GoldenAndLegacyType7(t *testing.T) {
 	lc.SetAuth(true)
 	var sysName string
 	binType = 0
-	srvLegacy.OnBinaryMessage = func(messageType uint32, client *Client, message *[]byte) error {
+	srvLegacy.OnBinaryMessage = func(messageType uint32, _ *Client, _ *[]byte) error {
 		binType = ClientMessageType(messageType)
 		return nil
 	}
-	srvLegacy.OnSystemMessage = func(client *Client, eventName string, data *[]byte) error {
+	srvLegacy.OnSystemMessage = func(_ *Client, eventName string, _ *[]byte) error {
 		sysName = eventName
 		return nil
 	}
@@ -162,11 +162,11 @@ func TestRootV1GoldenAndLegacyType7(t *testing.T) {
 	vc.SetAuth(true)
 	sysName = ""
 	binType = 0
-	srvV2.OnBinaryMessage = func(messageType uint32, client *Client, message *[]byte) error {
+	srvV2.OnBinaryMessage = func(messageType uint32, _ *Client, _ *[]byte) error {
 		binType = ClientMessageType(messageType)
 		return nil
 	}
-	srvV2.OnSystemMessage = func(client *Client, eventName string, data *[]byte) error {
+	srvV2.OnSystemMessage = func(_ *Client, eventName string, _ *[]byte) error {
 		sysName = eventName
 		return nil
 	}
@@ -200,7 +200,7 @@ func TestRootV2RoundTripInboundOutbound(t *testing.T) {
 	srv := covServer()
 	srv.config = &WSConfig{ProtocolVersion: "v2", MaxMessageSize: 1024}
 	var authed atomic.Bool
-	srv.OnAuth = func(c *Client, data *[]byte) error {
+	srv.OnAuth = func(_ *Client, data *[]byte) error {
 		if string(*data) != "auth" {
 			return errors.New("bad auth")
 		}
@@ -209,14 +209,14 @@ func TestRootV2RoundTripInboundOutbound(t *testing.T) {
 	}
 	var sysName string
 	var sysData []byte
-	srv.OnSystemMessage = func(c *Client, eventName string, data *[]byte) error {
+	srv.OnSystemMessage = func(_ *Client, eventName string, data *[]byte) error {
 		sysName = eventName
 		sysData = append([]byte(nil), (*data)...)
 		return nil
 	}
 	c := covNewClient(810, nil, srv)
 	var gotEvent EventError
-	c.OnError = func(et EventError, err error) { gotEvent = et }
+	c.OnError = func(et EventError, _ error) { gotEvent = et }
 	if !c.handleMessageWithScope(websocket.BinaryMessage, rootV2Frame(t, AUTH, []byte("auth")), nil, nil) {
 		t.Fatal("v2 AUTH should succeed")
 	}
@@ -264,12 +264,12 @@ func TestRootAutoSniffingAndMismatch(t *testing.T) {
 		c := covNewClient(820, nil, srv)
 		c.SetAuth(true)
 		var gotType ClientMessageType
-		srv.OnBinaryMessage = func(messageType uint32, client *Client, message *[]byte) error {
+		srv.OnBinaryMessage = func(messageType uint32, _ *Client, _ *[]byte) error {
 			gotType = ClientMessageType(messageType)
 			return nil
 		}
 		var gotErr EventError
-		c.OnError = func(et EventError, err error) { gotErr = et }
+		c.OnError = func(et EventError, _ error) { gotErr = et }
 		if !c.handleMessageWithScope(websocket.BinaryMessage, protocol.EncodeFrame(100, []byte("v1")), nil, nil) {
 			t.Fatal("auto v1 first frame should be handled")
 		}
@@ -299,7 +299,7 @@ func TestRootAutoSniffingAndMismatch(t *testing.T) {
 		c := covNewClient(821, nil, srv)
 		c.SetAuth(true)
 		var gotType ClientMessageType
-		srv.OnBinaryMessage = func(messageType uint32, client *Client, message *[]byte) error {
+		srv.OnBinaryMessage = func(messageType uint32, _ *Client, _ *[]byte) error {
 			gotType = ClientMessageType(messageType)
 			return nil
 		}
@@ -328,7 +328,7 @@ func TestRootAutoSniffingAndMismatch(t *testing.T) {
 			c := covNewClient(822, nil, srv)
 			c.SetAuth(true)
 			var gotErr EventError
-			c.OnError = func(et EventError, err error) { gotErr = et }
+			c.OnError = func(et EventError, _ error) { gotErr = et }
 			if c.handleMessageWithScope(websocket.BinaryMessage, frame, nil, nil) {
 				t.Fatalf("invalid auto frame %v should stop", frame)
 			}
@@ -344,7 +344,7 @@ func TestRootAutoSniffingAndMismatch(t *testing.T) {
 		c := covNewClient(823, nil, srv)
 		c.SetAuth(true)
 		var gotErr EventError
-		c.OnError = func(et EventError, err error) { gotErr = et }
+		c.OnError = func(et EventError, _ error) { gotErr = et }
 		frame := rootV2Frame(t, 100, []byte("payload"))
 		if c.handleMessageWithScope(websocket.BinaryMessage, frame, nil, nil) {
 			t.Fatal("auto oversized valid v2 frame should stop")
@@ -376,7 +376,7 @@ func TestRootAutoSniffingAndMismatch(t *testing.T) {
 			t.Fatal("auto outbound should lock v2")
 		}
 		var gotErr EventError
-		c.OnError = func(et EventError, err error) { gotErr = et }
+		c.OnError = func(et EventError, _ error) { gotErr = et }
 		// 显式 lenient 兼容策略：版本混用上报后继续。
 		if !c.handleMessageWithScope(websocket.BinaryMessage, protocol.EncodeFrame(102, []byte("v1")), nil, nil) {
 			t.Fatal("lenient mismatch should continue")
@@ -734,7 +734,7 @@ func FuzzRootProtocolV2DecodeInbound(f *testing.F) {
 	f.Add([]byte{0, 0, 0, 1, 'a'})
 	f.Add([]byte{'W', 'S', 2, 0, 0, 0, 0, 1, 'a'})
 	f.Add([]byte{'W', 'S', 3, 0, 0, 0, 0, 1})
-	f.Fuzz(func(t *testing.T, frame []byte) {
+	f.Fuzz(func(_ *testing.T, frame []byte) {
 		for _, version := range []string{"v1", "v2", "auto"} {
 			p := newConnProtocol(version, version == "v1")
 			_, _, _, _ = p.decodeInbound(frame, 1024)

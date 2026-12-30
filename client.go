@@ -39,6 +39,7 @@ const (
 	defaultErrorReportQueueLimit = clientstate.DefaultReportQueueLimit
 )
 
+// outboundMessage 是待发送的已编码出站消息（类型与负载）。
 type outboundMessage struct {
 	messageType   int
 	data          []byte
@@ -345,22 +346,24 @@ func (f *frameBudget) releaseGlobal() {
 	owner.releaseGlobalChargedBytes(bytes)
 }
 
-// 客户端类型（定义位于 internal/protocol，根包保留公开类型/常量别名）。
+// ClientType 是客户端类型（定义位于 internal/protocol，根包保留公开类型/常量别名）。
 type ClientType = protocol.ClientType
 
-// 客户端状态
+// ClientStatus 是客户端连接状态。
 type ClientStatus int32
 
+// 客户端类型常量（与 internal/protocol 保持一致）。
 const (
-	CLIENT_TYPE_UNKONE ClientType = protocol.CLIENT_TYPE_UNKONE // 未知
-	PC_WEB             ClientType = protocol.PC_WEB             // 电脑网页
+	CLIENT_TYPE_UNKONE ClientType = protocol.CLIENT_TYPE_UNKONE //nolint:revive // 未知；保持公开 API 兼容
+	PC_WEB             ClientType = protocol.PC_WEB             //nolint:revive // 电脑网页；保持公开 API 兼容
 	PHONE              ClientType = protocol.PHONE              // 手机
 	DEVICE             ClientType = protocol.DEVICE             // 设备
 )
 
+// 客户端状态常量（与 conn_state 状态值保持数值一致）。
 const (
 	_                      = iota
-	NO_CONN   ClientStatus = iota // 未连接,1
+	NO_CONN   ClientStatus = iota //nolint:revive // 未连接,1；保持公开 API 兼容
 	CONNECTED ClientStatus = iota // 已连接,2
 	CLOSEING  ClientStatus = iota // 关闭中,3
 	CLOSED    ClientStatus = iota // 连接关闭,4
@@ -566,7 +569,7 @@ type closeOutcome struct {
 	panicErr     error         // 回调/清理 panic 转换后的错误镜像
 }
 
-// NewWebSocketClient 新建ws连接
+// NewWebSocketClient 新建 WebSocket 客户端连接。
 func NewWebSocketClient(
 	ID int64,
 	Name string,
@@ -679,17 +682,17 @@ func NewWebSocketClient(
 	}
 
 	// pong
-	client.OnPong = func(message *[]byte) error {
+	client.OnPong = func(_ *[]byte) error {
 		return nil
 	}
 
 	// RES_CONNECT 消息回调（框架不执行会话恢复，使用方可自定义 payload/业务处理）
-	client.OnReConnect = func(message *[]byte) error {
+	client.OnReConnect = func(_ *[]byte) error {
 		return nil
 	}
 
 	// 关闭事件（错误由调用方统一上报，避免与 notifyPeerClose 重复上报）
-	client.OnClose = func(message *[]byte) error {
+	client.OnClose = func(_ *[]byte) error {
 		return client.Close()
 	}
 
@@ -837,21 +840,36 @@ func (c *Client) SetSlowConsumerMaxDrops(maxDrops int) {
 
 // ClientStats 暴露客户端队列、丢弃、畸形帧与关闭进度等轻量运行指标。
 type ClientStats struct {
-	Status                ClientStatus
-	Authenticated         bool
-	QueuedBytes           int64
-	DroppedMessages       uint64
-	ConsecutiveDrops      uint64
-	DroppedErrors         uint64
-	DropErrorReports      uint64
+	// Status 当前客户端状态。
+	Status ClientStatus
+	// Authenticated 客户端是否已认证。
+	Authenticated bool
+	// QueuedBytes 当前本地排队字节数。
+	QueuedBytes int64
+	// DroppedMessages 因慢消费或队列满丢弃的消息数。
+	DroppedMessages uint64
+	// ConsecutiveDrops 当前连续丢弃消息计数。
+	ConsecutiveDrops uint64
+	// DroppedErrors 被丢弃的错误事件数。
+	DroppedErrors uint64
+	// DropErrorReports 上报的丢弃错误事件数。
+	DropErrorReports uint64
+	// SuppressedDropReports 因限流被抑制的丢弃错误上报数。
 	SuppressedDropReports uint64
-	ReportTimeouts        uint64
-	ReportQueueDropped    uint64
-	BudgetAnomalies       uint64
-	ForceSettledEntries   uint64
-	MalformedFrames       uint64
-	OnClosedRunning       bool
-	CloseDone             bool
+	// ReportTimeouts 错误上报等待超时次数。
+	ReportTimeouts uint64
+	// ReportQueueDropped 错误上报队列满导致丢弃次数。
+	ReportQueueDropped uint64
+	// BudgetAnomalies 排队预算计数异常次数。
+	BudgetAnomalies uint64
+	// ForceSettledEntries 强制结算的队列条目数。
+	ForceSettledEntries uint64
+	// MalformedFrames 收到的畸形帧计数。
+	MalformedFrames uint64
+	// OnClosedRunning 是否正在执行 OnClosed 回调。
+	OnClosedRunning bool
+	// CloseDone 关闭流程是否已完成。
+	CloseDone bool
 }
 
 // Stats 返回客户端运行指标快照；nil 安全。
@@ -1019,12 +1037,12 @@ func (c *Client) stopErrorReporter() {
 	c.getReportQueue().Stop()
 }
 
-// GetStatus 获取客户端状态
+// GetStatus 返回客户端当前状态。
 func (c *Client) GetStatus() ClientStatus {
 	return c.getStatus()
 }
 
-// IsAuthenticated 获取客户端是否已认证
+// IsAuthenticated 返回客户端是否已认证。
 func (c *Client) IsAuthenticated() bool {
 	return c.isAuth()
 }
@@ -1065,7 +1083,7 @@ func (c *Client) SetAuth(auth bool) {
 	}
 }
 
-// getStatus 获取客户端状态
+// getStatus 获取客户端状态。
 func (c *Client) getStatus() ClientStatus {
 	if c == nil || c.rwMutex == nil {
 		return CLOSED
@@ -1076,7 +1094,7 @@ func (c *Client) getStatus() ClientStatus {
 	return status
 }
 
-// isAuth 获取客户端是否已认证
+// isAuth 获取客户端是否已认证。
 func (c *Client) isAuth() bool {
 	if c == nil || c.rwMutex == nil {
 		return false
@@ -1087,7 +1105,7 @@ func (c *Client) isAuth() bool {
 	return auth
 }
 
-// getConn 获取连接与状态
+// getConn 获取连接与状态。
 func (c *Client) getConn() (*websocket.Conn, ClientStatus) {
 	if c == nil || c.rwMutex == nil {
 		return nil, CLOSED
@@ -1097,7 +1115,7 @@ func (c *Client) getConn() (*websocket.Conn, ClientStatus) {
 	return c.conn, clientStatusFromConn(c.connState.Status())
 }
 
-// isClosedStatus 是否为关闭中或已关闭
+// isClosedStatus 是否为关闭中或已关闭。
 func (c *Client) isClosedStatus(status ClientStatus) bool {
 	return status == CLOSEING || status == CLOSED
 }
@@ -1113,7 +1131,7 @@ func (c *Client) isClosingOrClosed() bool {
 	return c.isClosedStatus(c.getStatus())
 }
 
-// SetTimeOut 设置超时时间
+// SetTimeOut 设置超时时间。
 func (c *Client) SetTimeOut(t time.Duration) {
 	if c == nil || c.rwMutex == nil {
 		return
@@ -1135,7 +1153,7 @@ func (c *Client) controlWriteDeadline() time.Time {
 	return deadline
 }
 
-// Ping Ping客户端-查看是否在线
+// Ping Ping客户端-查看是否在线。
 func (c *Client) Ping(appData string) error {
 	conn, status := c.getConn()
 	if conn == nil || c.isClosedStatus(status) {
@@ -1144,7 +1162,7 @@ func (c *Client) Ping(appData string) error {
 	return conn.WriteControl(websocket.PingMessage, []byte(appData), c.controlWriteDeadline())
 }
 
-// Pong 对客户端的ping命令进行返回
+// Pong 对客户端的ping命令进行返回。
 func (c *Client) Pong(appData string) error {
 	conn, status := c.getConn()
 	if conn == nil || c.isClosedStatus(status) {
@@ -1159,7 +1177,7 @@ func (c *Client) Pong(appData string) error {
 	return err
 }
 
-// getWriteTimeout 获取写操作超时
+// getWriteTimeout 获取写操作超时。
 func (c *Client) getWriteTimeout() time.Duration {
 	if c == nil || c.rwMutex == nil {
 		return time.Second
@@ -1262,7 +1280,7 @@ func (c *Client) SetSpaces(spaces *Map[string, *Space]) {
 	_ = spaces
 }
 
-// GetSpace 获取客户端加入的空间
+// GetSpace 获取客户端加入的空间。
 func (c *Client) GetSpace(spaceName string) *Space {
 	if c == nil {
 		return nil
@@ -1354,7 +1372,7 @@ func (c *Client) exitSpaceLocked(spaceName string) error {
 	return nil
 }
 
-// reserveQueuedBytes 预留本地发送队列字节配额
+// reserveQueuedBytes 预留本地发送队列字节配额。
 func (c *Client) reserveQueuedBytes(size int64) bool {
 	if c == nil {
 		return true
@@ -1545,7 +1563,7 @@ func (c *Client) reportDropError(err error, force bool) {
 	c.reportError(QUEUE_FULL_ERROR, err)
 }
 
-// enqueue 将待发送数据放入连接发送队列
+// enqueue 将待发送数据放入连接发送队列。
 func (c *Client) enqueue(messageType int, data []byte, copyData bool) error {
 	return c.enqueueWithGuard(messageType, data, copyData, nil, 0)
 }
@@ -1569,10 +1587,10 @@ func (c *Client) writeRawSync(conn *websocket.Conn, messageType int, data []byte
 // enqueueQueuedLocked 在已持有 Client.rwMutex.RLock 的锁域内预留队列预算并非阻塞入队；
 // 不执行任何会再次获取客户端锁、网络写入或用户回调的操作。
 // 返回错误时调用方必须先释放锁，再按 releaseMsg（非 nil 时）归还预算并调用 recordDroppedWithError。
-func (c *Client) enqueueQueuedLocked(messageType int, data []byte, lease *clientstate.PayloadLease) (err error, releaseMsg *outboundMessage) {
+func (c *Client) enqueueQueuedLocked(messageType int, data []byte, lease *clientstate.PayloadLease) (releaseMsg *outboundMessage, err error) {
 	size := int64(len(data))
 	if !c.reserveQueuedBytes(size) {
-		return ErrQueuedBytesExceeded, nil
+		return nil, ErrQueuedBytesExceeded
 	}
 	globalCharged := false
 	var globalServer *Server
@@ -1581,7 +1599,7 @@ func (c *Client) enqueueQueuedLocked(messageType int, data []byte, lease *client
 			charged, ok := owner.reserveGlobalQueuedBytesCharged(size)
 			if !ok {
 				c.releaseLocalQueuedBytes(size)
-				return ErrQueuedBytesExceeded, nil
+				return nil, ErrQueuedBytesExceeded
 			}
 			if charged {
 				globalCharged = true
@@ -1613,14 +1631,14 @@ func (c *Client) enqueueQueuedLocked(messageType int, data []byte, lease *client
 		lease:         lease,
 	}
 	if c.poolWriterUnavailable() {
-		return ErrClientClosed, &msg
+		return &msg, ErrClientClosed
 	}
 	if c.tryEnqueueSend(msg) {
 		c.resetDropState()
 		c.notePoolEnqueue()
 		return nil, nil
 	}
-	return ErrSendQueueFull, &msg
+	return &msg, ErrSendQueueFull
 }
 
 // tryEnqueueSend 通过发送队列单一 owner 非阻塞入队；仅测试故障注入 hook 非 nil 时替代队列调用。
@@ -1673,7 +1691,7 @@ func (c *Client) enqueueWithGuard(messageType int, data []byte, copyData bool, g
 		c.rwMutex.RUnlock()
 		return c.writeRawSync(conn, messageType, data)
 	}
-	err, releaseMsg := c.enqueueQueuedLocked(messageType, data, nil)
+	releaseMsg, err := c.enqueueQueuedLocked(messageType, data, nil)
 	if spaceMu != nil {
 		spaceMu.RUnlock()
 	}
@@ -1702,6 +1720,7 @@ func (c *Client) sendPreparedForSpaceFinal(space *Space, token uint64, messageTy
 	return c.sendPreparedForSpaceFinalWithLease(space, token, messageType, data, copyData, requireAuth, unicast, nil)
 }
 
+// sendPreparedForSpaceFinalWithLease 在持有 payload 租约时执行空间发送最终入队与预算/租约释放。
 func (c *Client) sendPreparedForSpaceFinalWithLease(space *Space, token uint64, messageType int, data []byte, copyData, requireAuth, unicast bool, lease *clientstate.PayloadLease) error {
 	leaseHandedOff := false
 	if lease != nil {
@@ -1818,7 +1837,7 @@ func (c *Client) sendPreparedForSpaceFinalWithLease(space *Space, token uint64, 
 	if lease != nil {
 		lease.Enqueue()
 	}
-	err, releaseMsg := c.enqueueQueuedLocked(messageType, data, lease)
+	releaseMsg, err := c.enqueueQueuedLocked(messageType, data, lease)
 	if err == nil && lease != nil {
 		// 入队成功即刻移交所有权，后续故障注入/触发 panic 不得再中止已入队租约。
 		leaseHandedOff = true
@@ -1863,6 +1882,7 @@ func (c *Client) sendPreparedForSpaceFrame(space *Space, token uint64, messageTy
 	return c.sendPreparedForSpaceFrameWithLease(space, token, messageType, data, requireAuth, frame, nil)
 }
 
+// sendPreparedForSpaceFrameWithLease 在持有共享帧预算与 payload 租约时执行空间帧分发入队。
 func (c *Client) sendPreparedForSpaceFrameWithLease(space *Space, token uint64, messageType int, data []byte, requireAuth bool, frame *frameBudget, lease *clientstate.PayloadLease) error {
 	leaseHandedOff := false
 	if lease != nil {
@@ -2079,7 +2099,7 @@ func (c *Client) triggerAsyncClose() bool {
 	return true
 }
 
-// writeLoop 独立写协程，按顺序消费发送队列
+// writeLoop 独立写协程，按顺序消费发送队列。
 func (c *Client) writeLoop() {
 	scope := &callbackScope{}
 	c.writerGoroutine.Store(scope.goroutineID())
@@ -2147,7 +2167,7 @@ func (c *Client) recoverWriteLoop(r any) {
 	c.triggerAsyncClose()
 }
 
-// drainSendQueue 尽量发送队列中剩余消息
+// drainSendQueue 尽量发送队列中剩余消息。
 func (c *Client) drainSendQueue() {
 	deadline := time.Now().Add(clientDrainTimeout)
 	if nano := c.drainDeadline.Load(); nano > 0 {
@@ -2291,7 +2311,7 @@ func (c *Client) writeMessageWithDeadlineOn(msg outboundMessage, deadline time.T
 	return true
 }
 
-// Send 发送数据
+// Send 发送数据。
 func (c *Client) Send(m ClientMessage) error {
 	if c == nil || m.Message == nil {
 		return ErrInvalidMessage
@@ -2302,7 +2322,7 @@ func (c *Client) Send(m ClientMessage) error {
 	return c.enqueue(websocket.BinaryMessage, *(m.Message), true)
 }
 
-// SendBytes 发送[]byte
+// SendBytes 发送[]byte。
 func (c *Client) SendBytes(m *[]byte) error {
 	if c == nil || m == nil {
 		return ErrInvalidMessage
@@ -2372,7 +2392,7 @@ func (c *Client) sendOwned(messageType int, data []byte, onRelease func()) error
 		return c.writeRawSyncOwned(conn, messageType, data, lease)
 	}
 	lease.Enqueue()
-	err, releaseMsg := c.enqueueQueuedLocked(messageType, data, lease)
+	releaseMsg, err := c.enqueueQueuedLocked(messageType, data, lease)
 	c.rwMutex.RUnlock()
 	if err == nil || releaseMsg != nil {
 		faultpoint.Trigger(faultpoint.PointBudgetReserve)
@@ -2409,7 +2429,7 @@ func (c *Client) SendTextOwned(data []byte, onRelease func()) error {
 	return c.sendOwned(websocket.TextMessage, data, onRelease)
 }
 
-// SendText 发送[]byte
+// SendText 发送[]byte。
 func (c *Client) SendText(m *[]byte) error {
 	if c == nil || m == nil {
 		return ErrInvalidMessage
@@ -2504,7 +2524,7 @@ func (c *Client) SendClient(spaceName string, id int64, Type ClientMessageType, 
 	return newSpaceErrorWithCause(SPACE_ERROR_SEND, "space name is nil", ErrSpaceNotFound)
 }
 
-// safeReportError 上报错误并隔离回调 panic
+// safeReportError 上报错误并隔离回调 panic。
 func (c *Client) safeReportError(t EventError, err error) {
 	if c == nil {
 		return
@@ -2512,7 +2532,7 @@ func (c *Client) safeReportError(t EventError, err error) {
 	c.reportError(t, err)
 }
 
-// signalClosedCh 关闭 closedCh，确保只关闭一次
+// signalClosedCh 关闭 closedCh，确保只关闭一次。
 func (c *Client) signalClosedCh() {
 	if c == nil || c.closedCh == nil {
 		return
@@ -2527,7 +2547,7 @@ func (c *Client) signalClosedCh() {
 	})
 }
 
-// signalCloseDone 通知等待关闭完成的调用者
+// signalCloseDone 通知等待关闭完成的调用者。
 func (c *Client) signalCloseDone() {
 	if c == nil || c.closeDone == nil {
 		return
@@ -2542,7 +2562,7 @@ func (c *Client) signalCloseDone() {
 	})
 }
 
-// signalWriterDone 通知写协程已退出
+// signalWriterDone 通知写协程已退出。
 func (c *Client) signalWriterDone() {
 	if c == nil || c.writerDone == nil {
 		return
@@ -2783,7 +2803,7 @@ func (c *Client) finalizeCloseOutcome(o *closeOutcome, server *Server, cbErr, pa
 		return nil
 	}
 	state := outcomeState(o)
-	result, first := state.BeginFinalize(cbErr, panicErr)
+	first, result := state.BeginFinalize(cbErr, panicErr)
 	if first {
 		defer state.CommitFinalize()
 		o.mu.Lock()
@@ -2838,7 +2858,7 @@ func (c *Client) finalizeCallbackPhase(o *closeOutcome, server *Server, notify, 
 	state := outcomeState(o)
 	if state != nil && state.IsFinalized() {
 		// 另一路径已完成 finalize：等待结果提交并补齐 entry 槽位释放。
-		result, _ := state.BeginFinalize()
+		_, result := state.BeginFinalize()
 		if entry != nil && server != nil {
 			server.releaseStopCallback(entry, result)
 		}
@@ -3003,7 +3023,7 @@ func (c *Client) finishCloseAfterPanicLocked(mutex *sync.RWMutex) (*websocket.Co
 	spaces := c.spaceRefs
 	if spaces != nil {
 		spaceNames := make([]string, 0, spaces.Len())
-		spaces.Range(func(spaceName string, space *Space) bool {
+		spaces.Range(func(spaceName string, _ *Space) bool {
 			spaceNames = append(spaceNames, spaceName)
 			return true
 		})
@@ -3165,7 +3185,7 @@ func (c *Client) exitAllSpacesLocked() []*Space {
 		return nil
 	}
 	spaceNames := make([]string, 0, spaces.Len())
-	spaces.Range(func(spaceName string, space *Space) bool {
+	spaces.Range(func(spaceName string, _ *Space) bool {
 		spaceNames = append(spaceNames, spaceName)
 		return true
 	})
@@ -3243,6 +3263,7 @@ func (c *Client) closeInternalSync(notify bool) (retErr error) {
 		}
 	}()
 
+	// 持 rwMutex 串行化关闭初始化：已关闭分支只等待既有资源/回调结果，避免重复清理。
 	mutex.Lock()
 	locked = true
 	if c.isClosedStatus(clientStatusFromConn(c.connState.Status())) {
@@ -3397,7 +3418,7 @@ func (c *Client) closeInternalAsync(cfg stopNotifyConfig) error {
 	if !ok || notify == nil {
 		return c.closeInternalSync(true)
 	}
-	entry, owner, err := server.admitStopCallback(c, outcome, notify, deadline, nil, 0)
+	entry, owner, err := server.admitStopCallback(nil, c, outcome, notify, deadline, 0)
 	if err != nil {
 		if errors.Is(err, errStopNotifierStopped) {
 			return c.closeInternalSync(true)
@@ -3443,7 +3464,7 @@ func (c *Client) closeForStopAsync(ctx context.Context, cfg stopNotifyConfig) er
 		_ = c.closeInternalSync(true)
 		return nil
 	}
-	entry, owner, err := server.admitStopCallback(c, outcome, notify, deadline, ctx, 0)
+	entry, owner, err := server.admitStopCallback(ctx, c, outcome, notify, deadline, 0)
 	if err != nil {
 		if errors.Is(err, errStopNotifierStopped) {
 			_ = c.closeInternalSync(true)
@@ -3521,6 +3542,7 @@ func (c *Client) runAsyncCloseOwner(cfg stopNotifyConfig, entry *closingEntry, o
 		}
 		return nil
 	}
+	// 先标记 closing 并摘除空间反向引用，再在锁外执行可能阻塞的资源关闭阶段。
 	c.connState.MarkClosing()
 	exitedSpaces := c.exitAllSpacesLocked()
 	mutex.Unlock()
@@ -3541,7 +3563,7 @@ func (c *Client) runAsyncCloseOwner(cfg stopNotifyConfig, entry *closingEntry, o
 	return nil
 }
 
-// ReName 重命名
+// ReName 重命名。
 func (c *Client) ReName(newName string) error {
 	if c == nil {
 		return newClientErrorWithCause(CLIENT_ERROR_SEND_MESSAGE, "client is nil", ErrClientClosed)
@@ -3550,7 +3572,7 @@ func (c *Client) ReName(newName string) error {
 	return nil
 }
 
-// Listen 事件监听
+// Listen 事件监听。
 func (c *Client) Listen() {
 	if c == nil || c.WSServer == nil {
 		return
@@ -3578,7 +3600,7 @@ func (c *Client) Listen() {
 	})
 }
 
-// updateHartBeat 更新心跳时间（同一 clock 写入 ConnState 心跳时间与单调投影）
+// updateHartBeat 更新心跳时间（同一 clock 写入 ConnState 心跳时间与单调投影）。
 func (c *Client) updateHartBeat() {
 	if c == nil {
 		return
@@ -3592,7 +3614,7 @@ func (c *Client) updateHartBeat() {
 	c.getOrInitConnState().UpdateHeartbeat(now, rel, mono)
 }
 
-// idleTimeout 获取读空闲超时
+// idleTimeout 获取读空闲超时。
 func (c *Client) idleTimeout() time.Duration {
 	cfg := c.effectiveConfig()
 	if cfg == nil || cfg.IdleTimeout <= 0 {
@@ -3601,7 +3623,7 @@ func (c *Client) idleTimeout() time.Duration {
 	return time.Duration(cfg.IdleTimeout) * time.Second
 }
 
-// authTimeout 获取未认证连接绝对认证超时时长（仅使用 AuthTimeoutSeconds）
+// authTimeout 获取未认证连接绝对认证超时时长（仅使用 AuthTimeoutSeconds）。
 func (c *Client) authTimeout() time.Duration {
 	cfg := c.effectiveConfig()
 	if cfg != nil && cfg.AuthTimeoutSeconds > 0 {
@@ -3610,7 +3632,7 @@ func (c *Client) authTimeout() time.Duration {
 	return defaultAuthTimeout
 }
 
-// setAuthDeadline 设置未认证绝对认证截止时间（同时写入相对固定 monoOrigin 的单调投影）
+// setAuthDeadline 设置未认证绝对认证截止时间（同时写入相对固定 monoOrigin 的单调投影）。
 func (c *Client) setAuthDeadline(deadline time.Time) {
 	if c == nil || deadline.IsZero() {
 		return
@@ -3698,7 +3720,7 @@ func (c *Client) applyReadDeadlineBeforeRead(conn *websocket.Conn) {
 	_ = conn.SetReadDeadline(c.authReadDeadline())
 }
 
-// reciveData 接受
+// reciveData 接受。
 func (c *Client) reciveData() {
 	if c == nil {
 		return
@@ -3763,7 +3785,7 @@ func (c *Client) handleReadErrorWithScope(err error, scope *callbackScope) {
 	_ = c.Close()
 }
 
-// maxMessageSize 获取单帧（完整帧含 4 字节头）上限
+// maxMessageSize 获取单帧（完整帧含 4 字节头）上限。
 func (c *Client) maxMessageSize() int64 {
 	cfg := c.effectiveConfig()
 	if cfg == nil {
@@ -3796,6 +3818,7 @@ func (c *Client) notifyPeerCloseWithScope(data []byte, scope *callbackScope) {
 	}
 }
 
+// authCallbackResult 汇总 OnAuth 回调的错误与 panic 结果。
 type authCallbackResult struct {
 	cbErr    error
 	panicErr error

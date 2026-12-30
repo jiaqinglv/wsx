@@ -9,8 +9,10 @@ import (
 
 // ServerHealth 是轻量健康快照（不获取业务锁、不依赖业务 clock、不调用 Stats）。
 type ServerHealth struct {
-	Healthy bool   `json:"healthy"`
-	State   string `json:"state"` // "created" | "running" | "stopping" | "stopped" | "unknown"
+	// Healthy 是否处于健康（running）状态。
+	Healthy bool `json:"healthy"`
+	// State 生命周期状态字符串："created" | "running" | "stopping" | "stopped" | "unknown"。
+	State string `json:"state"`
 }
 
 // Health 返回基于原子 state 的健康快照；nil Server 返回 unknown/不健康。

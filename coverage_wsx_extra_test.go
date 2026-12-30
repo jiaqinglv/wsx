@@ -67,7 +67,7 @@ func TestExtraServerHelpers(t *testing.T) {
 	}
 	pw.WriteHeader(200)
 
-	if st, reason, ok := prevalidateHandshake(websocket.Upgrader{}, nil); ok || st != http.StatusBadRequest || reason == nil {
+	if st, ok, reason := prevalidateHandshake(websocket.Upgrader{}, nil); ok || st != http.StatusBadRequest || reason == nil {
 		t.Fatalf("nil request prevalidate = %d,%v,%v", st, reason, ok)
 	}
 
@@ -473,7 +473,7 @@ func TestExtraClientMalformedAndAsyncCloseOwner(t *testing.T) {
 			c := covNewClient(204, clientConn, srv)
 			var gotEvent EventError
 			done := make(chan struct{})
-			c.OnError = func(et EventError, err error) {
+			c.OnError = func(et EventError, _ error) {
 				gotEvent = et
 				close(done)
 			}

@@ -85,10 +85,14 @@ type StopState struct {
 
 // StopSnapshot 是 StopState 的受锁只读快照。
 type StopSnapshot struct {
-	Running  bool
-	Attempt  uint64 // 当前活动尝试序号；空闲时为 0
+	// Running 是否正在执行停止。
+	Running bool
+	Attempt uint64 // 当前活动尝试序号；空闲时为 0
+	// Attempts 累计尝试次数。
 	Attempts uint64
-	Err      error
+	// Err 最近已完成尝试的错误。
+	Err error
+	// Progress Stop 阶段进度快照。
 	Progress StopProgressSnapshot
 }
 
@@ -117,6 +121,7 @@ func (s *StopState) Retry() (*StopAttempt, bool) {
 	return s.startLocked(), true
 }
 
+// startLocked 在锁内创建新的 Stop 尝试并递增序号。
 func (s *StopState) startLocked() *StopAttempt {
 	s.attempts++
 	a := &StopAttempt{state: s, seq: s.attempts, done: make(chan struct{})}
@@ -132,12 +137,14 @@ func (s *StopState) Complete(err error) bool {
 	return s.completeLocked(s.active, err)
 }
 
+// completeAttempt 加锁完成指定尝试并发布结果。
 func (s *StopState) completeAttempt(a *StopAttempt, err error) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.completeLocked(a, err)
 }
 
+// completeLocked 在锁内验证活动尝试并发布结果、唤醒等待者。
 func (s *StopState) completeLocked(a *StopAttempt, err error) bool {
 	if a == nil || s.active != a {
 		return false

@@ -191,7 +191,7 @@ func TestShardedPoolRoutingAndTaskMethods(t *testing.T) {
 	}
 
 	errTask := errors.New("run error")
-	if err := spNil.RunGuarded(context.Background(), func(ctx context.Context) error {
+	if err := spNil.RunGuarded(context.Background(), func(_ context.Context) error {
 		return errTask
 	}); !errors.Is(err, errTask) {
 		t.Fatalf("Run err = %v, want errTask", err)

@@ -35,6 +35,7 @@ type reconnectAuthError struct {
 	cause  error
 }
 
+// newReconnectAuthError 构造带详情与 cause 的重连认证错误。
 func newReconnectAuthError(detail string, cause error) error {
 	return &reconnectAuthError{detail: detail, cause: cause}
 }
@@ -81,11 +82,13 @@ const (
 	startStarted                   = 2
 )
 
+// reconnectStartAttempt 表示一次重连启动尝试的结果同步对象。
 type reconnectStartAttempt struct {
 	done chan struct{}
 	err  error
 }
 
+// notifyItem 是重连回调通知队列中的单个回调项。
 type notifyItem struct {
 	fn       func()
 	terminal bool
@@ -327,6 +330,7 @@ func NewReconnectClient(ctx context.Context, conf ReconnectConfig) (*ReconnectCl
 	return rc, nil
 }
 
+// logger 返回重连客户端日志器；nil 回退默认日志器。
 func (c *ReconnectClient) logger() *slog.Logger {
 	if c == nil {
 		return slog.Default()
@@ -526,8 +530,9 @@ func (c *ReconnectClient) connectSession() (*ClientConnect, <-chan error, error)
 	return client, sessionClosed, nil
 }
 
+// runCloseHandler 安全执行 OnClose 回调并隔离 panic。
 func (c *ReconnectClient) runCloseHandler(handler func(int64, string) error, id int64, name string) {
-	cbErr, _ := safeInvokeErr(c.logger(), "ReconnectClient.OnClose", func() error {
+	_, cbErr := safeInvokeErr(c.logger(), "ReconnectClient.OnClose", func() error {
 		return handler(id, name)
 	})
 	if cbErr != nil {
@@ -561,7 +566,7 @@ func (c *ReconnectClient) sendAuthSession(client *ClientConnect, data *[]byte) e
 func (c *ReconnectClient) authPayload() ([]byte, error) {
 	if c.conf.AuthProvider != nil {
 		var data []byte
-		cbErr, _ := safeInvokeErr(c.logger(), "ReconnectConfig.AuthProvider", func() error {
+		_, cbErr := safeInvokeErr(c.logger(), "ReconnectConfig.AuthProvider", func() error {
 			d, err := c.conf.AuthProvider()
 			if err == nil {
 				data = d
@@ -580,6 +585,7 @@ func (c *ReconnectClient) authPayload() ([]byte, error) {
 	return c.conf.AuthData, nil
 }
 
+// isCtxDone 报告重连上下文是否已结束。
 func (c *ReconnectClient) isCtxDone() bool {
 	if c == nil || c.ctx == nil {
 		return false
@@ -610,10 +616,12 @@ func (c *ReconnectClient) canceledByParent() bool {
 	return false
 }
 
+// stoppedOrDone 报告客户端是否已停止、上下文结束或用户关闭。
 func (c *ReconnectClient) stoppedOrDone() bool {
 	return c.isStopped() || c.isCtxDone() || c.userClosed.Load()
 }
 
+// stopIfCtxDone 在上下文已结束时触发停止。
 func (c *ReconnectClient) stopIfCtxDone() {
 	if c.isCtxDone() {
 		c.stop()
@@ -746,6 +754,7 @@ func (c *ReconnectClient) enqueueCallback(fn func()) {
 	c.enqueueCallbackWith(fn, false)
 }
 
+// enqueueCallbackWith 将回调压入通知队列并按需唤醒通知 worker。
 func (c *ReconnectClient) enqueueCallbackWith(fn func(), allowStopped bool) {
 	if c == nil || fn == nil {
 		return
@@ -858,6 +867,7 @@ func (c *ReconnectClient) ensureNormalRingLocked() {
 	}
 }
 
+// pushNormalLocked 在锁内压入普通通知队列并返回日志事件。
 func (c *ReconnectClient) pushNormalLocked(item notifyItem) notifyLogEvent {
 	item.terminal = false
 	item.seq = c.nextNotifySeqLocked()
@@ -874,6 +884,7 @@ func (c *ReconnectClient) pushNormalLocked(item notifyItem) notifyLogEvent {
 	return notifyLogEvent{}
 }
 
+// popNormalLocked 在锁内弹出普通通知队列项。
 func (c *ReconnectClient) popNormalLocked() (notifyItem, bool) {
 	if c.notifyNormalCount == 0 {
 		return notifyItem{}, false
@@ -886,52 +897,57 @@ func (c *ReconnectClient) popNormalLocked() (notifyItem, bool) {
 	return item, true
 }
 
+// terminalNotifyCapacityLocked 返回生效的终端通知容量。
 func (c *ReconnectClient) terminalNotifyCapacityLocked() int {
-	cap := c.conf.TerminalNotifyQueueSize
-	if cap <= 0 {
-		cap = defaultTerminalNotifyQueueSize
+	capacity := c.conf.TerminalNotifyQueueSize
+	if capacity <= 0 {
+		capacity = defaultTerminalNotifyQueueSize
 	}
-	return cap
+	return capacity
 }
 
 // 终态通知独立有界环形队列，容量由 TerminalNotifyQueueSize 控制并校验。
 func (c *ReconnectClient) ensureTerminalRingLocked() {
-	cap := c.terminalNotifyCapacityLocked()
-	if len(c.notifyTerminalQueue) != cap {
-		c.notifyTerminalQueue = make([]notifyItem, cap)
+	capacity := c.terminalNotifyCapacityLocked()
+	if len(c.notifyTerminalQueue) != capacity {
+		c.notifyTerminalQueue = make([]notifyItem, capacity)
 		c.notifyTerminalHead = 0
 		c.notifyTerminalCount = 0
 	}
 }
 
+// pushTerminalLocked 在锁内压入终端通知队列。
 func (c *ReconnectClient) pushTerminalLocked(item notifyItem) {
 	item.terminal = true
 	item.seq = c.nextNotifySeqLocked()
-	cap := c.terminalNotifyCapacityLocked()
+	capacity := c.terminalNotifyCapacityLocked()
 	c.ensureTerminalRingLocked()
-	tail := (c.notifyTerminalHead + c.notifyTerminalCount) % cap
+	tail := (c.notifyTerminalHead + c.notifyTerminalCount) % capacity
 	c.notifyTerminalQueue[tail] = item
 	c.notifyTerminalCount++
 }
 
+// popTerminalLocked 在锁内弹出终端通知队列项。
 func (c *ReconnectClient) popTerminalLocked() (notifyItem, bool) {
 	if c.notifyTerminalCount == 0 {
 		return notifyItem{}, false
 	}
-	cap := c.terminalNotifyCapacityLocked()
+	capacity := c.terminalNotifyCapacityLocked()
 	idx := c.notifyTerminalHead
 	item := c.notifyTerminalQueue[idx]
 	c.notifyTerminalQueue[idx] = notifyItem{}
-	c.notifyTerminalHead = (idx + 1) % cap
+	c.notifyTerminalHead = (idx + 1) % capacity
 	c.notifyTerminalCount--
 	return item, true
 }
 
+// nextNotifySeqLocked 在锁内分配递增通知序号。
 func (c *ReconnectClient) nextNotifySeqLocked() uint64 {
 	c.notifySeq++
 	return c.notifySeq
 }
 
+// tryAcquireTerminalSlotLocked 在锁内尝试占用终端槽位并记录队列满日志事件。
 func (c *ReconnectClient) tryAcquireTerminalSlotLocked() (bool, notifyLogEvent) {
 	if c.notifyTerminalInflight >= c.terminalNotifyCapacityLocked() {
 		return false, notifyLogEvent{backpressure: c.recordTerminalBackpressureLocked()}
@@ -940,6 +956,7 @@ func (c *ReconnectClient) tryAcquireTerminalSlotLocked() (bool, notifyLogEvent) 
 	return true, notifyLogEvent{}
 }
 
+// releaseTerminalSlotLocked 在锁内释放终端槽位。
 func (c *ReconnectClient) releaseTerminalSlotLocked() {
 	if c.notifyTerminalInflight > 0 {
 		c.notifyTerminalInflight--
@@ -950,6 +967,7 @@ func (c *ReconnectClient) releaseTerminalSlotLocked() {
 	}
 }
 
+// reserveSessionTerminalSlot 为会话预留终端槽位，避免关闭时无槽可用。
 func (c *ReconnectClient) reserveSessionTerminalSlot() error {
 	if c == nil {
 		return ErrReconnectClientClosed
@@ -975,6 +993,7 @@ func (c *ReconnectClient) reserveSessionTerminalSlot() error {
 	return nil
 }
 
+// releaseUnboundTerminalSlot 释放尚未绑定客户端的会话终端槽位。
 func (c *ReconnectClient) releaseUnboundTerminalSlot() {
 	if c == nil {
 		return
@@ -984,6 +1003,7 @@ func (c *ReconnectClient) releaseUnboundTerminalSlot() {
 	c.notifyMu.Unlock()
 }
 
+// bindSessionTerminalSlot 将会话预留槽位绑定到具体客户端连接。
 func (c *ReconnectClient) bindSessionTerminalSlot(client *ClientConnect) {
 	if c == nil || client == nil {
 		return
@@ -996,6 +1016,7 @@ func (c *ReconnectClient) bindSessionTerminalSlot(client *ClientConnect) {
 	c.notifyMu.Unlock()
 }
 
+// releaseSessionTerminalSlot 释放客户端绑定的会话终端槽位。
 func (c *ReconnectClient) releaseSessionTerminalSlot(client *ClientConnect) {
 	if c == nil || client == nil {
 		return
@@ -1046,6 +1067,7 @@ func (c *ReconnectClient) adoptSession(client *ClientConnect) bool {
 	return true
 }
 
+// startNotifierLocked 在锁内惰性启动通知 worker 并返回唤醒 channel。
 func (c *ReconnectClient) startNotifierLocked() chan struct{} {
 	if c.notifyWake == nil {
 		c.notifyWake = make(chan struct{}, 1)
@@ -1104,6 +1126,7 @@ type notifyLogEvent struct {
 	backpressure uint64
 }
 
+// emit 将通知日志事件按级别写入 logger。
 func (e notifyLogEvent) emit(logger *slog.Logger) {
 	if e.dropped != 0 {
 		safeLogError(logger, "reconnect notify queue dropped callback", "dropped", e.dropped)
@@ -1147,6 +1170,7 @@ func (c *ReconnectClient) notifyLoop(wake <-chan struct{}, stopCh <-chan struct{
 	}
 }
 
+// runNextNotify 取出并执行下一个通知回调。
 func (c *ReconnectClient) runNextNotify() bool {
 	item, ok := c.popNotify()
 	if !ok {
@@ -1161,6 +1185,7 @@ func (c *ReconnectClient) runNextNotify() bool {
 	return true
 }
 
+// finishNotifyLoop 收敛通知循环并唤醒等待 worker 退出的调用方。
 func (c *ReconnectClient) finishNotifyLoop() {
 	c.notifyDoneOnce.Do(func() {
 		c.notifyMu.Lock()

@@ -40,11 +40,13 @@ func newAsyncAuthFailure(msg string, sentinel error, extra ...error) error {
 	return &asyncAuthFailure{msg: msg, cause: errors.Join(causes...)}
 }
 
+// broadcastAuthResult 是单次广播认证回调的结果。
 type broadcastAuthResult struct {
 	allowed  bool
 	panicErr error
 }
 
+// broadcastAuthRequest 是提交给认证执行器的请求参数。
 type broadcastAuthRequest struct {
 	hub           *spaceBroadcastHub
 	task          *broadcastTask
@@ -202,7 +204,7 @@ func (h *spaceBroadcastHub) finishAuthTimeout(req *broadcastAuthRequest) {
 // 任务中止/取消时结束未决认证请求，记录取消/删除结果并调用 completeAuth 收敛任务。
 func (h *spaceBroadcastHub) finishAuthAborted(req *broadcastAuthRequest) {
 	req.markAbandoned()
-	status, sampleErr, aborted := req.task.abortedOutcome()
+	status, aborted, sampleErr := req.task.abortedOutcome()
 	if !aborted {
 		status = asyncSendCanceled
 		sampleErr = ErrBroadcastCanceled
@@ -214,7 +216,7 @@ func (h *spaceBroadcastHub) finishAuthAborted(req *broadcastAuthRequest) {
 // 按认证执行结果（中止/拒绝/panic/策略版本失配/允许后最终入队）记录结果并收敛请求。
 func (h *spaceBroadcastHub) finishAuthResult(req *broadcastAuthRequest, res broadcastAuthResult) {
 	task := req.task
-	if status, sampleErr, aborted := task.abortedOutcome(); aborted {
+	if status, aborted, sampleErr := task.abortedOutcome(); aborted {
 		task.recordOutcome(status, req.member.id, sampleErr)
 		h.completeAuth(task)
 		return

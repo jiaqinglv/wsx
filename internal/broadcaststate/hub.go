@@ -50,13 +50,20 @@ var (
 
 // Config 是 Hub 的归一化配置，字段含义与根包异步广播配置一致。
 type Config struct {
-	Workers         int
-	QueueSize       int
-	QueueBytes      int64
-	MaxSpaces       int
+	// Workers 异步广播固定 worker/分片数。
+	Workers int
+	// QueueSize 最大活动任务数。
+	QueueSize int
+	// QueueBytes 任务 payload 字节上限。
+	QueueBytes int64
+	// MaxSpaces 最大活动空间 coordinator 数。
+	MaxSpaces int
+	// MaxErrorSamples 错误样本上限。
 	MaxErrorSamples int
-	AuthWorkers     int
-	AuthTimeout     time.Duration
+	// AuthWorkers 认证执行器槽位数。
+	AuthWorkers int
+	// AuthTimeout 单次认证回调超时。
+	AuthTimeout time.Duration
 }
 
 // DefaultConfig 返回与根包一致的默认异步广播配置。
@@ -99,23 +106,26 @@ func NormalizeConfig(cfg Config) Config {
 	return out
 }
 
-func clampInt(v, max int) int {
-	if v > max {
-		return max
+// clampInt 将正 int 限制在 max 以内。
+func clampInt(v, limit int) int {
+	if v > limit {
+		return limit
 	}
 	return v
 }
 
-func clampInt64(v, max int64) int64 {
-	if v > max {
-		return max
+// clampInt64 将正 int64 限制在 max 以内。
+func clampInt64(v, limit int64) int64 {
+	if v > limit {
+		return limit
 	}
 	return v
 }
 
-func clampDuration(v, max time.Duration) time.Duration {
-	if v > max {
-		return max
+// clampDuration 将正 Duration 限制在 max 以内。
+func clampDuration(v, limit time.Duration) time.Duration {
+	if v > limit {
+		return limit
 	}
 	return v
 }
@@ -140,49 +150,82 @@ const (
 
 // RecipientSample 是一条收件人失败/删除/取消错误样本。
 type RecipientSample struct {
+	// ClientID 收件人客户端 ID。
 	ClientID int64
-	Err      error
+	// Err 收件人错误。
+	Err error
 }
 
 // Result 是一次任务的最终/快照结果；收件人桶互斥求和等于 Recipients。
 type Result struct {
+	// Recipients 收件人总数。
 	Recipients int
-	Enqueued   int
-	Skipped    int
-	Failed     int
-	Deleted    int
-	Canceled   int
-	Samples    []RecipientSample
-	Omitted    int
+	// Enqueued 成功入队数。
+	Enqueued int
+	// Skipped 跳过数。
+	Skipped int
+	// Failed 失败数。
+	Failed int
+	// Deleted 因空间删除失败数。
+	Deleted int
+	// Canceled 因取消未处理数。
+	Canceled int
+	// Samples 错误样本。
+	Samples []RecipientSample
+	// Omitted 因样本上限被省略的错误数。
+	Omitted int
 }
 
 // Stats 是 Hub 的运行统计快照；计数单调递增，活跃度为瞬时观测。
 type Stats struct {
-	ActiveTasks           int
-	ActiveTaskBytes       int64
-	ActiveSpaces          int
-	Enqueued              uint64
-	Rejected              uint64
-	QueueFull             uint64
-	Canceled              uint64
-	Completed             uint64
-	Failed                uint64
-	Deleted               uint64
-	AuthActive            int64
-	AuthResidual          int64
-	AuthTimeouts          uint64
+	// ActiveTasks 活动任务数。
+	ActiveTasks int
+	// ActiveTaskBytes 活动任务占用字节数。
+	ActiveTaskBytes int64
+	// ActiveSpaces 活动空间 coordinator 数。
+	ActiveSpaces int
+	// Enqueued 累计入队任务数。
+	Enqueued uint64
+	// Rejected 累计拒绝任务数。
+	Rejected uint64
+	// QueueFull 因队列满拒绝次数。
+	QueueFull uint64
+	// Canceled 取消任务数。
+	Canceled uint64
+	// Completed 完成任务数。
+	Completed uint64
+	// Failed 失败任务数。
+	Failed uint64
+	// Deleted 因空间删除结束任务数。
+	Deleted uint64
+	// AuthActive 当前活跃认证槽位数。
+	AuthActive int64
+	// AuthResidual 超时后残留认证回调数。
+	AuthResidual int64
+	// AuthTimeouts 认证回调超时次数。
+	AuthTimeouts uint64
+	// AuthCapacityExhausted 认证槽位耗尽次数。
 	AuthCapacityExhausted uint64
-	AuthRejected          uint64
+	// AuthRejected 认证拒绝次数。
+	AuthRejected uint64
 	// 广播阶段耗时/扇出观测（同步/原子递增；有界常量内存，无直方图桶）。
-	QueueWaitNanos    uint64
+	QueueWaitNanos uint64
+	// QueueWaitMaxNanos 队列等待最大耗时（纳秒）。
 	QueueWaitMaxNanos int64
-	SnapshotNanos     uint64
-	SnapshotMaxNanos  int64
-	FanoutNanos       uint64
-	FanoutMaxNanos    int64
-	Batches           uint64
-	BatchDrains       uint64
-	BatchJobs         uint64
+	// SnapshotNanos 收件人快照总耗时（纳秒）。
+	SnapshotNanos uint64
+	// SnapshotMaxNanos 收件人快照最大耗时（纳秒）。
+	SnapshotMaxNanos int64
+	// FanoutNanos 分发总耗时（纳秒）。
+	FanoutNanos uint64
+	// FanoutMaxNanos 分发最大耗时（纳秒）。
+	FanoutMaxNanos int64
+	// Batches 累计处理批次数。
+	Batches uint64
+	// BatchDrains worker 排空次数。
+	BatchDrains uint64
+	// BatchJobs worker 排空处理任务数。
+	BatchJobs uint64
 }
 
 // Hub 是空间异步广播的纯状态 owner。零值可用；首次使用后不得复制。
@@ -222,6 +265,7 @@ type Hub[K comparable] struct {
 	batchJobs         atomic.Uint64
 }
 
+// coordinator 按空间维护活动/待处理任务顺序。
 type coordinator[K comparable] struct {
 	space    K
 	pending  []*Task[K]
@@ -514,6 +558,7 @@ func (h *Hub[K]) DeleteSpaceWithResult(space K) (finalized []*Task[K], active *T
 
 // finalizeLocked 在持有 h.mu 时完成唯一终态收敛；内部按 Hub.mu -> Task.mu 顺序加锁。
 func finalizeLocked[K comparable](h *Hub[K], task *Task[K]) bool {
+	// 幂等收敛：并发 finalize 只有首个调用者发布结果，其余直接返回 false。
 	task.mu.Lock()
 	if task.finished {
 		task.mu.Unlock()
@@ -523,6 +568,7 @@ func finalizeLocked[K comparable](h *Hub[K], task *Task[K]) bool {
 		task.result = Result{}
 		task.samples = nil
 	}
+	// 样本按 ClientID 排序，并根据各失败桶总数与已保留样本数计算被省略数量。
 	if len(task.samples) > 1 {
 		sortRecipientSamples(task.samples)
 	}
@@ -531,6 +577,7 @@ func finalizeLocked[K comparable](h *Hub[K], task *Task[K]) bool {
 		omitted = 0
 	}
 	task.result.Omitted = omitted
+	// 按停止/删除/认证不支持/取消/上下文/致命错误顺序去重收集终止原因。
 	errs := make([]error, 0, 6)
 	addErr := func(err error) {
 		for _, existing := range errs {
@@ -572,6 +619,7 @@ func finalizeLocked[K comparable](h *Hub[K], task *Task[K]) bool {
 	ctxErr := task.contextErr
 	task.mu.Unlock()
 
+	// 发布结果并释放 Task 锁后再更新 hub 统计与 coordinator 链，缩短 Task 锁持有时间。
 	delete(h.tasks, task)
 	h.activeTasks--
 	h.activeTaskBytes -= task.payloadBytes
@@ -586,6 +634,7 @@ func finalizeLocked[K comparable](h *Hub[K], task *Task[K]) bool {
 		h.statsFailed.Add(1)
 	}
 
+	// 空间无活动/待处理任务时回收 coordinator，最后唤醒任务等待者。
 	coord := task.coord
 	if coord != nil && !coord.detached {
 		if coord.active == task {
@@ -642,6 +691,7 @@ func (h *Hub[K]) RecordOutcome(task *Task[K], outcome Outcome, clientID int64, e
 	task.mu.Unlock()
 }
 
+// addOutcomeLocked 在任务锁内累计收件人结果并保留错误样本。
 func (t *Task[K]) addOutcomeLocked(outcome Outcome, clientID int64, err error) {
 	switch outcome {
 	case OutcomeEnqueued:
@@ -788,6 +838,7 @@ func (h *Hub[K]) BatchDone(task *Task[K]) bool { return h.pendingDone(task, true
 // AuthDone 递减一个待收敛认证请求计数；计数归零条件与返回值同 BatchDone。
 func (h *Hub[K]) AuthDone(task *Task[K]) bool { return h.pendingDone(task, false) }
 
+// pendingDone 在 hub 锁内将任务从 coordinator pending 列表移除。
 func (h *Hub[K]) pendingDone(task *Task[K], batch bool) bool {
 	if h == nil || task == nil || task.hub != h {
 		return false
@@ -901,6 +952,7 @@ func (h *Hub[K]) RecordRejectedSubmit() {
 	h.statsRejected.Add(1)
 }
 
+// durationNanos 将非负 Duration 拆为总纳秒与 int64 纳秒。
 func durationNanos(d time.Duration) (uint64, int64) {
 	if d < 0 {
 		return 0, 0
@@ -908,13 +960,14 @@ func durationNanos(d time.Duration) (uint64, int64) {
 	return uint64(d), int64(d)
 }
 
-func updateMaxInt64(max *atomic.Int64, v int64) {
+// updateMaxInt64 以 CAS 更新原子最大观测值。
+func updateMaxInt64(dst *atomic.Int64, v int64) {
 	if v <= 0 {
 		return
 	}
 	for {
-		old := max.Load()
-		if v <= old || max.CompareAndSwap(old, v) {
+		old := dst.Load()
+		if v <= old || dst.CompareAndSwap(old, v) {
 			return
 		}
 	}
@@ -1169,6 +1222,7 @@ func (t *Task[K]) Result() (Result, error) {
 	return t.snapshotResultLocked()
 }
 
+// snapshotResultLocked 在任务锁内复制当前结果与错误样本。
 func (t *Task[K]) snapshotResultLocked() (Result, error) {
 	res := t.result
 	if len(t.samples) > 0 {
@@ -1179,6 +1233,7 @@ func (t *Task[K]) snapshotResultLocked() (Result, error) {
 	return res, t.err
 }
 
+// requestAbort 幂等触发任务取消信号。
 func (t *Task[K]) requestAbort() {
 	t.abortOnce.Do(func() {
 		close(t.abortCh)

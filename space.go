@@ -729,7 +729,7 @@ func (s *Space) snapshotMembersInto(dst []spaceMember) []spaceMember {
 	return out
 }
 
-// snapshotClients 获取空间内客户端快照（过滤 nil 条目）
+// snapshotClients 获取空间内客户端快照（过滤 nil 条目）。
 func (s *Space) snapshotClients() []*Client {
 	members := s.snapshotMembers()
 	if members == nil {
@@ -744,7 +744,7 @@ func (s *Space) snapshotClients() []*Client {
 	return clients
 }
 
-// getClient 获取空间内指定客户端
+// getClient 获取空间内指定客户端。
 func (s *Space) getClient(id int64) (*Client, bool) {
 	if s == nil {
 		return nil, false
@@ -939,6 +939,7 @@ const maxBroadcastErrorSamples = 64
 // initialBroadcastErrorSamplesCap 限制错误样本初始容量，避免单条错误按 append 默认从 1 递增多次扩容。
 const initialBroadcastErrorSamplesCap = 8
 
+// broadcastErrors 收集广播样本错误并限制样本上限。
 type broadcastErrors struct {
 	samples     []error
 	sampleCount int
@@ -1031,13 +1032,14 @@ type broadcastObservations struct {
 	syncFanoutMaxNanos   atomic.Int64
 }
 
-func updateObservationMax(max *atomic.Int64, v int64) {
+// updateObservationMax 以 CAS 更新观测最大原子值。
+func updateObservationMax(dst *atomic.Int64, v int64) {
 	if v <= 0 {
 		return
 	}
 	for {
-		old := max.Load()
-		if v <= old || max.CompareAndSwap(old, v) {
+		old := dst.Load()
+		if v <= old || dst.CompareAndSwap(old, v) {
 			return
 		}
 	}
@@ -1657,6 +1659,7 @@ func (s *Space) SendAllTextOwned(id int64, data []byte, onRelease func()) []erro
 	return s.sendAllOwned(id, true, websocket.TextMessage, data, onRelease)
 }
 
+// sendAllOwned 向空间成员发送转移所有权的 payload 并收集失败样本。
 func (s *Space) sendAllOwned(id int64, excludeID bool, messageType int, data []byte, onRelease func()) []error {
 	if s == nil {
 		abortOwnedCallback(onRelease)
@@ -1697,7 +1700,7 @@ func (s *Space) sendAllOwned(id int64, excludeID bool, messageType int, data []b
 	return errs
 }
 
-// SendBytes 发送给客户端 id-客户端ID m-客户端消息
+// SendBytes 发送给客户端 id-客户端ID m-客户端消息。
 func (s *Space) SendBytes(id int64, data *[]byte) error {
 	if s == nil {
 		return newSpaceErrorWithCause(SPACE_ERROR_SEND, "client is not join space", ErrSpaceNotFound)
@@ -1729,6 +1732,7 @@ func (s *Space) SendTextOwned(id int64, data []byte, onRelease func()) error {
 	return s.sendUnicastOwned(id, websocket.TextMessage, data, onRelease)
 }
 
+// sendUnicastOwned 向指定成员单播转移所有权的 payload。
 func (s *Space) sendUnicastOwned(id int64, messageType int, data []byte, onRelease func()) error {
 	lease := clientstate.NewPayloadLease(onRelease)
 	if s == nil {
@@ -1768,7 +1772,7 @@ func (s *Space) sendUnicastOwned(id int64, messageType int, data []byte, onRelea
 	return nil
 }
 
-// SendText 发送给客户端 id-客户端ID m-客户端消息
+// SendText 发送给客户端 id-客户端ID m-客户端消息。
 func (s *Space) SendText(id int64, data *[]byte) error {
 	if s == nil {
 		return newSpaceErrorWithCause(SPACE_ERROR_SEND, "client is not join space", ErrSpaceNotFound)
@@ -1782,7 +1786,7 @@ func (s *Space) SendText(id int64, data *[]byte) error {
 	return s.sendUnicastValidated(id, websocket.TextMessage, *data, true)
 }
 
-// SendData 发送给客户端 id-客户端ID m-客户端消息
+// SendData 发送给客户端 id-客户端ID m-客户端消息。
 func (s *Space) SendData(id int64, Type ClientMessageType, data any) error {
 	if s == nil {
 		return newSpaceErrorWithCause(SPACE_ERROR_SEND, "client is not join space", ErrSpaceNotFound)
@@ -1851,13 +1855,13 @@ func (s *Space) LookupClient(id int64) (*Client, error) {
 	return client, nil
 }
 
-// GetClientsArray 获取空间内的所有客户端
+// GetClientsArray 获取空间内的所有客户端。
 func (s *Space) GetClientsArray() []*Client {
 	return s.snapshotClients()
 }
 
-// GetClientsId 获取空间内的所有客户端的ID
-func (s *Space) GetClientsId() []int64 {
+// GetClientsId 获取空间内的所有客户端的ID。
+func (s *Space) GetClientsId() []int64 { //nolint:revive // 保持公开方法名 GetClientsId 兼容
 	members := s.snapshotMembers()
 	if len(members) == 0 {
 		return make([]int64, 0)

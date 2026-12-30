@@ -102,6 +102,7 @@ func Or(c Clock) Clock {
 	return c
 }
 
+// realTimer 是真实 time.Timer 的 Clock Timer 适配。
 type realTimer struct {
 	timer *time.Timer
 }
@@ -115,6 +116,7 @@ func (t realTimer) Stop() bool { return t.timer.Stop() }
 // Reset 重置计时器并返回之前是否活动。
 func (t realTimer) Reset(d time.Duration) bool { return t.timer.Reset(d) }
 
+// realTicker 是真实 time.Ticker 的 Clock Ticker 适配。
 type realTicker struct {
 	ticker *time.Ticker
 }

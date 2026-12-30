@@ -30,19 +30,33 @@ func (s ConnStatus) IsClosed() bool {
 // 状态/认证/名称/连接存在标志与心跳时间分属两个叶子锁，快照按顺序分别读取，
 // 与根包 ClientSnapshot 的分组读取语义一致（跨字段不保证同一原子瞬间）。
 type ConnSnapshot struct {
-	Name                string
-	Status              ConnStatus
-	IsAuth              bool
-	HasConn             bool
-	HeartbeatTime       time.Time
-	LastSeenUnixNano    int64
-	LastSeenMonoRel     int64
-	ConnectMonoRel      int64
-	AuthEpoch           uint64
-	RegistrationToken   uint64
-	AuthDeadline        time.Time
-	HasAuthDeadline     bool
+	// Name 客户端名称。
+	Name string
+	// Status 连接状态。
+	Status ConnStatus
+	// IsAuth 是否已认证。
+	IsAuth bool
+	// HasConn 是否持有连接。
+	HasConn bool
+	// HeartbeatTime 最近心跳时间。
+	HeartbeatTime time.Time
+	// LastSeenUnixNano 最近活跃 Unix 纳秒时间。
+	LastSeenUnixNano int64
+	// LastSeenMonoRel 最近活跃单调相对时间。
+	LastSeenMonoRel int64
+	// ConnectMonoRel 连接建立单调相对时间。
+	ConnectMonoRel int64
+	// AuthEpoch 认证代次。
+	AuthEpoch uint64
+	// RegistrationToken 注册令牌。
+	RegistrationToken uint64
+	// AuthDeadline 认证截止时间。
+	AuthDeadline time.Time
+	// HasAuthDeadline 是否设置认证截止时间。
+	HasAuthDeadline bool
+	// AuthDeadlineMonoRel 认证截止单调相对时间。
 	AuthDeadlineMonoRel int64
+	// AuthDeadlineMonoSet 认证截止单调时间是否已设置。
 	AuthDeadlineMonoSet bool
 }
 

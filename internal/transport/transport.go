@@ -13,31 +13,45 @@ import (
 type Kind string
 
 const (
+	// KindWebsocket WebSocket transport 类型标识。
 	KindWebsocket Kind = "websocket"
 )
 
 // Header 是握手请求/响应头的轻量抽象（自有接口，语义对齐 Get/Set/Add/Values/Keys）。
 type Header interface {
+	// Get 返回 key 对应的第一个 header 值。
 	Get(key string) string
+	// Set 覆盖设置 key 对应的 header 值。
 	Set(key, value string)
+	// Add 向 key 追加一个 header 值。
 	Add(key, value string)
+	// Values 返回 key 对应的全部 header 值。
 	Values(key string) []string
+	// Keys 返回当前所有 header 名称。
 	Keys() []string
 }
 
 // Transporter 是 WebSocket Transport 的接口约束（含请求/路径模板读取）。
 type Transporter interface {
+	// Kind 返回 transport 类型标识。
 	Kind() Kind
+	// Endpoint 返回当前握手请求的 endpoint。
 	Endpoint() string
+	// Operation 返回 transport 操作名。
 	Operation() string
+	// RequestHeader 返回握手请求头。
 	RequestHeader() Header
+	// ReplyHeader 返回握手响应头。
 	ReplyHeader() Header
+	// Request 返回当前 HTTP 握手请求。
 	Request() *http.Request
+	// PathTemplate 返回请求路径模板。
 	PathTemplate() string
 }
 
 var _ Transporter = &Transport{}
 
+// serverContextKey 是 Transport 服务端上下文值的私有 key 类型。
 type serverContextKey struct{}
 
 // NewServerContext 将 Transport 注入服务端请求上下文。
@@ -231,7 +245,7 @@ func (tr *Transport) Request() *http.Request {
 	return tr.request
 }
 
-// setRequest 并发安全更新握手请求引用。
+// SetRequest 并发安全更新握手请求引用。
 func (tr *Transport) SetRequest(req *http.Request) {
 	tr.mu.Lock()
 	tr.request = req

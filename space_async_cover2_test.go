@@ -255,12 +255,12 @@ func TestSpaceBroadcastAsyncWaitFrameBudgetReadyUnit(t *testing.T) {
 	f.mu.Lock()
 	f.readyClosed = true
 	f.mu.Unlock()
-	if err := waitFrameBudgetReadyAsync(f, nil, nil, 0); err != nil {
+	if err := waitFrameBudgetReadyAsync(nil, f, nil, 0); err != nil {
 		t.Fatalf("readyClosed err=%v", err)
 	}
 	f2 := newFrameBudget(nil, 0, 0)
 	f2.state.Store(uint32(frameBudgetReserved))
-	if err := waitFrameBudgetReadyAsync(f2, nil, nil, 0); err != nil {
+	if err := waitFrameBudgetReadyAsync(nil, f2, nil, 0); err != nil {
 		t.Fatalf("reserved state err=%v", err)
 	}
 	f3 := newFrameBudget(nil, 0, 0)
@@ -268,19 +268,19 @@ func TestSpaceBroadcastAsyncWaitFrameBudgetReadyUnit(t *testing.T) {
 	f3.mu.Lock()
 	f3.ready = make(chan struct{})
 	f3.mu.Unlock()
-	if err := waitFrameBudgetReadyAsync(f3, nil, nil, time.Millisecond); !errors.Is(err, errFrameBudgetWaitTimeout) {
+	if err := waitFrameBudgetReadyAsync(nil, f3, nil, time.Millisecond); !errors.Is(err, errFrameBudgetWaitTimeout) {
 		t.Fatalf("timeout err=%v", err)
 	}
 	f3.state.Store(uint32(frameBudgetReserving))
 	abort := make(chan struct{})
 	close(abort)
-	if err := waitFrameBudgetReadyAsync(f3, nil, abort, time.Second); !errors.Is(err, errBroadcastTaskAborted) {
+	if err := waitFrameBudgetReadyAsync(nil, f3, abort, time.Second); !errors.Is(err, errBroadcastTaskAborted) {
 		t.Fatalf("abort err=%v", err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	f3.state.Store(uint32(frameBudgetReserving))
-	if err := waitFrameBudgetReadyAsync(f3, ctx, nil, time.Second); !errors.Is(err, context.Canceled) {
+	if err := waitFrameBudgetReadyAsync(ctx, f3, nil, time.Second); !errors.Is(err, context.Canceled) {
 		t.Fatalf("ctx err=%v", err)
 	}
 	f4 := newFrameBudget(nil, 0, 0)
@@ -297,7 +297,7 @@ func TestSpaceBroadcastAsyncWaitFrameBudgetReadyUnit(t *testing.T) {
 			runtime.Gosched()
 		}
 	}()
-	if err := waitFrameBudgetReadyAsync(f4, nil, nil, time.Second); err != nil {
+	if err := waitFrameBudgetReadyAsync(nil, f4, nil, time.Second); err != nil {
 		t.Fatalf("ready wake err=%v", err)
 	}
 }

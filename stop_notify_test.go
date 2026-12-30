@@ -116,7 +116,7 @@ func TestStopNotifyAsyncCloseBasicAndPanic(t *testing.T) {
 		c.StopNotifyErrorQueueSize = 4
 	})
 	var once atomic.Int32
-	srv.OnClosed = func(c *Client) error {
+	srv.OnClosed = func(_ *Client) error {
 		once.Add(1)
 		return nil
 	}
@@ -545,7 +545,7 @@ func TestStopNotifyAsyncQueueDepthAndCallbackOrdering(t *testing.T) {
 	started := make(chan struct{})
 	release := make(chan struct{})
 	var calls atomic.Int32
-	srv.OnClosed = func(c *Client) error {
+	srv.OnClosed = func(_ *Client) error {
 		if calls.Add(1) == 1 {
 			close(started)
 			<-release

@@ -77,17 +77,20 @@ import (
 // StatsSource is any value that can provide a ServerStats snapshot.
 // *ws.Server implements this interface.
 type StatsSource interface {
+	// Stats 返回服务端指标快照。
 	Stats() ws.ServerStats
 }
 
 // ClientStatsSource is any value that can provide a ClientStats snapshot.
 // *ws.Client implements this interface.
 type ClientStatsSource interface {
+	// Stats 返回客户端指标快照。
 	Stats() ws.ClientStats
 }
 
 const contentType = "text/plain; version=0.0.4; charset=utf-8"
 
+// metricKind 标识指标类型（gauge/counter）。
 type metricKind int
 
 const (
@@ -95,6 +98,7 @@ const (
 	counter
 )
 
+// String 返回指标类型名称（counter/gauge）。
 func (k metricKind) String() string {
 	if k == counter {
 		return "counter"
@@ -102,6 +106,7 @@ func (k metricKind) String() string {
 	return "gauge"
 }
 
+// metric 是服务端指标描述与取值函数。
 type metric struct {
 	name  string
 	help  string
@@ -109,6 +114,7 @@ type metric struct {
 	value func(ws.ServerStats) string
 }
 
+// clientMetric 是客户端指标描述与取值函数。
 type clientMetric struct {
 	name  string
 	help  string
@@ -116,18 +122,22 @@ type clientMetric struct {
 	value func(ws.ClientStats) string
 }
 
+// intValue 将 int 指标字段格式化为字符串的函数适配。
 func intValue(v func(ws.ServerStats) int) func(ws.ServerStats) string {
 	return func(s ws.ServerStats) string { return strconv.Itoa(v(s)) }
 }
 
+// int64Value 将 int64 指标字段格式化为字符串的函数适配。
 func int64Value(v func(ws.ServerStats) int64) func(ws.ServerStats) string {
 	return func(s ws.ServerStats) string { return strconv.FormatInt(v(s), 10) }
 }
 
+// uint64Value 将 uint64 指标字段格式化为字符串的函数适配。
 func uint64Value(v func(ws.ServerStats) uint64) func(ws.ServerStats) string {
 	return func(s ws.ServerStats) string { return strconv.FormatUint(v(s), 10) }
 }
 
+// boolValue 将 bool 指标字段格式化为 "1"/"0" 的函数适配。
 func boolValue(v func(ws.ServerStats) bool) func(ws.ServerStats) string {
 	return func(s ws.ServerStats) string {
 		if v(s) {
@@ -209,14 +219,17 @@ var metrics = []metric{
 	{name: "ws_server_space_broadcast_auth_rejected_total", help: "Total rejected space broadcast auth operations.", kind: counter, value: uint64Value(func(s ws.ServerStats) uint64 { return s.SpaceBroadcastAuthRejected })},
 }
 
+// clientInt64Value 将客户端 int64 指标字段格式化为字符串的函数适配。
 func clientInt64Value(v func(ws.ClientStats) int64) func(ws.ClientStats) string {
 	return func(s ws.ClientStats) string { return strconv.FormatInt(v(s), 10) }
 }
 
+// clientUint64Value 将客户端 uint64 指标字段格式化为字符串的函数适配。
 func clientUint64Value(v func(ws.ClientStats) uint64) func(ws.ClientStats) string {
 	return func(s ws.ClientStats) string { return strconv.FormatUint(v(s), 10) }
 }
 
+// clientBoolValue 将客户端 bool 指标字段格式化为 "1"/"0" 的函数适配。
 func clientBoolValue(v func(ws.ClientStats) bool) func(ws.ClientStats) string {
 	return func(s ws.ClientStats) string {
 		if v(s) {
@@ -243,6 +256,7 @@ var clientMetrics = []clientMetric{
 	{name: "ws_client_close_done", help: "Whether client close has completed (1 if true, 0 otherwise).", kind: gauge, value: clientBoolValue(func(s ws.ClientStats) bool { return s.CloseDone })},
 }
 
+// appendMetrics 将服务端默认指标以 Prometheus 文本格式追加到 buf。
 func appendMetrics(buf *bytes.Buffer, stats ws.ServerStats) {
 	for _, m := range metrics {
 		buf.WriteString("# HELP ")
@@ -284,6 +298,7 @@ func WriteMetrics(w io.Writer, stats ws.ServerStats) error {
 	return nil
 }
 
+// appendClientMetrics 将客户端指标以 Prometheus 文本格式追加到 buf。
 func appendClientMetrics(buf *bytes.Buffer, stats ws.ClientStats) {
 	for _, m := range clientMetrics {
 		buf.WriteString("# HELP ")
@@ -326,6 +341,7 @@ func WriteClientMetrics(w io.Writer, stats ws.ClientStats) error {
 	return nil
 }
 
+// serveMetrics 处理 /metrics 请求并处理方法限制、缓存头与写入。
 func serveMetrics(w http.ResponseWriter, r *http.Request, text func() string) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		w.Header().Set("Allow", "GET, HEAD")

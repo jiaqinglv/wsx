@@ -7,6 +7,7 @@
 // 锁序约定：命名空间关系锁 relMu -> ServerMutex -> Client.rwMutex -> SpaceMutex ->
 // adapter.mu -> Manager.mu；Manager 锁为叶锁，禁止在 Manager 锁内调用根包锁/回调/发送。
 // 所有快照、回调、预算释放均在释放根包锁与 Manager 锁后完成。
+
 package ws
 
 import (

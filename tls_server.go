@@ -1,6 +1,7 @@
 // tls_server.go 提供服务端自定义 tls.Config 与 opt-in RequireTLS 校验：
 // 自定义 tls.Config 仅允许在服务器启动前设置，优先于证书文件配置；
 // RequireTLS 默认关闭，保持严格 wss 默认不变（属范围外边界的显式 opt-in 能力）。
+
 package ws
 
 import (
@@ -116,6 +117,7 @@ func cloneX509CertificateFallback(in *x509.Certificate) *x509.Certificate {
 	if in == nil {
 		return nil
 	}
+	// 先浅拷贝结构体，再对其中所有切片/映射/指针字段逐项深拷贝，确保副本与原证书无别名。
 	out := *in
 	cloneBytes := func(b []byte) []byte {
 		if b == nil {
@@ -231,6 +233,7 @@ func cloneX509CertificateFallback(in *x509.Certificate) *x509.Certificate {
 	if in.Policies != nil {
 		out.Policies = append([]x509.OID(nil), in.Policies...)
 	}
+	// PublicKey 为接口值，需要按具体密钥类型复制大整数/字节切片避免共享可变底层。
 	switch pub := in.PublicKey.(type) {
 	case *rsa.PublicKey:
 		if pub != nil {
@@ -274,14 +277,14 @@ func (ws *Server) customTLSConfig() *tls.Config {
 // requestSatisfiesTLS 判断升级请求是否满足 RequireTLS：
 // 直连 r.TLS 非 nil 视为满足；或 TrustProxy 开启且直连对端为可信代理时，
 // X-Forwarded-Proto 最右非空值为 https 视为满足；其余情况返回 false。
-func (s *Server) requestSatisfiesTLS(r *http.Request) bool {
+func (ws *Server) requestSatisfiesTLS(r *http.Request) bool {
 	if r == nil {
 		return false
 	}
 	if r.TLS != nil {
 		return true
 	}
-	cfg := s.configSnapshot()
+	cfg := ws.configSnapshot()
 	if cfg == nil || !cfg.TrustProxy {
 		return false
 	}

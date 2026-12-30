@@ -110,7 +110,7 @@ func TestCovServerHelpersAndSimpleMethods(t *testing.T) {
 	nilSrv.reportError(errors.New("x"))
 	ds.reportError(nil)
 	called := false
-	ds.OnError = func(err error) { called = true }
+	ds.OnError = func(_ error) { called = true }
 	ds.reportError(errors.New("x"))
 	if !called {
 		t.Fatal("OnError not called")
@@ -170,7 +170,7 @@ func TestCovServerHelpersAndSimpleMethods(t *testing.T) {
 	if u, err := hookSrv.newClientUUID(); err != nil || u != "uuid" {
 		t.Fatalf("newClientUUID hook = %q, %v", u, err)
 	}
-	hookSrv.listenFn = func(network, address string) (net.Listener, error) {
+	hookSrv.listenFn = func(_, _ string) (net.Listener, error) {
 		return &covFailListener{addr: &net.TCPAddr{}}, nil
 	}
 	if ln, err := hookSrv.listen("tcp", "x"); err != nil || ln == nil {
@@ -511,7 +511,7 @@ func TestCovNewServerVariants(t *testing.T) {
 	cfg.DefaultAcceptAuth = true
 	startCalled := false
 	connectFn := func(*http.Request, *Client) error { return nil }
-	srv, err := NewServer(nil, cfg, nil, func(s *Server) { startCalled = true }, connectFn)
+	srv, err := NewServer(nil, cfg, nil, func(_ *Server) { startCalled = true }, connectFn)
 	if err != nil {
 		t.Fatalf("NewServer: %v", err)
 	}
@@ -622,7 +622,7 @@ func TestCovServerStartVariants(t *testing.T) {
 		stopDone:    make(chan struct{}),
 		logger:      covDiscardLogger(),
 		OnError:     func(err error) { serveErrCh <- err },
-		listenFn:    func(network, address string) (net.Listener, error) { return failLn, nil },
+		listenFn:    func(_, _ string) (net.Listener, error) { return failLn, nil },
 	}
 	if err := serveSrv.Start(context.Background()); err != nil {
 		t.Fatalf("Start with fake listener: %v", err)
@@ -724,7 +724,7 @@ func TestCovServerHeartbeatLoop(t *testing.T) {
 	block := make(chan struct{})
 	ctx2, cancel2 := context.WithCancel(context.Background())
 	srv2 := &Server{stopCh: make(chan struct{}), logger: covDiscardLogger(), OnError: func(error) {}}
-	srv2.heartbeatCheckFn = func(ws *Server) error {
+	srv2.heartbeatCheckFn = func(_ *Server) error {
 		<-block
 		return nil
 	}
@@ -753,7 +753,7 @@ func TestCovServerHeartbeatLoop(t *testing.T) {
 			OnError: func(err error) { errCh <- err },
 			logger:  covDiscardLogger(),
 		}
-		psrv.heartbeatCheckFn = func(ws *Server) error {
+		psrv.heartbeatCheckFn = func(_ *Server) error {
 			if !panicked.Swap(true) {
 				once.Do(func() { close(psrv.stopCh) })
 				panic(panicVal)
@@ -1007,7 +1007,7 @@ func TestCovServerStopVariants(t *testing.T) {
 	}
 	ws.clients.Insert(1, nil)
 	ws.clients.Insert(errClient1.ID, errClient1)
-	ws.OnClosed = func(c *Client) error { return nil }
+	ws.OnClosed = func(_ *Client) error { return nil }
 	taskPool, err := pool.New(pool.Options{Size: 1, Logger: covDiscardLogger()})
 	if err != nil {
 		t.Fatal(err)
@@ -1117,7 +1117,7 @@ func TestCovServerStopVariants(t *testing.T) {
 	// HttpServer Shutdown timeout keeps retryable state and can complete later.
 	handlerStarted := make(chan struct{})
 	handlerRelease := make(chan struct{})
-	hs := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	hs := &http.Server{Handler: http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) {
 		close(handlerStarted)
 		<-handlerRelease
 	})}
@@ -1273,7 +1273,7 @@ func TestCovServerUpgradeSuccessVariants(t *testing.T) {
 	cfg2 := covValidConfig()
 	cfg2.TrustProxy = false
 	_ = cfg2
-	srv, err := NewServer(context.Background(), cfg, logger, nil, func(r *http.Request, c *Client) error {
+	srv, err := NewServer(context.Background(), cfg, logger, nil, func(_ *http.Request, c *Client) error {
 		infoCh <- connInfo{addr: c.RemoteAddr}
 		return nil
 	})
@@ -1393,7 +1393,7 @@ func TestCovServerUpgradeSuccessVariants(t *testing.T) {
 	// OnConnect clears clients -> clients nil/state branch.
 	nilClientsSrv := covManualServer()
 	nilClientsDone := make(chan struct{})
-	nilClientsSrv.OnConnect = func(_ *http.Request, c *Client) error {
+	nilClientsSrv.OnConnect = func(_ *http.Request, _ *Client) error {
 		nilClientsSrv.clients = nil
 		close(nilClientsDone)
 		return nil

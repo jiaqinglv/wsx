@@ -71,7 +71,7 @@ func connectCovEventPayload(t *testing.T, name string, data []byte) []byte {
 	return raw
 }
 
-func connectCovDial(t *testing.T, ctx context.Context, conf *ClientConfig) *ClientConnect {
+func connectCovDial(ctx context.Context, t *testing.T, conf *ClientConfig) *ClientConnect {
 	t.Helper()
 	if conf == nil {
 		t.Fatal("config is nil")
@@ -125,7 +125,7 @@ func TestConnectCovNewWebSocketClient(t *testing.T) {
 
 func TestConnectCovDialFailures(t *testing.T) {
 	t.Run("http response error closes body", func(t *testing.T) {
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			http.Error(w, "bad", http.StatusInternalServerError)
 		}))
 		defer srv.Close()
@@ -303,7 +303,7 @@ func TestConnectCovEventsAndDispatch(t *testing.T) {
 
 func TestConnectCovDefaultCallbacksAndReportError(t *testing.T) {
 	ts := newTestWSServer(t, nil)
-	c := connectCovDial(t, context.Background(), &ClientConfig{ConnectUrl: ts.wsURL})
+	c := connectCovDial(context.Background(), t, &ClientConfig{ConnectUrl: ts.wsURL})
 	defer c.Close()
 
 	payload := []byte("ping")
@@ -337,7 +337,7 @@ func TestConnectCovDefaultCallbacksAndReportError(t *testing.T) {
 
 func TestConnectCovSendMethods(t *testing.T) {
 	ts := newTestWSServer(t, nil)
-	c := connectCovDial(t, context.Background(), &ClientConfig{ConnectUrl: ts.wsURL})
+	c := connectCovDial(context.Background(), t, &ClientConfig{ConnectUrl: ts.wsURL})
 
 	if err := c.Send(ws.ClientMessage{}); err == nil {
 		t.Fatal("Send with nil message should fail")
@@ -413,7 +413,7 @@ func TestConnectCovSendMethods(t *testing.T) {
 func TestConnectCovClosePaths(t *testing.T) {
 	t.Run("close callback error", func(t *testing.T) {
 		ts := newTestWSServer(t, nil)
-		c := connectCovDial(t, context.Background(), &ClientConfig{ConnectUrl: ts.wsURL})
+		c := connectCovDial(context.Background(), t, &ClientConfig{ConnectUrl: ts.wsURL})
 		rec := &connectCovErrRecorder{}
 		c.OnError = rec.record
 		closeErr := errors.New("close callback")
@@ -428,7 +428,7 @@ func TestConnectCovClosePaths(t *testing.T) {
 
 	t.Run("close callback panic recovered", func(t *testing.T) {
 		ts := newTestWSServer(t, nil)
-		c := connectCovDial(t, context.Background(), &ClientConfig{ConnectUrl: ts.wsURL})
+		c := connectCovDial(context.Background(), t, &ClientConfig{ConnectUrl: ts.wsURL})
 		rec := &connectCovErrRecorder{}
 		c.OnError = rec.record
 		c.OnClose = func(int64, string) error { panic(errors.New("close panic")) }
@@ -445,7 +445,7 @@ func TestConnectCovClosePaths(t *testing.T) {
 
 	t.Run("conn close error reported", func(t *testing.T) {
 		ts := newTestWSServer(t, nil)
-		c := connectCovDial(t, context.Background(), &ClientConfig{ConnectUrl: ts.wsURL})
+		c := connectCovDial(context.Background(), t, &ClientConfig{ConnectUrl: ts.wsURL})
 		rec := &connectCovErrRecorder{}
 		c.OnError = rec.record
 		if err := c.conn.UnderlyingConn().Close(); err != nil {
@@ -795,7 +795,7 @@ func TestConnectCovHandleControlAndDefaultMessages(t *testing.T) {
 func TestConnectCovReciveDataReadErrorAndPanic(t *testing.T) {
 	t.Run("read error reports and closes", func(t *testing.T) {
 		ts := newTestWSServer(t, nil)
-		c := connectCovDial(t, context.Background(), &ClientConfig{ConnectUrl: ts.wsURL})
+		c := connectCovDial(context.Background(), t, &ClientConfig{ConnectUrl: ts.wsURL})
 		rec := &connectCovErrRecorder{}
 		c.OnError = rec.record
 		var serverConn *websocket.Conn
@@ -816,14 +816,14 @@ func TestConnectCovReciveDataReadErrorAndPanic(t *testing.T) {
 		}
 	})
 
-	t.Run("nil connection returns immediately", func(t *testing.T) {
+	t.Run("nil connection returns immediately", func(_ *testing.T) {
 		c := &ClientConnect{rwMutex: new(sync.RWMutex), status: ws.CLOSED}
 		c.reciveData()
 	})
 
 	t.Run("callback close stops loop", func(t *testing.T) {
 		ts := newTestWSServer(t, nil)
-		c := connectCovDial(t, context.Background(), &ClientConfig{ConnectUrl: ts.wsURL})
+		c := connectCovDial(context.Background(), t, &ClientConfig{ConnectUrl: ts.wsURL})
 		var serverConn *websocket.Conn
 		select {
 		case serverConn = <-ts.newConn:
@@ -850,7 +850,7 @@ func TestConnectCovReciveDataReadErrorAndPanic(t *testing.T) {
 
 	t.Run("panic inside callback recovered", func(t *testing.T) {
 		ts := newTestWSServer(t, nil)
-		c := connectCovDial(t, context.Background(), &ClientConfig{ConnectUrl: ts.wsURL})
+		c := connectCovDial(context.Background(), t, &ClientConfig{ConnectUrl: ts.wsURL})
 		var serverConn *websocket.Conn
 		select {
 		case serverConn = <-ts.newConn:
@@ -909,7 +909,7 @@ func TestConnectCovHeartbeatBranches(t *testing.T) {
 			}
 		})
 		ctx, cancel := context.WithCancel(context.Background())
-		c := connectCovDial(t, ctx, &ClientConfig{ConnectUrl: ts.wsURL, HeartbeatTime: 10 * time.Millisecond})
+		c := connectCovDial(ctx, t, &ClientConfig{ConnectUrl: ts.wsURL, HeartbeatTime: 10 * time.Millisecond})
 		result := make(chan error, 1)
 		go func() { result <- c.Heartbeat() }()
 		for i := 0; i < 2; i++ {
@@ -943,7 +943,7 @@ func TestConnectCovHeartbeatBranches(t *testing.T) {
 				}
 			}
 		})
-		c := connectCovDial(t, context.Background(), &ClientConfig{ConnectUrl: ts.wsURL, HeartbeatTime: 200 * time.Millisecond})
+		c := connectCovDial(context.Background(), t, &ClientConfig{ConnectUrl: ts.wsURL, HeartbeatTime: 200 * time.Millisecond})
 		result := make(chan error, 1)
 		go func() { result <- c.Heartbeat() }()
 		select {
@@ -977,7 +977,7 @@ func TestConnectCovHeartbeatBranches(t *testing.T) {
 			}
 		})
 		ctx, cancel := context.WithCancel(context.Background())
-		c := connectCovDial(t, ctx, &ClientConfig{ConnectUrl: ts.wsURL, HeartbeatTime: 0})
+		c := connectCovDial(ctx, t, &ClientConfig{ConnectUrl: ts.wsURL, HeartbeatTime: 0})
 		result := make(chan error, 1)
 		go func() { result <- c.Heartbeat() }()
 		select {
@@ -1031,7 +1031,7 @@ func TestConnectCovHeartbeatBranches(t *testing.T) {
 
 	t.Run("write error closes and returns error", func(t *testing.T) {
 		ts := newTestWSServer(t, nil)
-		c := connectCovDial(t, context.Background(), &ClientConfig{ConnectUrl: ts.wsURL})
+		c := connectCovDial(context.Background(), t, &ClientConfig{ConnectUrl: ts.wsURL})
 		if err := c.conn.UnderlyingConn().Close(); err != nil {
 			t.Fatalf("close underlying conn failed: %v", err)
 		}
@@ -1044,7 +1044,7 @@ func TestConnectCovHeartbeatBranches(t *testing.T) {
 
 		// runHeartbeat reports the error
 		ts2 := newTestWSServer(t, nil)
-		c2 := connectCovDial(t, context.Background(), &ClientConfig{ConnectUrl: ts2.wsURL})
+		c2 := connectCovDial(context.Background(), t, &ClientConfig{ConnectUrl: ts2.wsURL})
 		rec := &connectCovErrRecorder{}
 		c2.OnError = rec.record
 		if err := c2.conn.UnderlyingConn().Close(); err != nil {
@@ -1056,7 +1056,7 @@ func TestConnectCovHeartbeatBranches(t *testing.T) {
 		}
 	})
 
-	t.Run("stopTimer drains or defaults", func(t *testing.T) {
+	t.Run("stopTimer drains or defaults", func(_ *testing.T) {
 		active := time.NewTimer(time.Hour)
 		stopTimer(active)
 
@@ -1078,7 +1078,7 @@ func (connectCovPanicContext) Value(any) any               { return nil }
 func TestConnectCovListenPanicRecovery(t *testing.T) {
 	t.Run("heartbeat panic recovered", func(t *testing.T) {
 		ts := newTestWSServer(t, nil)
-		c := connectCovDial(t, context.Background(), &ClientConfig{ConnectUrl: ts.wsURL})
+		c := connectCovDial(context.Background(), t, &ClientConfig{ConnectUrl: ts.wsURL})
 		c.baseContext = connectCovPanicContext{}
 		errCh := make(chan ws.EventError, 4)
 		c.OnError = func(et ws.EventError, _ error) {
@@ -1102,7 +1102,7 @@ func TestConnectCovListenPanicRecovery(t *testing.T) {
 
 	t.Run("persistent OnError panic isolated", func(t *testing.T) {
 		ts := newTestWSServer(t, nil)
-		c := connectCovDial(t, context.Background(), &ClientConfig{ConnectUrl: ts.wsURL})
+		c := connectCovDial(context.Background(), t, &ClientConfig{ConnectUrl: ts.wsURL})
 		var serverConn *websocket.Conn
 		select {
 		case serverConn = <-ts.newConn:
@@ -1295,7 +1295,7 @@ func TestConnectCovClientServerNewClientConnectPaths(t *testing.T) {
 
 	t.Run("stop aggregates close errors and still clears clients", func(t *testing.T) {
 		ts := newTestWSServer(t, nil)
-		c := connectCovDial(t, context.Background(), &ClientConfig{ConnectUrl: ts.wsURL})
+		c := connectCovDial(context.Background(), t, &ClientConfig{ConnectUrl: ts.wsURL})
 		if err := c.conn.UnderlyingConn().Close(); err != nil {
 			t.Fatalf("close underlying conn failed: %v", err)
 		}

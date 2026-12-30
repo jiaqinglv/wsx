@@ -12,13 +12,21 @@ import (
 //
 // 其余字段反映空间当前公开只读状态；不包含 live *Map 或锁。nil Space 返回零值快照。
 type SpaceSnapshot struct {
-	SpaceKey          string
-	Version           uint64
-	Members           []MemberSnapshot
-	ParentName        string
-	Deleted           bool
-	Owner             *Server
-	RequireAuth       bool
+	// SpaceKey 空间名称/键。
+	SpaceKey string
+	// Version 成员关系与删除的单调版本号。
+	Version uint64
+	// Members 按 ClientID 升序排序的成员快照。
+	Members []MemberSnapshot
+	// ParentName 父空间键；无父空间或未设置时为空。
+	ParentName string
+	// Deleted 空间是否已标记删除。
+	Deleted bool
+	// Owner 空间所属服务端。
+	Owner *Server
+	// RequireAuth 是否要求空间内操作通过认证。
+	RequireAuth bool
+	// RecheckAuthOnSend 发送前是否重新校验认证。
 	RecheckAuthOnSend bool
 }
 
@@ -96,11 +104,16 @@ func (s *Space) MemberVersion() uint64 {
 // Clients/Spaces 为各自 Map 的独立切片副本并过滤 nil 条目；Map 为 nil 时对应字段为 nil，
 // 非 nil 空 Map 返回非 nil 空切片。客户端/空间元素本身仍为只读引用。
 type ServerSnapshot struct {
-	ID      string
-	Addr    string
-	State   int32
+	// ID 服务端 ID。
+	ID string
+	// Addr 监听地址。
+	Addr string
+	// State 生命周期状态值。
+	State int32
+	// Clients 客户端注册表只读快照。
 	Clients []*Client
-	Spaces  []*Space
+	// Spaces 空间注册表只读快照。
+	Spaces []*Space
 }
 
 // snapshotClientValues 返回 clients 注册表的只读切片快照（过滤 nil 值，语义对齐 snapshotClients）。

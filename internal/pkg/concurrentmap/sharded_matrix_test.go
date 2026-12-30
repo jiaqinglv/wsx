@@ -655,7 +655,7 @@ func TestShardedMapMatrixConcurrentSnapshotConsistency(t *testing.T) {
 							}
 							seen[e.Key] = struct{}{}
 						}
-						rangeSnap := m.RangeInto(nil, func(k, v int) bool {
+						rangeSnap := m.RangeInto(nil, func(_, v int) bool {
 							return v >= 0
 						})
 						rangeSeen := make(map[int]struct{}, len(rangeSnap))

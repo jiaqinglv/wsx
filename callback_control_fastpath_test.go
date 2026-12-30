@@ -28,7 +28,7 @@ func TestCallbackControlFastPathInboundCallbackContext(t *testing.T) {
 			result <- errors.New("callback context token not active")
 			return nil
 		}
-		result <- stopFromChild(srv, ctx)
+		result <- stopFromChild(ctx, srv)
 		return nil
 	}
 	frame := covFrame(SYS_MESSAGE, emitEventFrame(t, EventMessage{EventName: "fastpath"}))

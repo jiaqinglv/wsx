@@ -134,6 +134,7 @@ type writerPoolScheduler struct {
 	slowWriters      atomic.Uint64
 }
 
+// normalizeWriterPoolWorkers 归一化 writer 池 worker 数。
 func normalizeWriterPoolWorkers(workers int) int {
 	if workers <= 0 {
 		return writerPoolDefaultWorkers
@@ -144,6 +145,7 @@ func normalizeWriterPoolWorkers(workers int) int {
 	return workers
 }
 
+// normalizeWriterPoolBatchSize 归一化 writer 池批量大小。
 func normalizeWriterPoolBatchSize(size int) int {
 	if size <= 0 {
 		return writerPoolDefaultBatchSize
@@ -167,6 +169,7 @@ func normalizeWriterPoolOverflowWorkers(workers int) int {
 	return workers
 }
 
+// writerPoolShardCount 根据 worker 数计算分片数。
 func writerPoolShardCount(workers int) int {
 	if workers < 1 {
 		return 1
@@ -178,6 +181,7 @@ func writerPoolShardCount(workers int) int {
 	return count
 }
 
+// writerPoolClientShard 按客户端 ID 混合哈希选择分片。
 func writerPoolClientShard(client *Client, mask uint64) int {
 	// Client.ID 创建后不可变；乘法混合后取低位，使顺序 ID 均匀分布到各分片。
 	x := uint64(client.ID) * 0x9e3779b97f4a7c15
@@ -185,6 +189,7 @@ func writerPoolClientShard(client *Client, mask uint64) int {
 	return int(x & mask)
 }
 
+// newWriterPoolScheduler 创建 writer 池调度器并初始化分片队列。
 func newWriterPoolScheduler(workers int, opts ...int) *writerPoolScheduler {
 	batchSize := writerPoolDefaultBatchSize
 	overflowWorkers := writerPoolDefaultOverflowWorkers
@@ -277,6 +282,7 @@ func (s *writerPoolScheduler) submit(token writerPoolToken) bool {
 	return true
 }
 
+// signalWake 非阻塞唤醒调度协程。
 func (s *writerPoolScheduler) signalWake() {
 	select {
 	case s.wake <- struct{}{}:
@@ -284,6 +290,7 @@ func (s *writerPoolScheduler) signalWake() {
 	}
 }
 
+// pendingCount 统计所有分片当前待处理客户端数。
 func (s *writerPoolScheduler) pendingCount() int64 {
 	var total int64
 	for i := range s.shards {
@@ -353,6 +360,7 @@ func (s *writerPoolScheduler) tryPopShards(start int) (writerPoolToken, bool) {
 	return writerPoolToken{}, false
 }
 
+// stopChClosed 报告调度器停止 channel 是否已关闭。
 func (s *writerPoolScheduler) stopChClosed() bool {
 	select {
 	case <-s.stopCh:
@@ -415,6 +423,7 @@ func (s *writerPoolScheduler) workerLoop(index int, overflow bool) {
 	}
 }
 
+// runToken 执行一个调度令牌对应的客户端批处理写入。
 func (s *writerPoolScheduler) runToken(index int, overflow bool, token writerPoolToken, gid uint64) {
 	c := token.client
 	if c == nil {
@@ -465,6 +474,7 @@ func (s *writerPoolScheduler) watchdog() {
 	}
 }
 
+// maybeSpawnOverflow 在慢消费者积压时按上限补充溢出 worker。
 func (s *writerPoolScheduler) maybeSpawnOverflow() {
 	if s == nil || s.maxOverflow <= 0 {
 		return
@@ -501,6 +511,7 @@ func (s *writerPoolScheduler) spawnOverflowWorker() {
 	go s.workerLoop(s.workers+int(s.overflowWorkers.Load()), true)
 }
 
+// recordWait 记录一次调度等待耗时到直方图与统计。
 func (s *writerPoolScheduler) recordWait(waitNanos int64) {
 	if waitNanos <= 0 {
 		return
@@ -510,6 +521,7 @@ func (s *writerPoolScheduler) recordWait(waitNanos int64) {
 	s.waitHist.record(uint64(waitNanos))
 }
 
+// recordWrite 记录一次写入耗时到直方图与统计。
 func (s *writerPoolScheduler) recordWrite(d time.Duration) {
 	nanos := d.Nanoseconds()
 	if nanos < 0 {
@@ -524,6 +536,7 @@ func (s *writerPoolScheduler) recordWrite(d time.Duration) {
 	}
 }
 
+// recordWriteError 记录一次写错误统计。
 func (s *writerPoolScheduler) recordWriteError(err error) {
 	s.recordWriteErrorWithClose(err, false)
 }
@@ -567,6 +580,7 @@ func (s *writerPoolScheduler) recordWriteErrorWithClose(err error, closing bool)
 	}
 }
 
+// isWriterPoolTimeoutError 判断错误是否为网络超时错误。
 func isWriterPoolTimeoutError(err error) bool {
 	if err == nil {
 		return false
@@ -592,10 +606,12 @@ const (
 	writerPoolHistSlots        = writerPoolHistBuckets + 1
 )
 
+// writerPoolLatencyHistogram 是固定桶延迟直方图。
 type writerPoolLatencyHistogram struct {
 	buckets [writerPoolHistSlots]atomic.Uint64
 }
 
+// writerPoolHistogramIndex 将观测值映射到直方图桶索引。
 func writerPoolHistogramIndex(v uint64) int {
 	if v < writerPoolHistExactBuckets {
 		return int(v)
@@ -608,6 +624,7 @@ func writerPoolHistogramIndex(v uint64) int {
 	return writerPoolHistExactBuckets + (msb-2)*4 + sub
 }
 
+// record 向直方图对应桶累加一次观测。
 func (h *writerPoolLatencyHistogram) record(v uint64) {
 	h.buckets[writerPoolHistogramIndex(v)].Add(1)
 }
@@ -635,6 +652,7 @@ func writerPoolHistogramBucketApprox(idx int, maxObserved uint64) uint64 {
 	return low + width/2
 }
 
+// writerPoolHistogramRank 计算分位点对应的目标排名。
 func writerPoolHistogramRank(total uint64, q int) uint64 {
 	quot := total / 100
 	rem := total % 100
@@ -645,6 +663,7 @@ func writerPoolHistogramRank(total uint64, q int) uint64 {
 	return rank
 }
 
+// writerPoolHistogramQuantile 按分位点从桶计数估算延迟。
 func writerPoolHistogramQuantile(counts *[writerPoolHistSlots]uint64, total uint64, q int, maxObserved uint64) int64 {
 	rank := writerPoolHistogramRank(total, q)
 	var cum uint64
@@ -662,6 +681,7 @@ func writerPoolHistogramQuantile(counts *[writerPoolHistSlots]uint64, total uint
 	return 0
 }
 
+// writerPoolHistogramApproxAt 根据桶索引与最大观测值估算边界值。
 func writerPoolHistogramApproxAt(idx int, maxObserved uint64) int64 {
 	approx := writerPoolHistogramBucketApprox(idx, maxObserved)
 	if maxObserved > 0 && approx > maxObserved {
@@ -670,6 +690,7 @@ func writerPoolHistogramApproxAt(idx int, maxObserved uint64) int64 {
 	return writerPoolHistogramApproxInt64(approx)
 }
 
+// writerPoolHistogramApproxInt64 将 uint64 估算值安全转换为 int64。
 func writerPoolHistogramApproxInt64(v uint64) int64 {
 	const maxInt64 = uint64(1<<63 - 1)
 	if v > maxInt64 {
@@ -698,6 +719,7 @@ func (h *writerPoolLatencyHistogram) quantiles(maxObserved uint64) (p50, p95, p9
 	return p50, p95, p99
 }
 
+// updateAtomicMax 以 CAS 更新原子最大值。
 func updateAtomicMax(dst *atomic.Int64, v int64) {
 	for {
 		old := dst.Load()
@@ -758,6 +780,7 @@ func (s *writerPoolScheduler) stop(ctx context.Context) error {
 	}
 }
 
+// wakeCount 返回调度器累计唤醒次数。
 func (s *writerPoolScheduler) wakeCount() uint64 {
 	if s == nil {
 		return 0
@@ -765,6 +788,7 @@ func (s *writerPoolScheduler) wakeCount() uint64 {
 	return s.wakes.Load()
 }
 
+// isStopped 报告调度器是否已停止。
 func (s *writerPoolScheduler) isStopped() bool {
 	if s == nil {
 		return true
@@ -805,6 +829,7 @@ type writerPoolStatsSnapshot struct {
 	slowWriters      uint64
 }
 
+// snapshot 生成 writer 池调度器指标快照。
 func (s *writerPoolScheduler) snapshot() writerPoolStatsSnapshot {
 	if s == nil {
 		return writerPoolStatsSnapshot{}
@@ -852,6 +877,7 @@ func (s *writerPoolScheduler) snapshot() writerPoolStatsSnapshot {
 	}
 }
 
+// writerPoolHistogramObservedMax 将最大观测值安全转换为 uint64。
 func writerPoolHistogramObservedMax(v int64) uint64 {
 	if v <= 0 {
 		return 0
@@ -994,6 +1020,7 @@ func (c *Client) ensurePoolDrainScheduled() {
 	c.schedulePoolWrite()
 }
 
+// poolClosed 报告客户端所属资源池是否已关闭。
 func (c *Client) poolClosed() bool {
 	if c == nil || c.closedCh == nil {
 		return false
@@ -1045,6 +1072,7 @@ func (c *Client) runPoolWriter(gid uint64) {
 		c.writerGoroutine.Store(gid)
 	}
 	terminal := false
+	// panic 按 client 粒度收尾并置终态，确保 writerDone 必被唤醒且连接不再回到可调度池。
 	defer func() {
 		if r := recover(); r != nil {
 			if sched != nil {
@@ -1067,6 +1095,7 @@ func (c *Client) runPoolWriter(gid uint64) {
 	var drainDeadline time.Time
 
 	for {
+		// 达到批量上限或软时间片后主动让出 worker：若队列仍非空/有 dirty 标记/池已关闭则重新排队。
 		if processed >= batchSize || (processed > 0 && time.Since(taskStart) >= writerPoolSoftSlice) {
 			if c.poolClosed() && c.sendCh.Len() == 0 {
 				terminal = true
@@ -1089,6 +1118,7 @@ func (c *Client) runPoolWriter(gid uint64) {
 		}
 		msg, ok := c.sendCh.TryDequeue()
 		if ok {
+			// 池关闭后转入受 drainDeadline 约束的分块排空；写失败或排空截止才收敛为终态。
 			faultpoint.Trigger(faultpoint.PointWorkerWake)
 			processed++
 			if c.poolClosed() {
@@ -1111,6 +1141,7 @@ func (c *Client) runPoolWriter(gid uint64) {
 			terminal = true
 			return
 		}
+		// 队列暂空时尝试转 idle；若状态已被其他路径改为终态则直接退出，dirty/关闭仍需重新调度。
 		if !c.writerPoolState.CompareAndSwap(int32(writerPoolRunning), int32(writerPoolIdle)) {
 			terminal = writerPoolState(c.writerPoolState.Load()) == writerPoolTerminal
 			return

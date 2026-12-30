@@ -23,7 +23,7 @@ const (
 	defaultClientCloseConcurrency = 16
 )
 
-// WebSocketClientServer Websocket客户端服务器
+// WebSocketClientServer Websocket客户端服务器。
 type WebSocketClientServer struct {
 	EndpointPath string           // 注册到注册中心的终端地址
 	Clients      []*ClientConnect // 客户端
@@ -50,6 +50,7 @@ type WebSocketClientServer struct {
 	closeWorkers   map[uint64]struct{}    // 正在执行 Stop 客户端关闭回调的 goroutine ID 集合（防回调内 Stop 自等待）
 }
 
+// closeTimeoutOrDefault 返回生效的关闭等待超时。
 func (s *WebSocketClientServer) closeTimeoutOrDefault() time.Duration {
 	if s != nil && s.CloseTimeout > 0 {
 		return s.CloseTimeout
@@ -57,6 +58,7 @@ func (s *WebSocketClientServer) closeTimeoutOrDefault() time.Duration {
 	return defaultClientCloseTimeout
 }
 
+// logger 返回服务端日志器；nil 时回退 slog.Default()。
 func (s *WebSocketClientServer) logger() *slog.Logger {
 	if s != nil && s.Logger != nil {
 		return s.Logger
@@ -64,7 +66,7 @@ func (s *WebSocketClientServer) logger() *slog.Logger {
 	return slog.Default()
 }
 
-// Kind 通信协议
+// Kind 通信协议。
 func (s *WebSocketClientServer) Kind() ws.Kind {
 	return ws.KindWebsocket
 }
@@ -96,6 +98,7 @@ func closeClientWithContext(ctx context.Context, client *ClientConnect) error {
 	return closeClientWithContextLogger(ctx, client, client.logger())
 }
 
+// closeClientWithContextLogger 使用显式 logger 关闭客户端。
 func closeClientWithContextLogger(ctx context.Context, client *ClientConnect, logger *slog.Logger) error {
 	return closeClientWithContextInternal(ctx, client, logger, nil, defaultClientCloseTimeout)
 }
@@ -196,7 +199,7 @@ func (s *WebSocketClientServer) Stop(ctx context.Context) error {
 		s.stopDone = stopDone
 		s.mu.Unlock()
 
-		attemptErr, completedErrs := s.closeTrackedClients(ctx)
+		completedErrs, attemptErr := s.closeTrackedClients(ctx)
 
 		s.mu.Lock()
 		if err := s.collectPendingLocked(); err != nil {
@@ -356,24 +359,25 @@ func (s *WebSocketClientServer) hasClientsLocked() bool {
 // closeTrackedClients 关闭并等待当前跟踪的客户端，期间保留未完成的客户端快照。
 // 每批客户端按 CloseConcurrency 有界并发关闭，等待所有批内工作协程退出后返回，
 // 避免遗留工作协程；未完成关闭的客户端保留在 Clients 中供后续 Stop 重试。
-func (s *WebSocketClientServer) closeTrackedClients(ctx context.Context) (error, []error) {
+func (s *WebSocketClientServer) closeTrackedClients(ctx context.Context) ([]error, error) {
 	var completedErrs []error
 	for {
 		if err := ctx.Err(); err != nil {
-			return err, completedErrs
+			return completedErrs, err
 		}
 		clients := s.snapshotClients()
 		if len(clients) == 0 {
-			return nil, completedErrs
+			return completedErrs, nil
 		}
-		waitErr, errs := s.closeClientBatch(ctx, clients)
+		errs, waitErr := s.closeClientBatch(ctx, clients)
 		completedErrs = append(completedErrs, errs...)
 		if waitErr != nil {
-			return waitErr, completedErrs
+			return completedErrs, waitErr
 		}
 	}
 }
 
+// trackedCloseOutcome 汇总批量关闭的等待错误与客户端错误。
 type trackedCloseOutcome struct {
 	waitErr error
 	errs    []error
@@ -390,7 +394,7 @@ func (s *WebSocketClientServer) clientCloseConcurrency() int {
 // closeClientBatch 以有界并发关闭一批客户端，按输入顺序聚合等待错误与关闭错误。
 // feeder 与 worker 均响应 ctx 取消并保证退出：worker 提前退出时 feeder 不会阻塞在 jobs 发送上，
 // 每个客户端的关闭 panic 被隔离并计入对应 outcome.waitErr，不影响其他 worker/feeder。
-func (s *WebSocketClientServer) closeClientBatch(ctx context.Context, clients []*ClientConnect) (error, []error) {
+func (s *WebSocketClientServer) closeClientBatch(ctx context.Context, clients []*ClientConnect) ([]error, error) {
 	if len(clients) == 0 {
 		return nil, nil
 	}
@@ -398,7 +402,7 @@ func (s *WebSocketClientServer) closeClientBatch(ctx context.Context, clients []
 		ctx = context.Background()
 	}
 	if err := ctx.Err(); err != nil {
-		return err, nil
+		return nil, err
 	}
 	outcomes := make([]trackedCloseOutcome, len(clients))
 	workers := s.clientCloseConcurrency()
@@ -409,7 +413,7 @@ func (s *WebSocketClientServer) closeClientBatch(ctx context.Context, clients []
 	ctxDone := safeContextDone(ctx)
 	workersDone := make(chan struct{})
 	var wg sync.WaitGroup
-	var active int32 = int32(workers)
+	var active = int32(workers)
 	wg.Add(workers)
 	for w := 0; w < workers; w++ {
 		go func() {
@@ -452,7 +456,7 @@ feed:
 			waitErr = errors.Join(waitErr, outcome.waitErr)
 		}
 	}
-	return waitErr, errs
+	return errs, waitErr
 }
 
 // closeOneTrackedClientIsolated 隔离单个客户端关闭流程中的 panic，将其转换为 waitErr，
@@ -490,6 +494,7 @@ func (s *WebSocketClientServer) closeOneTrackedClient(ctx context.Context, clien
 	return outcome
 }
 
+// closeClientWithContext 在服务端上下文内关闭单个客户端。
 func (s *WebSocketClientServer) closeClientWithContext(ctx context.Context, client *ClientConnect) error {
 	return closeClientWithContextInternal(ctx, client, s.logger(), func(run func()) {
 		gid := s.markCloseWorker()
@@ -568,7 +573,7 @@ func (s *WebSocketClientServer) rebuildClientIndexLocked() {
 	s.clientIdx = idx
 }
 
-// Endpoint 用于实现注册到注册中心的终端地址，如果不实现这个方法则不会注册到注册中心
+// Endpoint 用于实现注册到注册中心的终端地址，如果不实现这个方法则不会注册到注册中心。
 func (s *WebSocketClientServer) Endpoint() (*url.URL, error) {
 	if s == nil {
 		return nil, errors.New("client server is nil")
@@ -725,7 +730,7 @@ func (s *WebSocketClientServer) NewClientConnect(
 	return clientConnect, nil
 }
 
-// bindCloseCallback 设置内部关闭钩子，关闭完成后移除客户端；不覆盖用户 OnClose 回调
+// bindCloseCallback 设置内部关闭钩子，关闭完成后移除客户端；不覆盖用户 OnClose 回调。
 func (s *WebSocketClientServer) bindCloseCallback(clientConnect *ClientConnect) {
 	if s == nil || clientConnect == nil {
 		return

@@ -1,4 +1,5 @@
 // transport.go 是 Transport 公开 API 适配层：类型/常量/辅助函数委托给 internal/transport。
+
 package ws
 
 import (
@@ -15,6 +16,7 @@ type Kind = wstransport.Kind
 type Header = wstransport.Header
 
 const (
+	// KindWebsocket WebSocket transport 类型标识（公开别名）。
 	KindWebsocket = wstransport.KindWebsocket
 )
 
@@ -24,6 +26,7 @@ type Transporter = wstransport.Transporter
 // Transport 是 websocket transport（仅服务端握手阶段可用），实现位于 internal/transport。
 type Transport = wstransport.Transport
 
+// newTransport 委托 internal/transport 创建 Transport。
 func newTransport(endpoint, operation string, reqHeader, replyHeader http.Header, request *http.Request, pathTemplate string) *Transport {
 	return wstransport.New(endpoint, operation, reqHeader, replyHeader, request, pathTemplate)
 }

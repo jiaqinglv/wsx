@@ -55,6 +55,7 @@ func VerifyNone(t goleak.TestingT, extra ...goleak.Option) {
 	goleak.VerifyNone(&errorIntercept{TestingT: t, dumpDir: os.Getenv(PProfDirEnv)}, opts...)
 }
 
+// errorIntercept 包装 TestingT 以捕获 goleak 的失败输出。
 type errorIntercept struct {
 	goleak.TestingT
 	dumpDir string

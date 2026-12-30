@@ -114,7 +114,7 @@ func TestDesignSpaceMembershipAndDelete(t *testing.T) {
 		spaces:      NewMap[string, *Space](),
 		data:        NewMap[string, any](),
 		serverMutex: new(sync.RWMutex),
-		OnClosed:    func(c *Client) error { return nil },
+		OnClosed:    func(_ *Client) error { return nil },
 		config:      &WSConfig{},
 	}
 	c := NewWebSocketClient(1, "c", "/", PC_WEB, nil, srv)

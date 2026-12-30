@@ -12,18 +12,30 @@ import (
 // 读取时若 rwMutex 非 nil 则在读锁内一次性复制可变字段；nil 锁时直接读取以兼容零值/手工客户端。
 // trace 字段为会话内不可变值。
 type ClientConnectSnapshot struct {
-	ID                 int64
-	Name               string
-	Type               ws.ClientType
-	Status             ws.ClientStatus
-	IsAuth             bool
-	HasConn            bool
-	ConnectTime        time.Time
-	HeartbeatTime      time.Time
+	// ID 客户端唯一 ID。
+	ID int64
+	// Name 客户端名称。
+	Name string
+	// Type 客户端类型。
+	Type ws.ClientType
+	// Status 连接状态。
+	Status ws.ClientStatus
+	// IsAuth 是否已认证或已就绪（无认证模式）。
+	IsAuth bool
+	// HasConn 是否持有活跃连接。
+	HasConn bool
+	// ConnectTime 连接建立时间。
+	ConnectTime time.Time
+	// HeartbeatTime 最近心跳时间。
+	HeartbeatTime time.Time
+	// HeartbeatTimeStamp 心跳发送间隔。
 	HeartbeatTimeStamp time.Duration
-	TraceID            string
-	SpanID             string
-	TraceFlags         byte
+	// TraceID 链路追踪 Trace ID。
+	TraceID string
+	// SpanID 链路追踪 Span ID。
+	SpanID string
+	// TraceFlags 链路追踪标志位。
+	TraceFlags byte
 }
 
 // Snapshot 返回客户端状态快照；nil 接收者返回 Status=ws.CLOSED 的零值快照。
@@ -320,6 +332,7 @@ func (c *ClientConnect) SetOnEventMessage(handler func(message *ws.EventMessage)
 	c.callbackMu.Unlock()
 }
 
+// onAuthHandler 并发安全地读取 OnAuth 回调副本。
 func (c *ClientConnect) onAuthHandler() func(*[]byte) error {
 	if c == nil {
 		return nil
@@ -330,6 +343,7 @@ func (c *ClientConnect) onAuthHandler() func(*[]byte) error {
 	return handler
 }
 
+// onHeartbeatHandler 并发安全地读取 OnHeartbeat 回调副本。
 func (c *ClientConnect) onHeartbeatHandler() func(*[]byte) error {
 	if c == nil {
 		return nil
@@ -340,6 +354,7 @@ func (c *ClientConnect) onHeartbeatHandler() func(*[]byte) error {
 	return handler
 }
 
+// onErrorHandler 并发安全地读取 OnError 回调副本。
 func (c *ClientConnect) onErrorHandler() func(ws.EventError, error) {
 	if c == nil {
 		return nil
@@ -350,6 +365,7 @@ func (c *ClientConnect) onErrorHandler() func(ws.EventError, error) {
 	return handler
 }
 
+// onPingHandler 并发安全地读取 OnPing 回调副本。
 func (c *ClientConnect) onPingHandler() func(*[]byte) error {
 	if c == nil {
 		return nil
@@ -360,6 +376,7 @@ func (c *ClientConnect) onPingHandler() func(*[]byte) error {
 	return handler
 }
 
+// onPongHandler 并发安全地读取 OnPong 回调副本。
 func (c *ClientConnect) onPongHandler() func(*[]byte) error {
 	if c == nil {
 		return nil
@@ -370,6 +387,7 @@ func (c *ClientConnect) onPongHandler() func(*[]byte) error {
 	return handler
 }
 
+// onReConnectHandler 并发安全地读取 OnReConnect 回调副本。
 func (c *ClientConnect) onReConnectHandler() func(*[]byte) error {
 	if c == nil {
 		return nil
@@ -380,6 +398,7 @@ func (c *ClientConnect) onReConnectHandler() func(*[]byte) error {
 	return handler
 }
 
+// onCloseHandler 并发安全地读取 OnClose 回调副本。
 func (c *ClientConnect) onCloseHandler() func(int64, string) error {
 	if c == nil {
 		return nil
@@ -390,6 +409,7 @@ func (c *ClientConnect) onCloseHandler() func(int64, string) error {
 	return handler
 }
 
+// onBinaryMessageHandler 并发安全地读取 OnBinaryMessage 回调副本。
 func (c *ClientConnect) onBinaryMessageHandler() func(uint32, *ClientConnect, *[]byte) error {
 	if c == nil {
 		return nil
@@ -400,6 +420,7 @@ func (c *ClientConnect) onBinaryMessageHandler() func(uint32, *ClientConnect, *[
 	return handler
 }
 
+// onEventMessageHandler 并发安全地读取 OnEventMessage 回调副本。
 func (c *ClientConnect) onEventMessageHandler() func(*ws.EventMessage) error {
 	if c == nil {
 		return nil

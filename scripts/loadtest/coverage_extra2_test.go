@@ -31,7 +31,7 @@ func (c *coverageStepErrCtx) Err() error {
 }
 func (c *coverageStepErrCtx) Value(any) any { return nil }
 
-func setupClientEnvWithServer(t *testing.T, ctx context.Context, srvAddr string, clientCtx context.Context) (*env, error) {
+func setupClientEnvWithServer(clientCtx context.Context, t *testing.T, srvAddr string) (*env, error) {
 	t.Helper()
 	wsCfg := &ws.WSConfig{HeartbeatTimeSeconds: 30, AuthTimeoutSeconds: 5, ProtocolVersion: "auto"}
 	return setupClientEnv(clientCtx, wsCfg, "ws://"+srvAddr+"/", false, nil, nil, testLoadLogger()), nil
@@ -57,14 +57,14 @@ func TestCoverageDialClientHooksCallbacksAndSetupErrors(t *testing.T) {
 	defer stopEnvServer(e)
 
 	oldStart := startLoadClientFn
-	startLoadClientFn = func(c *connect.ClientConnect) error { return errors.New("start boom") }
+	startLoadClientFn = func(_ *connect.ClientConnect) error { return errors.New("start boom") }
 	if _, err := e.dialClient(ctx, 5001, false); err == nil {
 		t.Fatal("dialClient start error not returned")
 	}
 	startLoadClientFn = oldStart
 
 	oldSendAuth := sendAuthDataFn
-	sendAuthDataFn = func(c *connect.ClientConnect, data *[]byte) error { return errors.New("auth send boom") }
+	sendAuthDataFn = func(_ *connect.ClientConnect, _ *[]byte) error { return errors.New("auth send boom") }
 	if _, err := e.dialClient(ctx, 5002, false); err == nil {
 		t.Fatal("dialClient send auth error not returned")
 	}
@@ -90,7 +90,7 @@ func TestCoverageDialClientHooksCallbacksAndSetupErrors(t *testing.T) {
 		t.Fatal("setupEnv invalid config should fail")
 	}
 	oldJoin := joinRoomFn
-	joinRoomFn = func(s *ws.Server, room *ws.Space) error { return errors.New("join boom") }
+	joinRoomFn = func(_ *ws.Server, _ *ws.Space) error { return errors.New("join boom") }
 	joinAddr := freeTCPAddr(t)
 	if _, err := setupEnv(ctx, &ws.WSConfig{Addr: joinAddr, ProtocolVersion: "v1"}, "ws://"+joinAddr+"/", false, nil, nil, testLoadLogger(), "all"); err == nil {
 		joinRoomFn = oldJoin
@@ -165,7 +165,7 @@ func TestCoverageOnAuthAndOnBinaryCallbackBranches(t *testing.T) {
 	}
 	_ = raw.ExitSpace(roomName)
 	oldSendClient := sendClientFn
-	sendClientFn = func(s *ws.Server, space string, id int64, typ ws.ClientMessageType, data any) error {
+	sendClientFn = func(_ *ws.Server, _ string, _ int64, _ ws.ClientMessageType, _ any) error {
 		return errors.New("send client boom")
 	}
 	if err := e.srv.OnAuth(raw, &validAuth); err == nil {
@@ -215,7 +215,7 @@ func TestCoverageBroadcastOnceBranches(t *testing.T) {
 	e.connected.Store(0)
 	e.slowConnected.Store(1)
 	called := false
-	sendAllSpaceFn = func(s *ws.Server, space string, typ ws.ClientMessageType, data any) []error {
+	sendAllSpaceFn = func(_ *ws.Server, _ string, _ ws.ClientMessageType, _ any) []error {
 		called = true
 		return nil
 	}
@@ -224,7 +224,7 @@ func TestCoverageBroadcastOnceBranches(t *testing.T) {
 		t.Fatalf("sync broadcast state called=%v submitted=%d expected=%d", called, e.ctr.bcastSubmitted.Load(), e.ctr.bcastExpected.Load())
 	}
 	// sync error branch.
-	sendAllSpaceFn = func(s *ws.Server, space string, typ ws.ClientMessageType, data any) []error {
+	sendAllSpaceFn = func(_ *ws.Server, _ string, _ ws.ClientMessageType, _ any) []error {
 		return []error{errors.New("sync boom")}
 	}
 	e.broadcastOnce()
@@ -235,24 +235,24 @@ func TestCoverageBroadcastOnceBranches(t *testing.T) {
 	// async submit error, wait error, failed result.
 	e2 := baseEnv()
 	e2.cfg.SpaceBroadcastAsyncEnabled = true
-	sendAllSpaceAsyncFn = func(s *ws.Server, ctx context.Context, space string, typ ws.ClientMessageType, data any) (*ws.BroadcastTask, error) {
+	sendAllSpaceAsyncFn = func(_ *ws.Server, _ context.Context, _ string, _ ws.ClientMessageType, _ any) (*ws.BroadcastTask, error) {
 		return nil, errors.New("async submit boom")
 	}
 	e2.broadcastOnce()
 	if e2.ctr.bcastErrors.Load() != 1 || e2.ctr.bcastSubmitted.Load() != 0 {
 		t.Fatalf("async submit error state errors=%d submitted=%d", e2.ctr.bcastErrors.Load(), e2.ctr.bcastSubmitted.Load())
 	}
-	sendAllSpaceAsyncFn = func(s *ws.Server, ctx context.Context, space string, typ ws.ClientMessageType, data any) (*ws.BroadcastTask, error) {
+	sendAllSpaceAsyncFn = func(_ *ws.Server, _ context.Context, _ string, _ ws.ClientMessageType, _ any) (*ws.BroadcastTask, error) {
 		return nil, nil
 	}
-	waitBroadcastTaskFn = func(t *ws.BroadcastTask, ctx context.Context) (*ws.BroadcastResult, error) {
+	waitBroadcastTaskFn = func(_ *ws.BroadcastTask, _ context.Context) (*ws.BroadcastResult, error) {
 		return nil, errors.New("wait boom")
 	}
 	e2.broadcastOnce()
 	if e2.ctr.bcastErrors.Load() != 2 || e2.ctr.bcastSubmitted.Load() != 1 {
 		t.Fatalf("async wait error state errors=%d submitted=%d", e2.ctr.bcastErrors.Load(), e2.ctr.bcastSubmitted.Load())
 	}
-	waitBroadcastTaskFn = func(t *ws.BroadcastTask, ctx context.Context) (*ws.BroadcastResult, error) {
+	waitBroadcastTaskFn = func(_ *ws.BroadcastTask, _ context.Context) (*ws.BroadcastResult, error) {
 		return &ws.BroadcastResult{Failed: 2}, nil
 	}
 	e2.broadcastOnce()
@@ -329,7 +329,7 @@ func TestCoverageRunLoadAndRampOutputErrorsAndEdges(t *testing.T) {
 	cfg2 := *emptyCfg
 	cfg2.outPath = filepath.Join(t.TempDir(), "out.json")
 	oldMarshal := marshalIndentJSON
-	marshalIndentJSON = func(v any, prefix, indent string) ([]byte, error) { return nil, errors.New("marshal boom") }
+	marshalIndentJSON = func(_ any, _, _ string) ([]byte, error) { return nil, errors.New("marshal boom") }
 	code := runLoad(ctx, &cfg2, ce2, "addr", "ws")
 	marshalIndentJSON = oldMarshal
 	if code != 1 {
@@ -393,7 +393,7 @@ func TestCoverageRunRampEdges(t *testing.T) {
 			var oldMarshal func(any, string, string) ([]byte, error)
 			if tc.stub {
 				oldMarshal = marshalIndentJSON
-				marshalIndentJSON = func(v any, prefix, indent string) ([]byte, error) { return nil, errors.New("marshal boom") }
+				marshalIndentJSON = func(_ any, _, _ string) ([]byte, error) { return nil, errors.New("marshal boom") }
 				defer func() { marshalIndentJSON = oldMarshal }()
 			}
 			if code := runRamp(ctx, cfg, e, addr, "ws"); code != 1 {
@@ -465,7 +465,7 @@ func TestCoverageRunServerOutputAndStopErrors(t *testing.T) {
 	}
 	cfg2 := &config{role: "server", profile: "performance", configPath: "cfg", broadcastInterval: 10 * time.Millisecond, outPath: filepath.Join(t.TempDir(), "out.json")}
 	oldMarshal := marshalIndentJSON
-	marshalIndentJSON = func(v any, prefix, indent string) ([]byte, error) { return nil, errors.New("marshal boom") }
+	marshalIndentJSON = func(_ any, _, _ string) ([]byte, error) { return nil, errors.New("marshal boom") }
 	code := runServer(cctx, cfg2, e2, addr2, "ws")
 	marshalIndentJSON = oldMarshal
 	if code != 1 {
@@ -478,7 +478,7 @@ func TestCoverageRunServerOutputAndStopErrors(t *testing.T) {
 		t.Fatal(err)
 	}
 	oldStop := stopServerFn
-	stopServerFn = func(s *ws.Server, ctx context.Context) error { return errors.New("stop boom") }
+	stopServerFn = func(_ *ws.Server, _ context.Context) error { return errors.New("stop boom") }
 	cfg3 := &config{role: "server", profile: "performance", configPath: "cfg", broadcastInterval: 10 * time.Millisecond, outPath: filepath.Join(t.TempDir(), "out.txt")}
 	code = runServer(cctx, cfg3, e3, addr3, "ws")
 	stopServerFn = oldStop
@@ -625,7 +625,7 @@ func TestCoverageRunCommandErrorBranchesAndModes(t *testing.T) {
 
 	// Client ramp all-slow fast=0 branch and settle timeout failure branch.
 	slowCtx := ctx
-	slowEnv, err := setupClientEnvWithServer(t, ctx, srvAddr, slowCtx)
+	slowEnv, err := setupClientEnvWithServer(slowCtx, t, srvAddr)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -645,7 +645,7 @@ func TestCoverageRunCommandErrorBranchesAndModes(t *testing.T) {
 	}
 
 	// client settle timeout failure.
-	timeoutEnv, err := setupClientEnvWithServer(t, ctx, srvAddr, ctx)
+	timeoutEnv, err := setupClientEnvWithServer(ctx, t, srvAddr)
 	if err != nil {
 		t.Fatal(err)
 	}

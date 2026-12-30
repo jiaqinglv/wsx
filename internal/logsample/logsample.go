@@ -91,6 +91,7 @@ type Config struct {
 	MaxKeys int
 }
 
+// normalizedConfig 是归一化后的日志采样配置。
 type normalizedConfig struct {
 	first      int
 	thereafter int
@@ -100,6 +101,7 @@ type normalizedConfig struct {
 	maxKeys    int
 }
 
+// normalize 为日志采样配置填充默认值并归一无效值。
 func normalize(cfg Config) normalizedConfig {
 	c := normalizedConfig{
 		first:      cfg.First,
@@ -127,21 +129,25 @@ func normalize(cfg Config) normalizedConfig {
 	return c
 }
 
+// recordKey 是采样统计的日志键（级别+消息）。
 type recordKey struct {
 	level   slog.Level
 	message string
 }
 
+// keyState 是单个采样键的窗口状态。
 type keyState struct {
 	windowStart time.Time
 	count       int
 }
 
+// sampleState 是采样键状态表的并发安全容器。
 type sampleState struct {
 	mu      sync.Mutex
 	entries map[recordKey]*keyState
 }
 
+// handler 是带采样能力的 slog.Handler 包装器。
 type handler struct {
 	next  slog.Handler
 	cfg   normalizedConfig
@@ -298,6 +304,7 @@ func (s *sampleState) allow(now time.Time, key recordKey, cfg normalizedConfig) 
 	return s.allowLocked(now, key, cfg)
 }
 
+// allowLocked 在持锁状态下计算本次日志是否放行并推进窗口计数。
 func (s *sampleState) allowLocked(now time.Time, key recordKey, cfg normalizedConfig) bool {
 	if s.entries == nil {
 		s.entries = make(map[recordKey]*keyState)

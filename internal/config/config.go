@@ -44,7 +44,7 @@ const (
 	maxConfigDurationMilliseconds = int64(math.MaxInt64 / int64(time.Millisecond))
 )
 
-// websocket 配置
+// WSConfig 是 WebSocket 服务端配置。
 //
 // 0/-1 语义表：
 //   - IdleTimeout: 0 使用安全默认 60s；-1 显式禁用（同时 http.Server.IdleTimeout=0）；
@@ -91,7 +91,8 @@ type WSConfig struct {
 	SharedPayloadSingleCharge bool `json:"shared_payload_single_charge"`
 	// TLS 配置（可选）；同时提供 cert/key 时启用 wss，默认保持明文 ws。
 	TLSCertFile string `json:"tls_cert_file"`
-	TLSKeyFile  string `json:"tls_key_file"`
+	// TLSKeyFile TLS 私钥文件路径；与 TLSCertFile 同时配置时启用 wss。
+	TLSKeyFile string `json:"tls_key_file"`
 	// TLSReloadIntervalSeconds 为证书文件轮询热更新间隔（秒）opt-in：0（默认）关闭，
 	// 不创建 watcher/不启动后台 goroutine；正数仅在证书文件模式且未设置自定义
 	// tls.Config 时启动 watcher；负数校验失败。
@@ -622,7 +623,7 @@ func (c *WSConfig) Validate() error {
 	return nil
 }
 
-// parseTrustedProxyPrefixes 解析可信代理 IP/CIDR 列表。
+// ParseTrustedProxyPrefixes 解析可信代理 IP/CIDR 列表。
 // 空白项被忽略（与 normalizeTrustedProxies 保持一致），非法项返回错误。
 func ParseTrustedProxyPrefixes(entries []string) ([]netip.Prefix, error) {
 	prefixes := make([]netip.Prefix, 0, len(entries))

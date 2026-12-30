@@ -239,7 +239,7 @@ func BenchmarkStopNotifyProfileAsyncTimeoutResidual(b *testing.B) {
 		srv.clients.Insert(c.ID, c)
 		outcome := c.ensureCloseOutcome()
 		deadline := time.Now().Add(fastCfg.timeout)
-		entry, owner, err := srv.admitStopCallback(c, outcome, notify, deadline, nil, 0)
+		entry, owner, err := srv.admitStopCallback(nil, c, outcome, notify, deadline, 0)
 		if err != nil || !owner {
 			b.Fatalf("timeout scenario admit: owner=%v err=%v", owner, err)
 		}
@@ -375,7 +375,7 @@ func TestStopNotifyProfileBlockedOnClosedTimeoutResidual(t *testing.T) {
 		srv.clients.Insert(c.ID, c)
 		outcome := c.ensureCloseOutcome()
 		deadline := time.Now().Add(fastCfg.timeout)
-		entry, owner, err := srv.admitStopCallback(c, outcome, notify, deadline, nil, 0)
+		entry, owner, err := srv.admitStopCallback(nil, c, outcome, notify, deadline, 0)
 		if err != nil || !owner {
 			t.Fatalf("timeout admit: owner=%v err=%v", owner, err)
 		}

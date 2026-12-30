@@ -33,7 +33,7 @@ func TestMapOperations(t *testing.T) {
 	if v, ok := zero.Get(1); !ok || v != "a" {
 		t.Fatalf("zero map get = %q,%v", v, ok)
 	}
-	zero.Range(func(k int, v string) bool {
+	zero.Range(func(k int, _ string) bool {
 		zero.Del(k)
 		return true
 	})
@@ -160,7 +160,7 @@ func TestMapSnapshotIntoAndRangeInto(t *testing.T) {
 	}
 }
 
-func TestMapConcurrentReadWrite(t *testing.T) {
+func TestMapConcurrentReadWrite(_ *testing.T) {
 	m := NewMap[int, int]()
 	var wg sync.WaitGroup
 	for i := 0; i < 8; i++ {
@@ -344,7 +344,7 @@ func TestMapCompareAndDelete(t *testing.T) {
 	}
 }
 
-func TestMapCompareAndDeleteConcurrent(t *testing.T) {
+func TestMapCompareAndDeleteConcurrent(_ *testing.T) {
 	m := NewMap[int, int]()
 	const keys = 16
 	for i := 0; i < keys; i++ {
@@ -533,7 +533,7 @@ func TestMapRangePanicReentrantPanicAndConcurrent(t *testing.T) {
 
 	// 回调在锁外执行：可删除当前项并重入 Range（嵌套使用独立缓冲）。
 	seen, deleted, nestedRuns := 0, 0, 0
-	m.Range(func(k int, v int) bool {
+	m.Range(func(k int, _ int) bool {
 		seen++
 		if m.Del(k) {
 			deleted++

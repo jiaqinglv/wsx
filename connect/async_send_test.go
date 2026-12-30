@@ -1480,17 +1480,17 @@ func TestAsyncQueueHelperBranches(t *testing.T) {
 	}
 	q.closing = false
 	errBoom := errors.New("boom")
-	if failErr, drainFail := q.classifyWriteErrorLocked(errBoom, now); drainFail || !errors.Is(failErr, errBoom) {
+	if drainFail, failErr := q.classifyWriteErrorLocked(errBoom, now); drainFail || !errors.Is(failErr, errBoom) {
 		t.Fatalf("normal classify=%v/%v", failErr, drainFail)
 	}
 	q.closing = true
 	q.drainErr = context.Canceled
-	if failErr, drainFail := q.classifyWriteErrorLocked(errBoom, now); !drainFail || !errors.Is(failErr, context.Canceled) {
+	if drainFail, failErr := q.classifyWriteErrorLocked(errBoom, now); !drainFail || !errors.Is(failErr, context.Canceled) {
 		t.Fatalf("canceled classify=%v/%v", failErr, drainFail)
 	}
 	q.drainErr = nil
 	q.drainDeadline = now.Add(-time.Second)
-	if failErr, drainFail := q.classifyWriteErrorLocked(errBoom, now); !drainFail || !errors.Is(failErr, ws.ErrCloseTimeout) {
+	if drainFail, failErr := q.classifyWriteErrorLocked(errBoom, now); !drainFail || !errors.Is(failErr, ws.ErrCloseTimeout) {
 		t.Fatalf("deadline classify=%v/%v", failErr, drainFail)
 	}
 

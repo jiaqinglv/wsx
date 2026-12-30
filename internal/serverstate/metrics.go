@@ -27,18 +27,30 @@ type Metrics struct {
 
 // MetricsSnapshot 是 Metrics 的只读值快照；字段均为单次原子读取的观测值。
 type MetricsSnapshot struct {
-	GlobalQueuedBytes   int64
-	BudgetAnomalies     uint64
+	// GlobalQueuedBytes 当前全局排队字节占用。
+	GlobalQueuedBytes int64
+	// BudgetAnomalies 预算计数异常次数。
+	BudgetAnomalies uint64
+	// ForceSettledEntries 强制结算条目数。
 	ForceSettledEntries uint64
-	SharedFramesActive  int64
-	SharedFrameBytes    int64
+	// SharedFramesActive 当前活跃共享广播帧数。
+	SharedFramesActive int64
+	// SharedFrameBytes 当前共享广播帧字节数。
+	SharedFrameBytes int64
+	// FrameBudgetReserves 共享帧预算预留次数。
 	FrameBudgetReserves uint64
+	// FrameBudgetReleases 共享帧预算释放次数。
 	FrameBudgetReleases uint64
-	StopAttempts        uint64
-	StopRemaining       int64
-	StopCloseNanos      int64
-	StopTotalNanos      int64
-	StopStageNanos      [StageCount]int64
+	// StopAttempts Stop 尝试次数。
+	StopAttempts uint64
+	// StopRemaining Stop 剩余未关闭客户端数。
+	StopRemaining int64
+	// StopCloseNanos Stop 关闭客户端阶段耗时（纳秒）。
+	StopCloseNanos int64
+	// StopTotalNanos Stop 总耗时（纳秒）。
+	StopTotalNanos int64
+	// StopStageNanos 各 Stop 阶段耗时（纳秒），按 Stage 索引。
+	StopStageNanos [StageCount]int64
 }
 
 // ReserveGlobalQueuedBytes 在 limit 上限内以 CAS 预留 size 字节全局排队预算。

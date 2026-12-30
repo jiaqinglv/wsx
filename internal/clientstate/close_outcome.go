@@ -200,10 +200,10 @@ func joinOutcomeErrors(errs ...error) error {
 }
 
 // BeginFinalize 原子认领首次 finalize、记录可选 callbackErr/panicErr、确保资源阶段
-// 关闭并按 base→callback→panic 聚合结果，但暂不关闭 CloseDone；返回聚合结果与是否
-// 为首次认领。非首次调用会等待 CloseDone 关闭后返回同一结果。结果在 CommitFinalize
+// 关闭并按 base→callback→panic 聚合结果，但暂不关闭 CloseDone；返回是否首次认领与
+// 聚合结果。非首次调用会等待 CloseDone 关闭后返回同一结果。结果在 CommitFinalize
 // 前对外仍不可见（Result 返回 nil），供根包在关闭 CloseDone 前执行上报/槽位释放。
-func (o *CloseOutcome) BeginFinalize(errs ...error) (error, bool) {
+func (o *CloseOutcome) BeginFinalize(errs ...error) (bool, error) {
 	o.mu.Lock()
 	if o.finalized {
 		done := o.closeChLocked()
@@ -212,7 +212,7 @@ func (o *CloseOutcome) BeginFinalize(errs ...error) (error, bool) {
 		o.mu.Lock()
 		result := o.result
 		o.mu.Unlock()
-		return result, false
+		return false, result
 	}
 	if len(errs) > 0 {
 		o.callbackErr = errs[0]
@@ -228,7 +228,7 @@ func (o *CloseOutcome) BeginFinalize(errs ...error) (error, bool) {
 	o.pendingResult = joinOutcomeErrors(o.baseErr, o.callbackErr, o.panicErr)
 	result := o.pendingResult
 	o.mu.Unlock()
-	return result, true
+	return true, result
 }
 
 // CommitFinalize 发布首次 BeginFinalize 计算的结果并关闭 CloseDone；幂等且仅在所有
@@ -248,7 +248,7 @@ func (o *CloseOutcome) CommitFinalize() {
 // 一次），确保 ResourceDone 已关闭，关闭 CloseDone 并返回结果；并发或重复调用
 // 仅返回同一结果，不重复聚合/关闭。可选参数依次覆盖 callbackErr、panicErr。
 func (o *CloseOutcome) Finalize(errs ...error) error {
-	result, first := o.BeginFinalize(errs...)
+	first, result := o.BeginFinalize(errs...)
 	if first {
 		o.CommitFinalize()
 	}

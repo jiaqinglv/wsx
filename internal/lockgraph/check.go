@@ -23,6 +23,7 @@ func GenerateBaseline(g *Graph) *Baseline {
 	return b
 }
 
+// topoOrder 对锁节点按边做拓扑排序，返回外到内顺序与未排序节点。
 func topoOrder(nodes []Node, edges []Edge) []string {
 	seen := map[string]bool{}
 	indeg := map[string]int{}
@@ -108,12 +109,14 @@ func WriteBaseline(path string, b *Baseline) error {
 	return nil
 }
 
+// exemptionSet 是编译后的豁免匹配集合。
 type exemptionSet struct {
 	edges      map[[2]string]bool
 	nodes      map[string]bool
 	unresolved []Exemption
 }
 
+// compileExemptions 校验并编译豁免配置为匹配集合。
 func compileExemptions(list []Exemption) (exemptionSet, []Issue) {
 	ex := exemptionSet{edges: map[[2]string]bool{}, nodes: map[string]bool{}}
 	var issues []Issue
@@ -148,10 +151,12 @@ func compileExemptions(list []Exemption) (exemptionSet, []Issue) {
 	return ex, issues
 }
 
+// edge 报告指定锁边是否被豁免。
 func (e exemptionSet) edge(from, to string) bool {
 	return e.edges[[2]string{from, to}]
 }
 
+// unresolvedMatch 报告未解析记录是否匹配豁免条件。
 func (e exemptionSet) unresolvedMatch(u Unresolved) bool {
 	for _, x := range e.unresolved {
 		if (x.File == "" || x.File == u.File) &&
@@ -163,6 +168,7 @@ func (e exemptionSet) unresolvedMatch(u Unresolved) bool {
 	return false
 }
 
+// unresolvedKey 生成未解析记录的去重键。
 func unresolvedKey(u Unresolved) string {
 	return strings.Join([]string{u.File, u.Function, u.Action, u.Expr, u.Reason}, "\x00")
 }
@@ -305,6 +311,7 @@ func Check(b *Baseline, g *Graph) CheckReport {
 	return CheckReport{Issues: issues}
 }
 
+// findCycle 在锁边图中查找并返回一个环路径。
 func findCycle(nodes []string, edges []Edge) []string {
 	adj := map[string][]string{}
 	for _, e := range edges {

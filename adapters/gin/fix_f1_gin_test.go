@@ -14,7 +14,7 @@ func TestF1HandlerAbortsAfterUpgradeAttempt(t *testing.T) {
 	srv := newTestServer(t)
 	engine := gin.New()
 	var after atomic.Bool
-	engine.GET("/", func(c *gin.Context) {}, Handler(srv), func(c *gin.Context) {
+	engine.GET("/", func(_ *gin.Context) {}, Handler(srv), func(_ *gin.Context) {
 		after.Store(true)
 	})
 	rec := httptest.NewRecorder()
@@ -28,7 +28,7 @@ func TestF1HandlerAbortsAfterUpgradeAttempt(t *testing.T) {
 
 	nilEngine := gin.New()
 	var afterNil atomic.Bool
-	nilEngine.GET("/", func(c *gin.Context) {}, Handler(nil), func(c *gin.Context) {
+	nilEngine.GET("/", func(_ *gin.Context) {}, Handler(nil), func(_ *gin.Context) {
 		afterNil.Store(true)
 	})
 	rec = httptest.NewRecorder()

@@ -12,7 +12,7 @@ import (
 
 type broadcastFailingWriter struct{ err error }
 
-func (w broadcastFailingWriter) Write(p []byte) (int, error) { return 0, w.err }
+func (w broadcastFailingWriter) Write(_ []byte) (int, error) { return 0, w.err }
 
 type broadcastShortWriter struct{}
 

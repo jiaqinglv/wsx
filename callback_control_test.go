@@ -164,7 +164,7 @@ func TestCallbackControlOnHandshakeEnabled(t *testing.T) {
 	srv := covManualServer()
 	srv.cfg = &WSConfig{CallbackControlEnabled: true, CallbackTimeoutSeconds: 1, CallbackMaxConcurrency: 2}
 	var headerSet, inCallback, lockFree bool
-	srv.OnHandshake = func(r *http.Request, h Header) {
+	srv.OnHandshake = func(_ *http.Request, h Header) {
 		inCallback = srv.inUserCallback()
 		lock := srv.serverLock()
 		lock.Lock()
@@ -556,7 +556,7 @@ func TestCallbackControlUpgradeHTTPIntegration(t *testing.T) {
 	cfg.CallbackTimeoutSeconds = 1
 	cfg.CallbackMaxConcurrency = 2
 	srv, err := NewServer(context.Background(), cfg, covDiscardLogger(), func(s *Server) {
-		s.OnHandshake = func(r *http.Request, h Header) {
+		s.OnHandshake = func(_ *http.Request, h Header) {
 			h.Set("X-B17b", "enabled")
 		}
 	}, nil)

@@ -101,7 +101,7 @@ func TestRound2MalformedFrameReportsAndCloses(t *testing.T) {
 	c := covNewClient(703, nil, srv)
 	c.SetAuth(true)
 	var got EventError
-	c.OnError = func(et EventError, err error) { got = et }
+	c.OnError = func(et EventError, _ error) { got = et }
 	if c.handleMessageWithScope(websocket.BinaryMessage, []byte{1, 2}, nil, nil) {
 		t.Fatal("malformed binary frame should stop reading")
 	}
@@ -170,7 +170,7 @@ func TestRound2StopWaitsInFlightOnConnectAndKeepsResourcesOnTimeout(t *testing.T
 	cfg.ConnectTimeoutSeconds = 10
 	started := make(chan struct{}, 1)
 	release := make(chan struct{})
-	srv, err := NewServer(context.Background(), cfg, covDiscardLogger(), nil, func(_ *http.Request, c *Client) error {
+	srv, err := NewServer(context.Background(), cfg, covDiscardLogger(), nil, func(_ *http.Request, _ *Client) error {
 		select {
 		case started <- struct{}{}:
 		default:
@@ -839,27 +839,27 @@ func TestRound2TrustProxyResolution(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "http://example.com/", nil)
 	req.RemoteAddr = "127.0.0.1:12345"
 	req.Header.Set("X-Forwarded-For", "1.2.3.4, 5.6.7.8")
-	eff, real := resolveRemoteAddr(req, &WSConfig{TrustProxy: true})
-	if eff != "5.6.7.8" || real != "127.0.0.1:12345" {
-		t.Fatalf("default loopback trust: eff=%q real=%q", eff, real)
+	eff, realAddr := resolveRemoteAddr(req, &WSConfig{TrustProxy: true})
+	if eff != "5.6.7.8" || realAddr != "127.0.0.1:12345" {
+		t.Fatalf("default loopback trust: eff=%q real=%q", eff, realAddr)
 	}
 
 	// 默认回环信任下 XFF 链全部为可信代理：不得回退最左（可伪造），安全回退真实对端。
 	reqAllTrusted := httptest.NewRequest(http.MethodGet, "http://example.com/", nil)
 	reqAllTrusted.RemoteAddr = "127.0.0.1:12345"
 	reqAllTrusted.Header.Set("X-Forwarded-For", "127.0.0.2, 127.0.0.3")
-	eff, real = resolveRemoteAddr(reqAllTrusted, &WSConfig{TrustProxy: true})
-	if eff != "127.0.0.1:12345" || real != "127.0.0.1:12345" {
-		t.Fatalf("default all-trusted chain should fall back to real peer: eff=%q real=%q", eff, real)
+	eff, realAddr = resolveRemoteAddr(reqAllTrusted, &WSConfig{TrustProxy: true})
+	if eff != "127.0.0.1:12345" || realAddr != "127.0.0.1:12345" {
+		t.Fatalf("default all-trusted chain should fall back to real peer: eff=%q real=%q", eff, realAddr)
 	}
 
 	// 非回环直连默认不信任 XFF
 	req2 := httptest.NewRequest(http.MethodGet, "http://example.com/", nil)
 	req2.RemoteAddr = "8.8.8.8:12345"
 	req2.Header.Set("X-Forwarded-For", "1.2.3.4")
-	eff, real = resolveRemoteAddr(req2, &WSConfig{TrustProxy: true})
-	if eff != "8.8.8.8:12345" || real != "8.8.8.8:12345" {
-		t.Fatalf("untrusted direct peer should keep RemoteAddr: eff=%q real=%q", eff, real)
+	eff, realAddr = resolveRemoteAddr(req2, &WSConfig{TrustProxy: true})
+	if eff != "8.8.8.8:12345" || realAddr != "8.8.8.8:12345" {
+		t.Fatalf("untrusted direct peer should keep RemoteAddr: eff=%q real=%q", eff, realAddr)
 	}
 
 	// 显式可信代理链：从右向左跳过可信代理

@@ -365,7 +365,7 @@ func TestConnStateConcurrentAccess(t *testing.T) {
 	var wg sync.WaitGroup
 	for i := 0; i < 8; i++ {
 		wg.Add(1)
-		go func(id int) {
+		go func(_ int) {
 			defer wg.Done()
 			for j := 0; j < 100; j++ {
 				ts := now.Add(time.Duration(j) * time.Second)

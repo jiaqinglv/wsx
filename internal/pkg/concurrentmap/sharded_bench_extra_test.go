@@ -119,7 +119,7 @@ func BenchmarkShardedMapRangeInto(b *testing.B) {
 				ran := false
 				for pb.Next() {
 					ran = true
-					buf = m.RangeInto(buf, func(k, v int) bool {
+					buf = m.RangeInto(buf, func(_, v int) bool {
 						total += v
 						return true
 					})

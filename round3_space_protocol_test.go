@@ -421,7 +421,7 @@ func TestRound3SpaceJoinEmptyNameAndNilSpacesCleanup(t *testing.T) {
 	}
 	// SpaceAuth 期间 Name 变为空，最终锁内再次拒绝。
 	var mutating *Space
-	mutating, _ = NewSpace("become-empty", func(cl *Client) bool {
+	mutating, _ = NewSpace("become-empty", func(_ *Client) bool {
 		// 白盒：持锁直接清空私有 name，模拟认证期间空间名被内部改写。
 		mutating.spaceMutex.Lock()
 		mutating.name = ""
@@ -855,8 +855,8 @@ func TestRound3ProxyResolutionAndTransport(t *testing.T) {
 	req.RemoteAddr = "127.0.0.1:1234"
 	req.Header.Set("X-Forwarded-For", "127.0.0.2, 127.0.0.3")
 	cfg := &WSConfig{TrustProxy: true, TrustedProxies: []string{"127.0.0.0/8"}}
-	if eff, real := resolveRemoteAddr(req, cfg); eff != real || eff != "127.0.0.1:1234" {
-		t.Fatalf("explicit all-trusted chain eff=%q real=%q", eff, real)
+	if eff, realAddr := resolveRemoteAddr(req, cfg); eff != realAddr || eff != "127.0.0.1:1234" {
+		t.Fatalf("explicit all-trusted chain eff=%q real=%q", eff, realAddr)
 	}
 
 	// endpointScheme 显式 TrustedProxies 时要求直连对端可信。
@@ -905,7 +905,7 @@ func TestRound3ProxyResolutionAndTransport(t *testing.T) {
 
 func TestRound3BinaryRouterBindServer(t *testing.T) {
 	r := NewBinaryRouter()
-	r.Use(42, func(c *Client, message *[]byte) error { return nil })
+	r.Use(42, func(_ *Client, _ *[]byte) error { return nil })
 	if err := r.Handler()(42, nil, nil); err != nil {
 		t.Fatalf("Handler known type: %v", err)
 	}

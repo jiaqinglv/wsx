@@ -1,3 +1,4 @@
+// Package connect 提供独立 WebSocket 客户端连接、重连代理与异步发送队列管理。
 package connect
 
 import (
@@ -132,16 +133,22 @@ var errConnectionClosed = fmt.Errorf("%s: %w", errConnectionClosedString, ws.Err
 
 // ClientConfig 配置单个 WebSocket 客户端的连接、认证、事件白名单与可选异步发送队列。
 type ClientConfig struct {
-	ID            int64         `json:"id"`
-	Name          string        `json:"name"`
-	ConnectUrl    string        `json:"connect_url"`
+	// ID 客户端连接 ID。
+	ID int64 `json:"id"`
+	// Name 客户端名称。
+	Name string `json:"name"`
+	// ConnectUrl WebSocket 连接 URL。
+	ConnectUrl string `json:"connect_url"` //nolint:revive // 保持公开配置字段名 ConnectUrl 兼容
+	// HeartbeatTime 心跳发送间隔。
 	HeartbeatTime time.Duration `json:"heartbeat_time"`
-	WriteTimeout  time.Duration `json:"write_timeout,omitempty"`
+	// WriteTimeout 写超时；<=0 使用默认 10s。
+	WriteTimeout time.Duration `json:"write_timeout,omitempty"`
 	// ConnectTimeout 拨号/握手总超时，<=0 使用默认 10s；上下文取消也会立即中止等待。
 	ConnectTimeout time.Duration `json:"connect_timeout,omitempty"`
 	// MaxMessageSize 单帧最大字节数（含 4 字节类型头），<=0 使用默认 4MB，1..3 为非法配置。
-	MaxMessageSize int64             `json:"max_message_size,omitempty"`
-	Dialer         *websocket.Dialer `json:"-"`
+	MaxMessageSize int64 `json:"max_message_size,omitempty"`
+	// Dialer 可选自定义 websocket.Dialer；nil 使用内部默认配置。
+	Dialer *websocket.Dialer `json:"-"`
 	// HandshakeHeader 可选额外握手请求头；每次拨号前深拷贝，调用方后续修改不影响已配置连接。
 	HandshakeHeader http.Header `json:"-"`
 	// TLSClientConfig 可选 wss TLS 配置；每次拨号前克隆，优先于 Dialer.TLSClientConfig，
@@ -250,6 +257,7 @@ func redactLogError(err error, rawURL string) string {
 	return sensitiveAssignmentRE.ReplaceAllString(msg, "${1}REDACTED")
 }
 
+// loggerOr 返回 logger；nil 时回退 slog.Default()。
 func loggerOr(logger *slog.Logger) *slog.Logger {
 	if logger != nil {
 		return logger
@@ -265,6 +273,7 @@ func (c *ClientConnect) logger() *slog.Logger {
 	return slog.Default()
 }
 
+// asyncLogRecord 是异步日志队列中的一条日志记录。
 type asyncLogRecord struct {
 	level slog.Level
 	msg   string
@@ -314,6 +323,7 @@ func (c *ClientConnect) beginAsyncWorker() {
 	c.asyncLifecycleMu.Unlock()
 }
 
+// endAsyncWorker 递减活跃异步 worker 计数并在归零时唤醒等待者。
 func (c *ClientConnect) endAsyncWorker() {
 	if c == nil {
 		return
@@ -329,6 +339,7 @@ func (c *ClientConnect) endAsyncWorker() {
 	c.asyncLifecycleMu.Unlock()
 }
 
+// asyncWorkersDoneChan 返回所有异步 worker 退出通知 channel。
 func (c *ClientConnect) asyncWorkersDoneChan() <-chan struct{} {
 	if c == nil {
 		return nil
@@ -584,12 +595,12 @@ func NewWebSocketClientWithContext(
 	}
 
 	// 认证
-	client.OnAuth = func(message *[]byte) error {
+	client.OnAuth = func(_ *[]byte) error {
 		return nil
 	}
 
 	// 心跳
-	client.OnHeartbeat = func(message *[]byte) error {
+	client.OnHeartbeat = func(_ *[]byte) error {
 		return nil
 	}
 
@@ -607,17 +618,17 @@ func NewWebSocketClientWithContext(
 	}
 
 	// pong
-	client.OnPong = func(message *[]byte) error {
+	client.OnPong = func(_ *[]byte) error {
 		return nil
 	}
 
 	// 重连机制
-	client.OnReConnect = func(message *[]byte) error {
+	client.OnReConnect = func(_ *[]byte) error {
 		return nil
 	}
 
 	// 关闭
-	client.OnClose = func(id int64, name string) error {
+	client.OnClose = func(_ int64, _ string) error {
 		return nil
 	}
 
@@ -933,7 +944,7 @@ func (c *ClientConnect) AsyncErrorDroppedCount() uint64 {
 
 // invokeCallback 统一隔离回调 panic；普通回调错误按指定事件类型上报，panic 按 RECOVER_ERROR 上报。
 func (c *ClientConnect) invokeCallback(where string, errType ws.EventError, handler func() error) {
-	cbErr, panicked := safeInvokeErr(c.logger(), where, handler)
+	panicked, cbErr := safeInvokeErr(c.logger(), where, handler)
 	if panicked {
 		c.reportErrorAsync(ws.RECOVER_ERROR, cbErr)
 		return
@@ -943,7 +954,7 @@ func (c *ClientConnect) invokeCallback(where string, errType ws.EventError, hand
 	}
 }
 
-// getConn 获取连接与状态
+// getConn 获取连接与状态。
 func (c *ClientConnect) getConn() (*websocket.Conn, ws.ClientStatus) {
 	if c == nil || c.rwMutex == nil {
 		return nil, ws.CLOSED
@@ -954,7 +965,7 @@ func (c *ClientConnect) getConn() (*websocket.Conn, ws.ClientStatus) {
 	return c.conn, c.status
 }
 
-// isAuth 获取是否已认证/就绪
+// isAuth 获取是否已认证/就绪。
 func (c *ClientConnect) isAuth() bool {
 	if c == nil || c.rwMutex == nil {
 		return false
@@ -965,12 +976,12 @@ func (c *ClientConnect) isAuth() bool {
 	return c.authReady
 }
 
-// isClosedStatus 是否为关闭中或已关闭
+// isClosedStatus 是否为关闭中或已关闭。
 func (c *ClientConnect) isClosedStatus(status ws.ClientStatus) bool {
 	return status == ws.CLOSEING || status == ws.CLOSED
 }
 
-// updateHeartbeat 更新心跳时间
+// updateHeartbeat 更新心跳时间。
 func (c *ClientConnect) updateHeartbeat() {
 	if c == nil || c.rwMutex == nil {
 		return
@@ -980,7 +991,7 @@ func (c *ClientConnect) updateHeartbeat() {
 	c.rwMutex.Unlock()
 }
 
-// writeTimeoutOrDefault 返回写超时时间
+// writeTimeoutOrDefault 返回写超时时间。
 func (c *ClientConnect) writeTimeoutOrDefault() time.Duration {
 	if c != nil && c.writeTimeout > 0 {
 		return c.writeTimeout
@@ -988,7 +999,7 @@ func (c *ClientConnect) writeTimeoutOrDefault() time.Duration {
 	return defaultWriteTimeout
 }
 
-// controlTimeout 返回控制帧写超时时间，缺省 1 秒兜底
+// controlTimeout 返回控制帧写超时时间，缺省 1 秒兜底。
 func (c *ClientConnect) controlTimeout() time.Duration {
 	if c != nil && c.writeTimeout > 0 {
 		return c.writeTimeout
@@ -996,7 +1007,7 @@ func (c *ClientConnect) controlTimeout() time.Duration {
 	return time.Second
 }
 
-// writeMessage 发送消息（SendMutex 仅保护网络写）
+// writeMessage 发送消息（SendMutex 仅保护网络写）。
 func (c *ClientConnect) writeMessage(messageType int, data []byte) error {
 	if c == nil || c.sendMutex == nil {
 		return errors.New("client is nil")
@@ -1016,7 +1027,7 @@ func (c *ClientConnect) writeMessage(messageType int, data []byte) error {
 	return nil
 }
 
-// Ping Ping客户端-查看是否在线（控制帧不取 SendMutex）
+// Ping Ping客户端-查看是否在线（控制帧不取 SendMutex）。
 func (c *ClientConnect) Ping(appData string) error {
 	conn, status := c.getConn()
 	if conn == nil || c.isClosedStatus(status) {
@@ -1025,7 +1036,7 @@ func (c *ClientConnect) Ping(appData string) error {
 	return conn.WriteControl(websocket.PingMessage, []byte(appData), time.Now().Add(c.controlTimeout()))
 }
 
-// Pong 对客户端的ping命令进行返回（控制帧不取 SendMutex）
+// Pong 对客户端的ping命令进行返回（控制帧不取 SendMutex）。
 func (c *ClientConnect) Pong(appData string) error {
 	conn, status := c.getConn()
 	if conn == nil || c.isClosedStatus(status) {
@@ -1040,7 +1051,7 @@ func (c *ClientConnect) Pong(appData string) error {
 	return err
 }
 
-// On 注册事件监听
+// On 注册事件监听。
 func (c *ClientConnect) On(eventName string, event ws.ClientEvent) {
 	if c == nil || eventName == "" || event == nil {
 		return
@@ -1057,7 +1068,7 @@ func (c *ClientConnect) On(eventName string, event ws.ClientEvent) {
 	(*c.event)[eventName] = &event
 }
 
-// Off 移除事件监听
+// Off 移除事件监听。
 func (c *ClientConnect) Off(eventName string) {
 	if c == nil || eventName == "" {
 		return
@@ -1088,7 +1099,7 @@ func (c *ClientConnect) getEvent(eventName string) *ws.ClientEvent {
 	return (*c.event)[eventName]
 }
 
-// Emit 触发
+// Emit 触发。
 func (c *ClientConnect) Emit(eventName string, data *[]byte) error {
 	if c == nil {
 		return errors.New("client is nil")
@@ -1097,29 +1108,29 @@ func (c *ClientConnect) Emit(eventName string, data *[]byte) error {
 	if event == nil || *event == nil {
 		return fmt.Errorf("%w: %s", ws.ErrEventNotFound, eventName)
 	}
-	err, _ := safeInvokeErr(c.logger(), "ClientConnect.Emit", func() error {
+	_, err := safeInvokeErr(c.logger(), "ClientConnect.Emit", func() error {
 		return (*event)(data)
 	})
 	return err
 }
 
 // invokeEvent 分发事件并返回错误与是否发生 panic（用于区分 CALLBACK_ERROR 与 RECOVER_ERROR）。
-func (c *ClientConnect) invokeEvent(eventName string, data *[]byte) (error, bool) {
+func (c *ClientConnect) invokeEvent(eventName string, data *[]byte) (bool, error) {
 	if c == nil {
-		return nil, false
+		return false, nil
 	}
 	event := c.getEvent(eventName)
 	if event == nil || *event == nil {
-		return nil, false
+		return false, nil
 	}
 	return safeInvokeErr(c.logger(), "ClientConnect.EventHandler", func() error {
 		return (*event)(data)
 	})
 }
 
-// dispatchEvent 分发事件
+// dispatchEvent 分发事件。
 func (c *ClientConnect) dispatchEvent(eventName string, data *[]byte) error {
-	err, _ := c.invokeEvent(eventName, data)
+	_, err := c.invokeEvent(eventName, data)
 	return err
 }
 
@@ -1131,7 +1142,7 @@ func (c *ClientConnect) dispatchEventMessage(eventData *ws.EventMessage) {
 		return
 	}
 	if handler := c.onEventMessageHandler(); handler != nil {
-		cbErr, panicked := safeInvokeErr(c.logger(), "ClientConnect.OnEventMessage", func() error {
+		panicked, cbErr := safeInvokeErr(c.logger(), "ClientConnect.OnEventMessage", func() error {
 			return handler(eventData)
 		})
 		if panicked {
@@ -1141,13 +1152,14 @@ func (c *ClientConnect) dispatchEventMessage(eventData *ws.EventMessage) {
 		}
 		return
 	}
-	if eventErr, panicked := c.invokeEvent(eventData.EventName, &eventData.Data); panicked {
+	if panicked, eventErr := c.invokeEvent(eventData.EventName, &eventData.Data); panicked {
 		c.reportErrorAsync(ws.RECOVER_ERROR, eventErr)
 	} else if eventErr != nil {
 		c.reportErrorAsync(ws.CALLBACK_ERROR, eventErr)
 	}
 }
 
+// markAuthReady 幂等标记认证就绪并唤醒心跳协程。
 func (c *ClientConnect) markAuthReady() {
 	if c == nil {
 		return
@@ -1167,7 +1179,7 @@ func (c *ClientConnect) markAuthReady() {
 	}
 }
 
-// 发送认证消息。
+// SendAuthData 发送认证消息。
 // nil/空 data 表示无认证模式：不发送 AUTH 帧，仅标记本地认证就绪。
 // 注意：当前协议没有服务端 AUTH ack，发送成功后仅本地置 IsAuth=true，
 // 不代表服务端已接受认证；服务端拒绝通常表现为随后关闭连接。
@@ -1383,6 +1395,7 @@ func (c *ClientConnect) SendQueueStats() SendQueueStats {
 	return stats
 }
 
+// safeCloseChan 安全关闭 channel 并捕获重复关闭 panic。
 func safeCloseChan(ch chan struct{}) (err error) {
 	if ch == nil {
 		return nil
@@ -1396,7 +1409,7 @@ func safeCloseChan(ch chan struct{}) (err error) {
 	return nil
 }
 
-// signalClosed 确保关闭通知通道只关闭一次
+// signalClosed 确保关闭通知通道只关闭一次。
 func (c *ClientConnect) signalClosed(closedCh chan struct{}) {
 	if c == nil || closedCh == nil {
 		return
@@ -1413,6 +1426,7 @@ func (c *ClientConnect) signalClosed(closedCh chan struct{}) {
 	})
 }
 
+// closeState 是关闭流程初始化阶段交接给清理流程的状态快照。
 type closeState struct {
 	conn   *websocket.Conn
 	doneCh chan struct{}
@@ -1426,6 +1440,7 @@ func (c *ClientConnect) beginClose() (bool, closeState) {
 	return c.beginCloseContext(context.Background())
 }
 
+// beginCloseContext 在锁内完成关闭初始化并判断是否为首次关闭 owner。
 func (c *ClientConnect) beginCloseContext(ctx context.Context) (bool, closeState) {
 	if c == nil || c.rwMutex == nil {
 		return false, closeState{}
@@ -1536,6 +1551,7 @@ func (c *ClientConnect) runClose(st closeState) (retErr error) {
 	return c.runCloseContext(context.Background(), st)
 }
 
+// runCloseContext 执行关闭清理流程并记录/收敛关闭结果。
 func (c *ClientConnect) runCloseContext(ctx context.Context, st closeState) (retErr error) {
 	gid := currentGoroutineID()
 	c.closingGID.Store(gid)
@@ -1649,7 +1665,7 @@ func (c *ClientConnect) finishClose(st closeState, pending []error) error {
 		c.enqueueAsyncLog(slog.LevelInfo, "connection closed", closeArgs...)
 
 		if onClose := c.onCloseHandler(); onClose != nil {
-			cbErr, _ := safeInvokeErr(c.logger(), "ClientConnect.OnClose", func() error {
+			_, cbErr := safeInvokeErr(c.logger(), "ClientConnect.OnClose", func() error {
 				return onClose(clientID, clientName)
 			})
 			if cbErr != nil {
@@ -1802,14 +1818,14 @@ func (c *ClientConnect) waitAuthOrClosed() bool {
 	}
 }
 
-// runHeartbeat 执行心跳并上报错误
+// runHeartbeat 执行心跳并上报错误。
 func (c *ClientConnect) runHeartbeat() {
 	if err := c.Heartbeat(); err != nil {
 		c.reportErrorAsync(ws.HEARTBEAT_ERROR, err)
 	}
 }
 
-// wait 等待监听协程退出
+// wait 等待监听协程退出。
 func (c *ClientConnect) wait() {
 	if c != nil {
 		c.wg.Wait()
@@ -1930,7 +1946,7 @@ func (c *ClientConnect) reportMalformed(et ws.EventError, err error) bool {
 	}
 }
 
-// handleMessage 处理单条已读取的消息，返回 false 表示应结束读循环
+// handleMessage 处理单条已读取的消息，返回 false 表示应结束读循环。
 func (c *ClientConnect) handleMessage(messageType int, data []byte) bool {
 	if c == nil || c.rwMutex == nil {
 		return false
@@ -2015,7 +2031,7 @@ func (c *ClientConnect) handleMessage(messageType int, data []byte) bool {
 		default:
 			handler := c.onBinaryMessageHandler()
 			if handler != nil {
-				cbErr, panicked := safeInvokeErr(c.logger(), "ClientConnect.OnBinaryMessage", func() error {
+				panicked, cbErr := safeInvokeErr(c.logger(), "ClientConnect.OnBinaryMessage", func() error {
 					return handler(uint32(messageData.Type), c, messageData.Data)
 				})
 				if panicked {
@@ -2069,7 +2085,7 @@ func (c *ClientConnect) handleMessage(messageType int, data []byte) bool {
 	return true
 }
 
-// 接受
+// 接受。
 func (c *ClientConnect) reciveData() {
 	defer func() {
 		if err := recover(); err != nil {
@@ -2112,7 +2128,7 @@ func (c *ClientConnect) reciveData() {
 	}
 }
 
-// 心跳发送
+// Heartbeat 发送一次心跳消息。
 func (c *ClientConnect) Heartbeat() error {
 	var timer *time.Timer
 	defer func() {
@@ -2190,7 +2206,7 @@ func (c *ClientConnect) Heartbeat() error {
 	}
 }
 
-// stopTimer 停止定时器
+// stopTimer 停止定时器。
 func stopTimer(timer *time.Timer) {
 	if timer != nil {
 		timer.Stop()

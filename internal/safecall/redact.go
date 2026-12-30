@@ -34,6 +34,7 @@ func RedactString(s string) string {
 	return truncateString(redactRaw(s), maxLogTextBytes)
 }
 
+// redactRaw 对文本执行 URL 与赋值/查询敏感信息脱敏。
 func redactRaw(s string) string {
 	// URL 先单独解析脱敏，避免后续赋值规则只替换查询值而保留 userinfo/路径敏感段。
 	s = urlPattern.ReplaceAllStringFunc(s, redactURL)
@@ -44,6 +45,7 @@ func redactRaw(s string) string {
 	return s
 }
 
+// redactURL 解析并脱敏 URL 中的 userinfo、路径与查询参数。
 func redactURL(raw string) string {
 	u, err := url.Parse(raw)
 	if err != nil {
@@ -81,6 +83,7 @@ func redactURL(raw string) string {
 	return u.String()
 }
 
+// isSensitivePathSegment 判断路径段是否可能是敏感值。
 func isSensitivePathSegment(seg, lower string) bool {
 	if len(seg) >= 16 {
 		return true
@@ -93,6 +96,7 @@ func isSensitivePathSegment(seg, lower string) bool {
 	return strings.ContainsAny(seg, "=~")
 }
 
+// segmentMarksFollowingSecret 判断路径段是否标示其后段为敏感值。
 func segmentMarksFollowingSecret(lower string) bool {
 	switch lower {
 	case "token", "secret", "password", "passwd", "key", "auth", "jwt", "bearer":
@@ -103,15 +107,15 @@ func segmentMarksFollowingSecret(lower string) bool {
 }
 
 // truncateString 按字节上界截断并保持 UTF-8 有效，总长度不超过 max。
-func truncateString(s string, max int) string {
-	if max <= 0 || len(s) <= max {
+func truncateString(s string, maxBytes int) string {
+	if maxBytes <= 0 || len(s) <= maxBytes {
 		return s
 	}
 	const suffix = "..."
-	if max <= len(suffix) {
-		return s[:max]
+	if maxBytes <= len(suffix) {
+		return s[:maxBytes]
 	}
-	cut := max - len(suffix)
+	cut := maxBytes - len(suffix)
 	for cut > 0 && !utf8.RuneStart(s[cut]) {
 		cut--
 	}
@@ -131,12 +135,15 @@ func BoundStack(stack []byte) string {
 	return truncateString(redactRaw(bounded), maxLogStackBytes)
 }
 
+// redactedLogError 是已脱敏错误的内部包装类型。
 type redactedLogError struct {
 	msg string
 }
 
+// Error 返回已脱敏的错误文本。
 func (e *redactedLogError) Error() string { return e.msg }
 
+// redactError 对错误文本脱敏，未变化时保留原错误。
 func redactError(err error) error {
 	if err == nil {
 		return nil
@@ -148,6 +155,7 @@ func redactError(err error) error {
 	return &redactedLogError{msg: msg}
 }
 
+// sanitizeLogArgs 对日志参数中的字符串/错误/Attr/Stringer 递归脱敏。
 func sanitizeLogArgs(args []any) []any {
 	if len(args) == 0 {
 		return args
@@ -179,13 +187,16 @@ func sanitizeLogArgs(args []any) []any {
 	return out
 }
 
+// redactedStringer 包装文本已变化的 Stringer。
 type redactedStringer struct {
 	msg string
 	v   fmt.Stringer
 }
 
+// String 返回已脱敏的 Stringer 文本。
 func (s *redactedStringer) String() string { return s.msg }
 
+// sanitizePanicValue 将 panic 值转字符串并脱敏。
 func sanitizePanicValue(r any) string {
 	return RedactString(fmt.Sprint(r))
 }
@@ -200,21 +211,23 @@ func sanitizeRecord(r slog.Record) slog.Record {
 	return clone
 }
 
+// sanitizeAttr 对 slog.Attr 的值递归脱敏。
 func sanitizeAttr(a slog.Attr) slog.Attr {
 	a.Value = sanitizeValue(a.Value)
 	return a
 }
 
+// sanitizeValue 按 slog.Value 类型递归脱敏。
 func sanitizeValue(v slog.Value) slog.Value {
 	switch v.Kind() {
 	case slog.KindString:
 		return slog.StringValue(RedactString(v.String()))
 	case slog.KindAny:
-		any := v.Any()
-		if err, ok := any.(error); ok && err != nil {
+		val := v.Any()
+		if err, ok := val.(error); ok && err != nil {
 			return slog.AnyValue(redactError(err))
 		}
-		return slog.StringValue(RedactString(fmt.Sprint(any)))
+		return slog.StringValue(RedactString(fmt.Sprint(val)))
 	case slog.KindGroup:
 		attrs := v.Group()
 		out := make([]slog.Attr, len(attrs))

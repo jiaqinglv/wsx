@@ -401,7 +401,7 @@ func TestCovClientWriteLoopAndErrors(t *testing.T) {
 	// Force WriteMessage error by closing the connection while status remains CONNECTED.
 	errClient := covNewClient(22, cc, nil)
 	var errCh = make(chan EventError, 1)
-	errClient.OnError = func(et EventError, err error) { errCh <- et }
+	errClient.OnError = func(et EventError, _ error) { errCh <- et }
 	_ = cc.Close()
 	if errClient.writeMessage(outboundMessage{messageType: websocket.BinaryMessage, data: []byte("x")}) {
 		t.Fatal("writeMessage should fail on closed conn")
@@ -658,11 +658,11 @@ func TestCovClientListenAndReceive(t *testing.T) {
 	cc, sc, cleanup := covWSPair(t)
 	defer cleanup()
 	srv := covServer()
-	srv.OnAuth = func(c *Client, data *[]byte) error { c.SetAuth(true); return nil }
+	srv.OnAuth = func(c *Client, _ *[]byte) error { c.SetAuth(true); return nil }
 	c := covNewClient(50, cc, srv)
 	c.SetAuth(true)
 	eh := make(chan error, 1)
-	c.OnError = func(et EventError, err error) { eh <- err }
+	c.OnError = func(_ EventError, err error) { eh <- err }
 	hb := make(chan struct{}, 1)
 	c.OnHeartbeat = func(*[]byte) error { hb <- struct{}{}; return nil }
 	done := make(chan struct{})

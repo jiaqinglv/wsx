@@ -9,14 +9,16 @@ import (
 // ClientMessageType 二进制消息帧类型（4 字节大端头）。
 type ClientMessageType uint32
 
+// 客户端消息类型常量。
 const (
-	_           ClientMessageType = iota // 首位置空
+	_ = iota // 首位置空
+	// AUTH 认证消息类型。
 	AUTH        ClientMessageType = iota // 认证
 	HEARTBEAT   ClientMessageType = iota // 心跳
 	PING        ClientMessageType = iota // pingMessage
 	PONG        ClientMessageType = iota // pongMessage
-	RES_CONNECT ClientMessageType = iota // 重连
-	SYS_MESSAGE ClientMessageType = iota // 系统消息
+	RES_CONNECT ClientMessageType = iota //nolint:revive // 重连；保持公开 API 兼容
+	SYS_MESSAGE ClientMessageType = iota //nolint:revive // 系统消息；保持公开 API 兼容
 )
 
 // 旧版消息枚举兼容别名（已弃用，仅用于源码迁移，不再保证 wire 兼容）。
@@ -24,7 +26,7 @@ const (
 // 8..19 业务常量请改用自定义 ClientMessageType（非零值）并通过 OnBinaryMessage 处理。
 const (
 	// Deprecated: 旧业务消息类型（值 6 现与 SYS_MESSAGE 冲突），请改用自定义类型与 OnBinaryMessage。
-	BL_MESSAGE ClientMessageType = 6
+	BL_MESSAGE ClientMessageType = 6 //nolint:revive // 保持公开 API 常量名称兼容
 	// Deprecated: 旧系统消息类型值 7；当前 SYS_MESSAGE=6。
 	LegacySYSMessage ClientMessageType = 7
 	// Deprecated: 旧业务常量值 8，请改用自定义 ClientMessageType。
@@ -38,22 +40,22 @@ const (
 	// Deprecated: 旧业务常量值 12，请改用自定义 ClientMessageType。
 	DOWNFILE ClientMessageType = 12
 	// Deprecated: 旧业务常量值 13，请改用自定义 ClientMessageType。
-	CLIENT_INFO ClientMessageType = 13
+	CLIENT_INFO ClientMessageType = 13 //nolint:revive // 保持公开 API 常量名称兼容
 	// Deprecated: 旧业务常量值 14，请改用自定义 ClientMessageType。
-	PIC_UPLOAD ClientMessageType = 14
+	PIC_UPLOAD ClientMessageType = 14 //nolint:revive // 保持公开 API 常量名称兼容
 	// Deprecated: 旧业务常量值 15，请改用自定义 ClientMessageType。
-	VIDEO_UPLOAD ClientMessageType = 15
+	VIDEO_UPLOAD ClientMessageType = 15 //nolint:revive // 保持公开 API 常量名称兼容
 	// Deprecated: 旧业务常量值 16，请改用自定义 ClientMessageType。
-	CONCEAL_PICUPLOAD ClientMessageType = 16
+	CONCEAL_PICUPLOAD ClientMessageType = 16 //nolint:revive // 保持公开 API 常量名称兼容
 	// Deprecated: 旧业务常量值 17，请改用自定义 ClientMessageType。
-	JOIN_SPACE ClientMessageType = 17
+	JOIN_SPACE ClientMessageType = 17 //nolint:revive // 保持公开 API 常量名称兼容
 	// Deprecated: 旧业务常量值 18，请改用自定义 ClientMessageType。
-	EXIT_SPACE ClientMessageType = 18
+	EXIT_SPACE ClientMessageType = 18 //nolint:revive // 保持公开 API 常量名称兼容
 	// Deprecated: 旧业务常量值 19，请改用自定义 ClientMessageType。
-	LOG_UPLOAD ClientMessageType = 19
+	LOG_UPLOAD ClientMessageType = 19 //nolint:revive // 保持公开 API 常量名称兼容
 )
 
-// 消息-客户端统一发送二进制消息
+// ClientMessage 是客户端统一发送的二进制消息结构。
 type ClientMessage struct {
 	Type    ClientMessageType `json:"type"`    // 类型
 	Data    *[]byte           `json:"data"`    // 消息数据-消息中 json 数据部分
@@ -90,26 +92,26 @@ func isControlMessageType(t ClientMessageType) bool {
 // 0<max<4 小于合法最小帧头，同时包装 ErrInvalidMessage 与 ErrMessageTooLarge；类型 0 返回
 // ErrInvalidMessage；超限返回 ErrMessageTooLarge；max==0 表示不限制。
 // 空 payload（仅 4 字节帧头）是合法输入，此时 Data 为空切片。
-func NewClientMessageWithLimit(cmd *[]byte, max int64) (*ClientMessage, error) {
+func NewClientMessageWithLimit(cmd *[]byte, maxSize int64) (*ClientMessage, error) {
 	if cmd == nil {
 		return nil, fmt.Errorf("%w: message is nil", ErrInvalidMessage)
 	}
 	if len(*cmd) < 4 {
 		return nil, fmt.Errorf("%w: message shorter than 4-byte header", ErrInvalidMessage)
 	}
-	if max < 0 {
+	if maxSize < 0 {
 		return nil, fmt.Errorf("%w: max frame limit must not be negative", ErrInvalidMessage)
 	}
-	if max > 0 && max < 4 {
-		return nil, fmt.Errorf("%w: %w: max frame limit %d is smaller than 4-byte header", ErrInvalidMessage, ErrMessageTooLarge, max)
+	if maxSize > 0 && maxSize < 4 {
+		return nil, fmt.Errorf("%w: %w: max frame limit %d is smaller than 4-byte header", ErrInvalidMessage, ErrMessageTooLarge, maxSize)
 	}
 
 	mType := binary.BigEndian.Uint32((*cmd)[:4])
 	if mType == 0 {
 		return nil, fmt.Errorf("%w: message type is empty", ErrInvalidMessage)
 	}
-	if max > 0 && int64(len(*cmd)) > max {
-		return nil, fmt.Errorf("%w: frame size %d exceeds limit %d", ErrMessageTooLarge, len(*cmd), max)
+	if maxSize > 0 && int64(len(*cmd)) > maxSize {
+		return nil, fmt.Errorf("%w: frame size %d exceeds limit %d", ErrMessageTooLarge, len(*cmd), maxSize)
 	}
 	msgData := (*cmd)[4:]
 	msg := &ClientMessage{
@@ -164,7 +166,7 @@ func NewSendMessageWithObject(t ClientMessageType, obj any) (*ClientMessage, err
 	return NewSendMessage(t, &data)
 }
 
-// 客户端认证
+// ClientAuthMessage 是客户端认证消息结构。
 type ClientAuthMessage struct {
 	ClientType ClientType `json:"type"`      // 客户端类型
 	ID         int64      `json:"id"`        // 客户端ID
@@ -172,7 +174,7 @@ type ClientAuthMessage struct {
 	Token      string     `json:"token"`     // token认证信息
 }
 
-// ParseClientAuthMessage 解析认证消息 JSON
+// ParseClientAuthMessage 解析认证消息 JSON。
 func ParseClientAuthMessage(data []byte) (*ClientAuthMessage, error) {
 	auth := new(ClientAuthMessage)
 	if err := json.Unmarshal(data, auth); err != nil {
@@ -181,7 +183,7 @@ func ParseClientAuthMessage(data []byte) (*ClientAuthMessage, error) {
 	return auth, nil
 }
 
-// NewClientAuthMessage 接受认证消息并解析，返回携带 AUTH 类型的消息帧
+// NewClientAuthMessage 接受认证消息并解析，返回携带 AUTH 类型的消息帧。
 func NewClientAuthMessage(data []byte) (*ClientMessage, error) {
 	if _, err := ParseClientAuthMessage(data); err != nil {
 		return nil, err
@@ -190,7 +192,7 @@ func NewClientAuthMessage(data []byte) (*ClientMessage, error) {
 	return NewSendMessage(AUTH, &payload)
 }
 
-// IsKnownMessageType 判断是否为已知消息类型
+// IsKnownMessageType 判断是否为已知消息类型。
 func IsKnownMessageType(t ClientMessageType) bool {
 	return t >= AUTH && t <= SYS_MESSAGE
 }

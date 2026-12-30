@@ -19,6 +19,7 @@ var callbackMetrics = []metric{
 	{name: "ws_server_callback_rejected_total", help: "Total callback requests rejected.", kind: counter, value: uint64Value(func(s ws.ServerStats) uint64 { return s.CallbackRejected })},
 }
 
+// appendCallbackMetrics 将回调指标以 Prometheus 文本格式追加到 buf。
 func appendCallbackMetrics(buf *bytes.Buffer, stats ws.ServerStats) {
 	for _, m := range callbackMetrics {
 		buf.WriteString("# HELP ")

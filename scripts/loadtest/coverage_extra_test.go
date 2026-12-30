@@ -432,7 +432,7 @@ func TestCoverageReporterJSONProfileAndTLS(t *testing.T) {
 		t.Fatal("bad json path should fail")
 	}
 	oldMarshal := marshalIndentJSON
-	marshalIndentJSON = func(v any, prefix, indent string) ([]byte, error) { return nil, errors.New("marshal boom") }
+	marshalIndentJSON = func(_ any, _, _ string) ([]byte, error) { return nil, errors.New("marshal boom") }
 	if err := writeJSONReport(filepath.Join(t.TempDir(), "x.json"), jsonReport{}); err == nil {
 		t.Fatal("marshal error should be returned")
 	}

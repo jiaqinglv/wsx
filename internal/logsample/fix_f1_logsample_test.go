@@ -15,8 +15,8 @@ func fixF1Rec(level slog.Level, msg string) slog.Record {
 }
 
 func TestF1SecurityEventsAlwaysKeptUnderFlood(t *testing.T) {
-	cap := &captureHandler{}
-	h := New(cap, Config{
+	capture := &captureHandler{}
+	h := New(capture, Config{
 		First:      1,
 		Thereafter: 0,
 		Period:     time.Hour,
@@ -28,14 +28,14 @@ func TestF1SecurityEventsAlwaysKeptUnderFlood(t *testing.T) {
 	for i := 0; i < 20; i++ {
 		_ = h.Handle(ctx, fixF1Rec(slog.LevelInfo, "noisy"))
 	}
-	if got := cap.count(); got != 1 {
+	if got := capture.count(); got != 1 {
 		t.Fatalf("noisy forwarded = %d, want 1", got)
 	}
 	// Security audit records bypass sampling even after flood.
 	for i := 0; i < 5; i++ {
 		_ = h.Handle(ctx, fixF1Rec(slog.LevelInfo, "auth failed"))
 	}
-	if got := cap.count(); got != 6 {
+	if got := capture.count(); got != 6 {
 		t.Fatalf("security forwarded count = %d, want 6", got)
 	}
 	// State table remains bounded by MaxKeys.

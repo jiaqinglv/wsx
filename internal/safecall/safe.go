@@ -149,7 +149,6 @@ func (t *FlightTracker) Done() {
 	t.mu.Unlock()
 }
 
-// wait 等待计数归零；取消优先：ctx 已取消/超时始终返回 ctx.Err()（即使计数为 0）。
 // Wait 等待在途计数归零；ctx 取消/超时优先返回 ctx.Err()。
 func (t *FlightTracker) Wait(ctx context.Context) error {
 	if ctx == nil {

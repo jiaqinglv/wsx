@@ -328,7 +328,7 @@ func TestCloseOutcomeAccessorsAndCustomChannels(t *testing.T) {
 		t.Fatal("outcome should not be finalized before BeginFinalize")
 	}
 
-	result, first := o.BeginFinalize()
+	first, result := o.BeginFinalize()
 	if !first || result == nil {
 		t.Fatalf("BeginFinalize = %v, %v", result, first)
 	}
@@ -348,7 +348,7 @@ func TestCloseOutcomeAccessorsAndCustomChannels(t *testing.T) {
 		t.Fatalf("Result = %v, want %v", o.Result(), result)
 	}
 	o.CommitFinalize()
-	if res2, first2 := o.BeginFinalize(); first2 || res2 != result {
+	if first2, res2 := o.BeginFinalize(); first2 || res2 != result {
 		t.Fatalf("second BeginFinalize = %v, %v want %v, false", res2, first2, result)
 	}
 }
@@ -356,14 +356,14 @@ func TestCloseOutcomeAccessorsAndCustomChannels(t *testing.T) {
 func TestCloseOutcomeBeginFinalizeWaitsForCommit(t *testing.T) {
 	o := NewCloseOutcome()
 	base := errors.New("base")
-	if _, first := o.BeginFinalize(base); !first {
+	if first, _ := o.BeginFinalize(base); !first {
 		t.Fatal("first BeginFinalize should claim")
 	}
 	started := make(chan struct{})
 	done := make(chan error, 1)
 	go func() {
 		close(started)
-		result, first := o.BeginFinalize()
+		first, result := o.BeginFinalize()
 		if first {
 			t.Errorf("second BeginFinalize should not claim")
 		}

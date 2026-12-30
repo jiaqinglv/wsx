@@ -16,7 +16,7 @@ const (
 	defaultLogSampleMaxKeys       = 1024
 )
 
-// ClientConfig.Clone 返回配置深拷贝（nil 安全）；切片、握手头与 TLS 配置均独立复制，
+// Clone 返回配置深拷贝（nil 安全）；切片、握手头与 TLS 配置均独立复制，
 // Logger 指针按值共享，调用方修改副本不会影响原配置。
 func (c *ClientConfig) Clone() *ClientConfig {
 	if c == nil {
@@ -66,6 +66,7 @@ func (c *ClientConfig) ApplyDefaults() {
 	applyClientLogSampleDefaults(c)
 }
 
+// applyClientLogSampleDefaults 为客户端日志采样配置填充默认值。
 func applyClientLogSampleDefaults(c *ClientConfig) {
 	if c == nil {
 		return
@@ -139,6 +140,7 @@ func validateClientLogSampleConfig(conf *ClientConfig) error {
 	return nil
 }
 
+// clientLogSampleConfig 将 ClientConfig 采样字段转换为 logsample.Config。
 func clientLogSampleConfig(conf *ClientConfig) logsample.Config {
 	if conf == nil {
 		return logsample.Config{}
@@ -160,22 +162,27 @@ type sampledLoggerHandler struct {
 
 var _ slog.Handler = (*sampledLoggerHandler)(nil)
 
+// Enabled 透传底层 handler 的日志级别判定。
 func (h *sampledLoggerHandler) Enabled(ctx context.Context, level slog.Level) bool {
 	return h.inner.Enabled(ctx, level)
 }
 
+// Handle 透传底层 handler 的日志处理。
 func (h *sampledLoggerHandler) Handle(ctx context.Context, r slog.Record) error {
 	return h.inner.Handle(ctx, r)
 }
 
+// WithAttrs 透传属性复制并保持包装标记。
 func (h *sampledLoggerHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
 	return &sampledLoggerHandler{inner: h.inner.WithAttrs(attrs)}
 }
 
+// WithGroup 透传分组复制并保持包装标记。
 func (h *sampledLoggerHandler) WithGroup(name string) slog.Handler {
 	return &sampledLoggerHandler{inner: h.inner.WithGroup(name)}
 }
 
+// isSampledLogger 判断 logger 是否已带采样包装，避免重复包装。
 func isSampledLogger(logger *slog.Logger) bool {
 	if logger == nil {
 		return false

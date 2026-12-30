@@ -34,6 +34,7 @@ import (
 // clock-reading jitter rather than a genuine clock rollback.
 const defaultRollbackTolerance = 100 * time.Millisecond
 
+// rollbackTolerance 返回给定窗口对应的时钟回拨容差纳秒数。
 func rollbackTolerance(window time.Duration) uint64 {
 	if window <= 0 {
 		return 0
@@ -91,6 +92,7 @@ func AllowWindowWithTolerance(last *atomic.Int64, now time.Time, window, toleran
 	return allowWindow(last, now, window, tol)
 }
 
+// allowWindow 判断原子时间戳在窗口与容差内是否放行并更新。
 func allowWindow(last *atomic.Int64, now time.Time, window time.Duration, tolerance uint64) bool {
 	if last == nil {
 		return true
@@ -122,6 +124,7 @@ func allowWindow(last *atomic.Int64, now time.Time, window time.Duration, tolera
 	}
 }
 
+// normalizeNano 将非正纳秒值归一为 1。
 func normalizeNano(nano int64) int64 {
 	if nano == 0 {
 		return 1

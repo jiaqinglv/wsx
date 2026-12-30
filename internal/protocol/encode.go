@@ -19,7 +19,9 @@ func AppendJSON(dst []byte, v any) ([]byte, error) {
 
 const maxAppendJSONDepth = 64
 
+// appendJSONValue 将值编码并追加到 dst，常用类型走快速路径。
 func appendJSONValue(dst []byte, v any, depth int) ([]byte, error) {
+	// 深度超限时回退标准库编码，避免恶意嵌套导致栈溢出。
 	if depth > maxAppendJSONDepth {
 		b, err := json.Marshal(v)
 		if err != nil {
@@ -94,6 +96,7 @@ func appendJSONValue(dst []byte, v any, depth int) ([]byte, error) {
 			}
 		}
 		return append(dst, ']'), nil
+	// map 输出前对键排序，保证同一 map 多次编码字节稳定（契约/测试可复现）。
 	case map[string]string:
 		if x == nil {
 			return append(dst, "null"...), nil

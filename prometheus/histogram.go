@@ -106,6 +106,7 @@ func (h *Histogram) WriteText(w io.Writer) error {
 	return nil
 }
 
+// appendText 将直方图以 Prometheus 文本格式追加到 buf。
 func (h *Histogram) appendText(buf *bytes.Buffer) {
 	buf.WriteString("# HELP ")
 	buf.WriteString(h.name)
@@ -142,6 +143,7 @@ func (h *Histogram) appendText(buf *bytes.Buffer) {
 	buf.WriteByte('\n')
 }
 
+// addFloat64 对原子存储的 float64 位模式执行 CAS 累加。
 func addFloat64(bits *atomic.Uint64, delta float64) {
 	for {
 		old := bits.Load()
@@ -152,6 +154,7 @@ func addFloat64(bits *atomic.Uint64, delta float64) {
 	}
 }
 
+// validMetricName 校验指标名是否符合 Prometheus 命名规则。
 func validMetricName(name string) bool {
 	if name == "" {
 		return false
@@ -169,6 +172,7 @@ func validMetricName(name string) bool {
 	return true
 }
 
+// escapeHelp 转义 HELP 文本中的反斜杠与换行。
 func escapeHelp(s string) string {
 	needsEscape := false
 	for i := 0; i < len(s); i++ {

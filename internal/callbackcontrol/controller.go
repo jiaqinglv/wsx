@@ -15,10 +15,15 @@ const workerIdleTimeout = 100 * time.Millisecond
 
 // Stats 是 Controller 的一致性快照。
 type Stats struct {
-	Active   int
+	// Active 当前活跃回调数。
+	Active int
+	// Residual 超时后残留回调数。
 	Residual int
+	// Timeouts 超时次数。
 	Timeouts uint64
+	// Acquired 累计获取并发槽次数。
 	Acquired uint64
+	// Rejected 因并发满拒绝次数。
 	Rejected uint64
 }
 
@@ -122,6 +127,7 @@ func (c *Controller) doWithStop(ctx context.Context, stop <-chan struct{}, timeo
 	return c.doImpl(ctx, stop, timeout, nil, fn, releaseHook{fn: onDone})
 }
 
+// doImpl 是回调并发控制核心：参数校验、准入、超时/取消裁决与资源回收。
 func (c *Controller) doImpl(ctx context.Context, stop <-chan struct{}, timeout time.Duration, fnGID func(uint64), fn func(), hook releaseHook) error {
 	finish := func(err error) error {
 		hook.run()
@@ -159,6 +165,7 @@ func (c *Controller) doImpl(ctx context.Context, stop <-chan struct{}, timeout t
 	}
 	c.acquired.Add(1)
 
+	// 无超时路径直接在调用方 goroutine 执行并立即归还槽位，不经过 worker 队列。
 	if timeout <= 0 {
 		var err error
 		if fnGID != nil {
@@ -170,6 +177,8 @@ func (c *Controller) doImpl(ctx context.Context, stop <-chan struct{}, timeout t
 		return finish(err)
 	}
 
+	// 超时路径提交异步 worker；settle 在超时/取消时标记 abandoned 并计入 residual，
+	// 回调仍可能在 worker 中继续运行，但不阻塞调用方返回。
 	t := acquireTask(c, fnGID, fn, hook)
 	c.enqueueTask(t)
 
@@ -214,6 +223,7 @@ type releaseHook struct {
 	node *seqNode
 }
 
+// run 是 worker 主循环：消费任务、记录 goroutine ID 并在空闲超时后退出。
 func (h releaseHook) run() {
 	if h.seq != nil {
 		h.seq.releaseNode(h.node)
@@ -240,6 +250,7 @@ var taskPool = sync.Pool{
 	New: func() any { return &task{done: make(chan error, 1)} },
 }
 
+// acquireTask 从对象池获取并初始化异步任务。
 func acquireTask(c *Controller, fnGID func(uint64), fn func(), hook releaseHook) *task {
 	t := taskPool.Get().(*task)
 	t.ctrl = c
@@ -251,6 +262,7 @@ func acquireTask(c *Controller, fnGID func(uint64), fn func(), hook releaseHook)
 	return t
 }
 
+// recycleTask 清空任务引用后归还对象池。
 func recycleTask(t *task) {
 	t.ctrl = nil
 	t.fn = nil
@@ -263,6 +275,7 @@ func recycleTask(t *task) {
 
 var timerPool sync.Pool
 
+// acquireTimer 从对象池获取已停止的 time.Timer。
 func acquireTimer(d time.Duration) *time.Timer {
 	if v := timerPool.Get(); v != nil {
 		t := v.(*time.Timer)
@@ -272,6 +285,7 @@ func acquireTimer(d time.Duration) *time.Timer {
 	return time.NewTimer(d)
 }
 
+// releaseTimer 停止并排空 timer 后归还对象池。
 func releaseTimer(t *time.Timer) {
 	if !t.Stop() {
 		select {
@@ -282,6 +296,7 @@ func releaseTimer(t *time.Timer) {
 	timerPool.Put(t)
 }
 
+// worker 是执行异步回调的常驻 worker 及其 goroutine ID。
 type worker struct {
 	ctrl  *Controller
 	tasks chan *task
@@ -311,6 +326,7 @@ func (c *Controller) enqueueTask(t *task) {
 	c.poolMu.Unlock()
 }
 
+// executeTask 执行任务、写回结果并回收已完成任务。
 func (c *Controller) executeTask(w *worker, t *task) {
 	err := invokeTask(t.fnGID, t.fn, w.gid)
 	t.mu.Lock()
@@ -329,6 +345,7 @@ func (c *Controller) executeTask(w *worker, t *task) {
 	t.done <- err
 }
 
+// run 是 worker 主循环：消费任务、记录 goroutine ID 并在空闲超时后退出。
 func (w *worker) run(initial *task) {
 	w.gid = safecall.CurrentGoroutineID()
 	c := w.ctrl

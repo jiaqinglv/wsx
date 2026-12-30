@@ -484,8 +484,8 @@ func TestRound4ProxyFailClosedAndTLSCache(t *testing.T) {
 	if isTrustedProxyRequest(req, badCfg) {
 		t.Fatal("invalid trusted_proxies config must fail closed")
 	}
-	if eff, real := resolveRemoteAddr(req, badCfg); eff != req.RemoteAddr || real != req.RemoteAddr {
-		t.Fatalf("fail-closed resolve = %q/%q, want %q", eff, real, req.RemoteAddr)
+	if eff, realAddr := resolveRemoteAddr(req, badCfg); eff != req.RemoteAddr || realAddr != req.RemoteAddr {
+		t.Fatalf("fail-closed resolve = %q/%q, want %q", eff, realAddr, req.RemoteAddr)
 	}
 
 	certFile, keyFile := generateSelfSignedCert(t)
@@ -522,10 +522,10 @@ func TestRound4MessageEventErrorBoundaries(t *testing.T) {
 	if _, err := NewClientMessageWithLimit(&frame, -1); !errors.Is(err, ErrInvalidMessage) {
 		t.Fatalf("negative max err = %v", err)
 	}
-	for max := int64(1); max < 4; max++ {
-		_, err := NewClientMessageWithLimit(&frame, max)
+	for maxSize := int64(1); maxSize < 4; maxSize++ {
+		_, err := NewClientMessageWithLimit(&frame, maxSize)
 		if !errors.Is(err, ErrInvalidMessage) || !errors.Is(err, ErrMessageTooLarge) {
-			t.Fatalf("max=%d err = %v, want ErrInvalidMessage+ErrMessageTooLarge", max, err)
+			t.Fatalf("max=%d err = %v, want ErrInvalidMessage+ErrMessageTooLarge", maxSize, err)
 		}
 	}
 	var nilCmd *[]byte

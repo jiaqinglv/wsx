@@ -52,7 +52,7 @@ func TestF5SnowflakeSlowClockExhaustsBudget(t *testing.T) {
 	}
 	now.Store(epoch + 100 - 1000)
 	var sleeps atomic.Int64
-	sf.sleepFunc = func(d time.Duration) {
+	sf.sleepFunc = func(_ time.Duration) {
 		sleeps.Add(1)
 		// 远慢于请求的等待量，累计预算耗尽后必须返回错误。
 		now.Add(1)

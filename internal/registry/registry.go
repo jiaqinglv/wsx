@@ -51,8 +51,11 @@ var (
 
 // Entry 是注册表中的最小客户端条目，不包含根包类型。
 type Entry struct {
-	ID           int64
-	Token        uint64
+	// ID 客户端 ID。
+	ID int64
+	// Token 注册令牌。
+	Token uint64
+	// RegisteredAt 注册时间。
 	RegisteredAt time.Time
 	// Owner 是调用方提供的不透明身份标签（如会话 owner 标识），用于
 	// CompareAndDelete 的 CAS 删除；0 表示未设置。
@@ -61,14 +64,19 @@ type Entry struct {
 
 // State 是注册表在单个锁区间内获取的完整只读快照。
 type State struct {
-	Epoch           uint64
+	// Epoch 注册表代次。
+	Epoch uint64
+	// AdmissionClosed 是否已关闭准入。
 	AdmissionClosed bool
-	Entries         []Entry
-	Pending         []Reservation
+	// Entries 当前已注册条目快照。
+	Entries []Entry
+	// Pending 尚未绑定客户端的预留快照。
+	Pending []Reservation
 }
 
 // Reservation 表示已预占但尚未绑定客户端的配额凭证，由 Reserve 返回。
 type Reservation struct {
+	// Seq 预留序号。
 	Seq uint64
 }
 
@@ -104,6 +112,7 @@ func New(maxCapacity int) (*Registry, error) {
 	}, nil
 }
 
+// validateCapacity 校验注册表容量上限合法性。
 func validateCapacity(capacity int) error {
 	if capacity < 0 || capacity > MaxReservations {
 		return ErrInvalidCapacity
@@ -111,6 +120,7 @@ func validateCapacity(capacity int) error {
 	return nil
 }
 
+// validID 报告客户端 ID 是否为正数。
 func validID(id int64) bool {
 	return id > 0
 }
@@ -188,6 +198,7 @@ func (r *Registry) nextAutoTokenLocked() (uint64, bool) {
 	return r.nextToken | TokenNamespaceBit, true
 }
 
+// tokenInUseLocked 在锁内检查 token 是否已占用。
 func (r *Registry) tokenInUseLocked(token uint64) bool {
 	r.ensureTokenIndexLocked()
 	_, ok := r.tokens[token]
@@ -207,6 +218,7 @@ func (r *Registry) RegisterOwned(id int64, token, owner uint64) (uint64, error) 
 	return r.register(id, token, owner)
 }
 
+// register 校验参数并注册客户端，返回分配后的 token。
 func (r *Registry) register(id int64, token, owner uint64) (uint64, error) {
 	if r == nil || !validID(id) {
 		return 0, ErrInvalidID
@@ -216,6 +228,7 @@ func (r *Registry) register(id int64, token, owner uint64) (uint64, error) {
 	return r.registerLocked(id, token, owner)
 }
 
+// registerLocked 在锁内执行注册并维护 token 索引。
 func (r *Registry) registerLocked(id int64, token, owner uint64) (uint64, error) {
 	r.ensureStorageLocked()
 	if r.closed {
@@ -256,6 +269,7 @@ func (r *Registry) RegisterReservedOwned(id int64, token, owner uint64, res Rese
 	return r.registerReserved(id, token, owner, res)
 }
 
+// registerReserved 使用预留凭证注册客户端并消费预留。
 func (r *Registry) registerReserved(id int64, token, owner uint64, res Reservation) (uint64, error) {
 	if r == nil || !validID(id) {
 		return 0, ErrInvalidID
@@ -471,6 +485,7 @@ func (r *Registry) Snapshot() []Entry {
 	return r.snapshotEntriesLocked()
 }
 
+// snapshotEntriesLocked 在锁内生成条目排序快照。
 func (r *Registry) snapshotEntriesLocked() []Entry {
 	out := make([]Entry, 0, len(r.entries))
 	for _, e := range r.entries {
@@ -579,6 +594,7 @@ func (r *Registry) RebuildTokensOrReset() (int, error) {
 	return r.rebuildTokensLocked(true)
 }
 
+// rebuildTokensLocked 在锁内重建 token 索引并检测冲突。
 func (r *Registry) rebuildTokensLocked(reset bool) (int, error) {
 	if len(r.entries) == 0 {
 		if r.tokens != nil {

@@ -1,5 +1,6 @@
 // router.go 实现 BinaryRouter 路由分发：处理器表由 internal/router.Table 提供，
 // Emit/Handler/BindServer 负责回调隔离与 Server.OnBinaryMessage 合并。
+
 package ws
 
 import (
@@ -12,7 +13,7 @@ import (
 	"github.com/jiaqinglv/wsx/internal/router"
 )
 
-// 二进制消息处理逻辑
+// BinaryFn 是二进制消息处理函数。
 type BinaryFn func(c *Client, message *[]byte) error
 
 // BinaryRouter 二进制消息类型路由。

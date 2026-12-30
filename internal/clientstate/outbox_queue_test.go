@@ -428,8 +428,8 @@ func TestOutboxQueueWaitNotifiesAndCloses(t *testing.T) {
 
 func TestOutboxQueueLazyIdleAllocation(t *testing.T) {
 	const (
-		queues = 500
-		cap    = 1024
+		queues   = 500
+		capLimit = 1024
 	)
 	type msg struct{ data [88]byte }
 	runtime.GC()
@@ -437,12 +437,12 @@ func TestOutboxQueueLazyIdleAllocation(t *testing.T) {
 	runtime.ReadMemStats(&before)
 	qs := make([]*OutboxQueue[msg], queues)
 	for i := range qs {
-		qs[i] = NewOutboxQueue[msg](cap)
+		qs[i] = NewOutboxQueue[msg](capLimit)
 	}
 	runtime.ReadMemStats(&after)
 	perQueue := (after.TotalAlloc - before.TotalAlloc) / queues
 	if perQueue > 4096 {
-		t.Fatalf("idle queue alloc = %d B/queue (cap=%d), want <= 4096 B (no capacity preallocation)", perQueue, cap)
+		t.Fatalf("idle queue alloc = %d B/queue (cap=%d), want <= 4096 B (no capacity preallocation)", perQueue, capLimit)
 	}
 	// 入队/出队一条消息后仍保持小缓冲，且语义正常。
 	if !qs[0].TryEnqueue(msg{}) {

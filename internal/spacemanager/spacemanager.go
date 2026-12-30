@@ -1013,6 +1013,7 @@ func (m *Manager) Validate() error {
 	return m.validateParentsLocked()
 }
 
+// validateMembersLocked 在持锁状态下校验成员索引与反向索引一致。
 func (m *Manager) validateMembersLocked() error {
 	spaceKeys := sortedStringKeys(m.spaces)
 	for _, spaceKey := range spaceKeys {
@@ -1065,6 +1066,7 @@ func (m *Manager) validateMembersLocked() error {
 	return nil
 }
 
+// validateParentsLocked 在持锁状态下校验父链索引合法且无环。
 func (m *Manager) validateParentsLocked() error {
 	childKeys := sortedStringKeys(m.parents)
 	for _, child := range childKeys {
@@ -1119,6 +1121,7 @@ func (m *Manager) validateParentsLocked() error {
 	return nil
 }
 
+// sortedStringKeys 返回 map 的有序 key 列表。
 func sortedStringKeys[V any](m map[string]V) []string {
 	if len(m) == 0 {
 		return nil
@@ -1131,10 +1134,12 @@ func sortedStringKeys[V any](m map[string]V) []string {
 	return out
 }
 
+// sortedStringSetKeys 返回集合 map 的有序 key 列表。
 func sortedStringSetKeys(m map[string]struct{}) []string {
 	return sortedStringKeys(m)
 }
 
+// sortedClientIDs 返回客户端 ID map 的有序 key 列表。
 func sortedClientIDs(m map[int64]uint64) []int64 {
 	if len(m) == 0 {
 		return nil
@@ -1147,6 +1152,7 @@ func sortedClientIDs(m map[int64]uint64) []int64 {
 	return out
 }
 
+// sortedClientSpaceIDs 返回嵌套客户端空间 map 的有序 key 列表。
 func sortedClientSpaceIDs(m map[int64]map[string]uint64) []int64 {
 	if len(m) == 0 {
 		return nil
@@ -1159,6 +1165,7 @@ func sortedClientSpaceIDs(m map[int64]map[string]uint64) []int64 {
 	return out
 }
 
+// sortedChildrenKeys 返回子空间集合 map 的有序 key 列表。
 func sortedChildrenKeys(m map[string]map[string]struct{}) []string {
 	if len(m) == 0 {
 		return nil

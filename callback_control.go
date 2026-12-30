@@ -1,6 +1,7 @@
 // callback_control.go 实现 B17b 根包回调边界（opt-in）：
 // OnHandshake 与入站消息回调共享 callbackcontrol.Controller 的超时/有界并发/统计，
 // 单连接入站回调通过 Sequencer 保持顺序与背压；默认关闭时完全不创建 Controller/Sequencer。
+
 package ws
 
 import (
@@ -86,6 +87,7 @@ func (ws *Server) invokeOnHandshake(req *http.Request, tr *Transport) error {
 	if tr == nil {
 		return errors.New("handshake transport is nil")
 	}
+	// 回调运行在独立 Transport 与克隆的请求/响应头上，成功后才合并回真实 Transport。
 	responseSnapshot := tr.ReplyHeaderHTTP()
 	var reqHeader http.Header
 	if req != nil {
@@ -99,6 +101,7 @@ func (ws *Server) invokeOnHandshake(req *http.Request, tr *Transport) error {
 		nil,
 		tr.PathTemplate(),
 	)
+	// runCallback 复用回调副本并捕获 panic；cbTr 在回调期间刷新当前请求引用。
 	runCallback := func(ctx context.Context, gid uint64) error {
 		cbReq := req
 		if req != nil {
@@ -120,6 +123,7 @@ func (ws *Server) invokeOnHandshake(req *http.Request, tr *Transport) error {
 		tr.ReplaceReplyHeader(cbTr.ReplyHeaderHTTP())
 	}
 
+	// 未启用回调控制时保持同步执行；超时/panic/错误均丢弃副本并失败关闭。
 	ctrl := ws.callbackController()
 	if ctrl == nil {
 		ctx := context.Background()
@@ -139,6 +143,7 @@ func (ws *Server) invokeOnHandshake(req *http.Request, tr *Transport) error {
 	if req != nil {
 		baseCtx = req.Context()
 	}
+	// 启用控制后经有界并发执行器运行；超时/拒绝直接返回，不合并回调对副本的副作用。
 	ctx, cancel := context.WithTimeout(baseCtx, timeout)
 	defer cancel()
 	resultCh := make(chan error, 1)

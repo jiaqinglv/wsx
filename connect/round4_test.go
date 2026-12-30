@@ -83,7 +83,7 @@ func TestRound4ExternalCloseOnCloseAndOnErrorStop(t *testing.T) {
 		innerErr := make(chan error, 1)
 		closeErr := errors.New("user close failed")
 		c.OnClose = func(int64, string) error { return closeErr }
-		c.OnError = func(et ws.EventError, err error) {
+		c.OnError = func(et ws.EventError, _ error) {
 			if et == ws.CLOSE_ERROR {
 				innerErr <- s.Stop(context.Background())
 			}
@@ -299,7 +299,7 @@ func TestRound4ReconnectStartConcurrentAndRetrySemantics(t *testing.T) {
 		rc, err := NewReconnectClient(context.Background(), ReconnectConfig{
 			Client: ClientConfig{
 				ConnectUrl: "ws://example.invalid",
-				dialContext: func(ctx context.Context, rawURL string) (*websocket.Conn, *http.Response, error) {
+				dialContext: func(ctx context.Context, _ string) (*websocket.Conn, *http.Response, error) {
 					dialCalls.Add(1)
 					close(entered)
 					<-release
@@ -356,7 +356,7 @@ func TestRound4ReconnectStartConcurrentAndRetrySemantics(t *testing.T) {
 		rc, err := NewReconnectClient(context.Background(), ReconnectConfig{
 			Client: ClientConfig{
 				ConnectUrl: "ws://example.invalid",
-				dialContext: func(ctx context.Context, rawURL string) (*websocket.Conn, *http.Response, error) {
+				dialContext: func(ctx context.Context, _ string) (*websocket.Conn, *http.Response, error) {
 					if dialCalls.Add(1) == 1 {
 						close(entered)
 						<-release
@@ -449,7 +449,7 @@ func TestRound4ReconnectStartConcurrentAndRetrySemantics(t *testing.T) {
 		rc, err := NewReconnectClient(context.Background(), ReconnectConfig{
 			Client: ClientConfig{
 				ConnectUrl: "ws://example.invalid",
-				dialContext: func(ctx context.Context, rawURL string) (*websocket.Conn, *http.Response, error) {
+				dialContext: func(ctx context.Context, _ string) (*websocket.Conn, *http.Response, error) {
 					close(entered)
 					<-ctx.Done()
 					return nil, nil, ctx.Err()
@@ -483,7 +483,7 @@ func TestRound4ReconnectStartConcurrentAndRetrySemantics(t *testing.T) {
 		rc2, err := NewReconnectClient(parent, ReconnectConfig{
 			Client: ClientConfig{
 				ConnectUrl: "ws://example.invalid",
-				dialContext: func(ctx context.Context, rawURL string) (*websocket.Conn, *http.Response, error) {
+				dialContext: func(ctx context.Context, _ string) (*websocket.Conn, *http.Response, error) {
 					close(entered2)
 					<-ctx.Done()
 					return nil, nil, ctx.Err()
@@ -991,7 +991,7 @@ func TestRound4PingPongControlFrames(t *testing.T) {
 	})
 
 	t.Run("default OnPing replies single pong", func(t *testing.T) {
-		_, serverConn := dialClient(t, func(c *ClientConnect) {})
+		_, serverConn := dialClient(t, func(_ *ClientConnect) {})
 		if err := serverConn.WriteControl(websocket.PingMessage, []byte("ping-default"), time.Now().Add(time.Second)); err != nil {
 			t.Fatal(err)
 		}
@@ -1057,7 +1057,7 @@ func TestRound4AuthAndLifecycleHelpers(t *testing.T) {
 			t.Fatal("open manual client should not be closed")
 		}
 		ts := newTestWSServer(t, nil)
-		realClient := connectCovDial(t, context.Background(), &ClientConfig{ConnectUrl: ts.wsURL})
+		realClient := connectCovDial(context.Background(), t, &ClientConfig{ConnectUrl: ts.wsURL})
 		if err := realClient.Close(); err != nil {
 			t.Fatal(err)
 		}
@@ -1095,7 +1095,7 @@ func TestRound4AuthAndLifecycleHelpers(t *testing.T) {
 			t.Fatal("nil dropped count should be 0")
 		}
 		c := connectCovManualClient()
-		c.OnError = func(et ws.EventError, err error) {
+		c.OnError = func(et ws.EventError, _ error) {
 			if et == ws.CLOSE_ERROR {
 				c.reportError(ws.RECOVER_ERROR, errors.New("nested"))
 			}
@@ -1302,7 +1302,7 @@ func TestRound4WhitelistConfigAndErrors(t *testing.T) {
 func TestRound4DialCancellationTimeoutAndLateCleanup(t *testing.T) {
 	if _, _, err := dialWebSocket(nil, &ClientConfig{
 		ConnectUrl: "ws://example.invalid",
-		dialContext: func(ctx context.Context, rawURL string) (*websocket.Conn, *http.Response, error) {
+		dialContext: func(ctx context.Context, _ string) (*websocket.Conn, *http.Response, error) {
 			if ctx == nil {
 				t.Error("dial ctx should not be nil")
 			}
@@ -1314,7 +1314,7 @@ func TestRound4DialCancellationTimeoutAndLateCleanup(t *testing.T) {
 
 	dialer := &websocket.Dialer{
 		HandshakeTimeout: 20 * time.Millisecond,
-		NetDialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+		NetDialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			<-ctx.Done()
 			return nil, ctx.Err()
 		},
@@ -1355,7 +1355,7 @@ func TestRound4DialCancellationTimeoutAndLateCleanup(t *testing.T) {
 	conf := &ClientConfig{
 		ConnectUrl:     wsURL,
 		ConnectTimeout: time.Hour,
-		dialContext: func(dialCtx context.Context, rawURL string) (*websocket.Conn, *http.Response, error) {
+		dialContext: func(_ context.Context, rawURL string) (*websocket.Conn, *http.Response, error) {
 			close(entered)
 			<-release
 			conn, _, err := websocket.DefaultDialer.DialContext(context.Background(), rawURL, nil)
@@ -1463,7 +1463,7 @@ func TestRound4ReconnectCloseReasonAndProxyPanic(t *testing.T) {
 		rc, err := NewReconnectClient(context.Background(), ReconnectConfig{
 			Client: ClientConfig{
 				ConnectUrl: "ws://example.invalid",
-				dialContext: func(ctx context.Context, rawURL string) (*websocket.Conn, *http.Response, error) {
+				dialContext: func(ctx context.Context, _ string) (*websocket.Conn, *http.Response, error) {
 					n := dialCalls.Add(1)
 					if n == 1 {
 						return websocket.DefaultDialer.DialContext(ctx, wsURL, nil)
@@ -1479,7 +1479,7 @@ func TestRound4ReconnectCloseReasonAndProxyPanic(t *testing.T) {
 			Jitter:         -1,
 			MaxRetries:     2,
 			StableDuration: time.Hour,
-			OnReconnectFailed: func(attempt int, err error) {
+			OnReconnectFailed: func(_ int, err error) {
 				failed <- err
 			},
 		})

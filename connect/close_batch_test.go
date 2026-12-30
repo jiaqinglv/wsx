@@ -32,13 +32,13 @@ func receiveStopResult(t *testing.T, ch <-chan error) error {
 
 func TestCloseClientBatchEmptyNilAndCanceledContext(t *testing.T) {
 	s := &WebSocketClientServer{}
-	if waitErr, errs := s.closeClientBatch(context.Background(), nil); waitErr != nil || len(errs) != 0 {
+	if errs, waitErr := s.closeClientBatch(context.Background(), nil); waitErr != nil || len(errs) != 0 {
 		t.Fatalf("empty batch = %v, %v", waitErr, errs)
 	}
 
 	c := connectCovManualClient()
 	s = &WebSocketClientServer{Clients: []*ClientConnect{c}, RWMutex: new(sync.RWMutex), CloseTimeout: time.Second}
-	if waitErr, errs := s.closeClientBatch(nil, []*ClientConnect{c}); waitErr != nil || len(errs) != 0 {
+	if errs, waitErr := s.closeClientBatch(nil, []*ClientConnect{c}); waitErr != nil || len(errs) != 0 {
 		t.Fatalf("nil ctx batch = %v, %v", waitErr, errs)
 	}
 	if !c.closeComplete() {
@@ -48,7 +48,7 @@ func TestCloseClientBatchEmptyNilAndCanceledContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	untouched := connectCovManualClient()
-	waitErr, errs := s.closeClientBatch(ctx, []*ClientConnect{untouched})
+	errs, waitErr := s.closeClientBatch(ctx, []*ClientConnect{untouched})
 	if !errors.Is(waitErr, context.Canceled) || len(errs) != 0 {
 		t.Fatalf("canceled batch = %v, %v", waitErr, errs)
 	}

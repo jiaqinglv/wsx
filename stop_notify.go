@@ -55,12 +55,14 @@ func (c *Client) effectiveStopNotifyConfig() stopNotifyConfig {
 	return normalizeStopNotifyConfig(c.effectiveConfig())
 }
 
+// stopNotifyTerminalTask 是异步停止通知的终端回调任务。
 type stopNotifyTerminalTask struct {
 	entry   *closingEntry
 	client  *Client
 	outcome *closeOutcome
 }
 
+// stopNotifyErrorTask 是异步停止通知的错误回调任务。
 type stopNotifyErrorTask struct {
 	client  *Client
 	handler func(EventError, error)
@@ -171,17 +173,18 @@ func joinPendingErrors(base ...error) error {
 // admitStopCallback 在 closingMu -> notify.mu 锁序内原子检查终端槽并提交关闭所有权。
 // 返回 owner=true 表示本次调用成功提交并拥有资源清理/终态提交职责；false 表示复用已提交条目。
 func (s *Server) admitStopCallback(
+	ctx context.Context,
 	c *Client,
 	outcome *closeOutcome,
 	notify *stopNotifier,
 	deadline time.Time,
-	ctx context.Context,
 	attempt uint64,
 ) (*closingEntry, bool, error) {
 	if s == nil || c == nil || notify == nil {
 		return nil, false, nil
 	}
 	countedFull := false
+	// 循环在 closingMu -> notify.mu 锁序下检查/预占终端槽；槽满时先释放两把锁再等待 slotWake。
 	for {
 		if ctx != nil {
 			if err := ctx.Err(); err != nil {
@@ -202,6 +205,7 @@ func (s *Server) admitStopCallback(
 			return nil, false, errStopNotifierStopped
 		}
 		if notify.slotsInUse < notify.queueSize {
+			// 槽位可用时初始化/复用 closingEntry 并置 admitted，重复 Close 复用同一关闭结果。
 			if entry == nil {
 				entry = &closingEntry{done: make(chan struct{}), state: closingClientQueued}
 				if s.closingClients == nil {
@@ -228,6 +232,7 @@ func (s *Server) admitStopCallback(
 			s.closingMu.Unlock()
 			return entry, true, nil
 		}
+		// 仅在首次观察到槽满时计数，避免等待期间重复累加 queueFull。
 		if !countedFull {
 			s.stopNotifyQueueFull.Add(1)
 			countedFull = true
@@ -235,7 +240,7 @@ func (s *Server) admitStopCallback(
 		wake := notify.slotWake
 		notify.mu.Unlock()
 		s.closingMu.Unlock()
-		if err := waitForStopSlot(wake, ctx, deadline); err != nil {
+		if err := waitForStopSlot(ctx, wake, deadline); err != nil {
 			s.stopCallbackWaitTimeout.Add(1)
 			return nil, false, joinPendingErrors(err)
 		}
@@ -245,8 +250,8 @@ func (s *Server) admitStopCallback(
 var errStopSlotWaitTimeout = stopnotify.ErrSlotWaitTimeout
 
 // 等待终端槽位唤醒/ctx/截止时间；委托 internal/stopnotify 实现。
-func waitForStopSlot(wake <-chan struct{}, ctx context.Context, deadline time.Time) error {
-	return stopnotify.WaitForSlot(wake, ctx, deadline)
+func waitForStopSlot(ctx context.Context, wake <-chan struct{}, deadline time.Time) error {
+	return stopnotify.WaitForSlot(ctx, wake, deadline)
 }
 
 // submitStopTerminal 将已提交的终端通知入队；终端槽预准入保证队列容量不会溢出或阻塞。

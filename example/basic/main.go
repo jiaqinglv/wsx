@@ -1,3 +1,4 @@
+// Command basic 演示基础服务端接入、认证与消息回调。
 package main
 
 import (
@@ -16,10 +17,12 @@ import (
 
 var exitFunc = os.Exit
 
+// basicHandlers 实现基础示例的认证、消息与连接生命周期回调。
 type basicHandlers struct {
 	logger *slog.Logger
 }
 
+// onAuth 接受认证请求。
 func (h *basicHandlers) onAuth(c *ws.Client, authData *[]byte) error {
 	if authData == nil {
 		return errors.New("empty auth data")
@@ -46,6 +49,7 @@ func (h *basicHandlers) onAuth(c *ws.Client, authData *[]byte) error {
 	return nil
 }
 
+// onBinary 处理客户端二进制消息。
 func (h *basicHandlers) onBinary(messageType uint32, client *ws.Client, message *[]byte) error {
 	size := 0
 	if message != nil {
@@ -55,32 +59,38 @@ func (h *basicHandlers) onBinary(messageType uint32, client *ws.Client, message 
 	return nil
 }
 
+// onText 处理客户端文本事件消息。
 func (h *basicHandlers) onText(client *ws.Client, eventName string, _ *[]byte) error {
 	h.logger.Info("收到文本消息", "event_name", eventName, "client_id", client.ID)
 	return nil
 }
 
+// onSystem 处理系统事件消息。
 func (h *basicHandlers) onSystem(client *ws.Client, eventName string, _ *[]byte) error {
 	h.logger.Info("收到系统消息", "event_name", eventName, "client_id", client.ID)
 	return nil
 }
 
+// onClosed 记录客户端关闭。
 func (h *basicHandlers) onClosed(c *ws.Client) error {
 	h.logger.Info("客户端断开连接", "client_id", c.ID)
 	return nil
 }
 
+// onConnect 记录新客户端连接。
 func (h *basicHandlers) onConnect(_ *http.Request, c *ws.Client) error {
 	h.logger.Info("新客户端连接", "client_id", c.ID, "remote_addr", c.RemoteAddr)
 	return nil
 }
 
+// basicDeps 汇总基础示例的可注入依赖。
 type basicDeps struct {
 	loadConfig  func(string) (*ws.WSConfig, error)
 	newServer   func(context.Context, *ws.WSConfig, *slog.Logger, ws.ServerOption, ws.OnConnectHandle) (*ws.Server, error)
 	stopTimeout time.Duration
 }
 
+// defaultBasicDeps 返回使用标准实现的依赖集合。
 func defaultBasicDeps() basicDeps {
 	return basicDeps{
 		loadConfig:  ws.LoadConfig,
@@ -89,6 +99,7 @@ func defaultBasicDeps() basicDeps {
 	}
 }
 
+// main 启动基础示例服务。
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
@@ -97,10 +108,12 @@ func main() {
 	}
 }
 
+// run 按默认依赖运行基础示例。
 func run(ctx context.Context, args []string) int {
 	return runWithDeps(ctx, args, defaultBasicDeps())
 }
 
+// runWithDeps 以指定依赖运行基础示例。
 func runWithDeps(ctx context.Context, args []string, deps basicDeps) int {
 	fs := flag.NewFlagSet("basic", flag.ContinueOnError)
 	configPath := fs.String("config", "example/config.json", "配置文件路径")

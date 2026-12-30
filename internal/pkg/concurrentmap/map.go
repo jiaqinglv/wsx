@@ -46,7 +46,9 @@ type mapShard[K comparable, V any] struct {
 
 // MapEntry 是 Map 快照的键值条目；RangeInto/SnapshotInto 复用调用方切片以减少热路径分配。
 type MapEntry[K comparable, V any] struct {
-	Key   K
+	// Key 键。
+	Key K
+	// Value 值。
 	Value V
 }
 
@@ -99,6 +101,7 @@ func (m *Map[K, V]) ShardCount() int {
 	return len(m.shards)
 }
 
+// initLocked 在持锁状态下惰性初始化底层 map。
 func (m *Map[K, V]) initLocked() {
 	if m.m == nil {
 		m.m = make(map[K]V)

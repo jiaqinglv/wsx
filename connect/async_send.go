@@ -44,6 +44,7 @@ const (
 	SendFullPolicyWait SendFullPolicy = "wait"
 )
 
+// asyncErrorEvent 是异步错误通知队列中的事件项。
 type asyncErrorEvent struct {
 	et         ws.EventError
 	err        error
@@ -53,11 +54,17 @@ type asyncErrorEvent struct {
 
 // SendFailure 聚合异步发送失败摘要，经 OnAsyncSendError 派发。
 type SendFailure struct {
-	Cause         error
-	Enqueued      int
-	Written       int
-	Dropped       int
-	CloseResult   error
+	// Cause 触发发送失败的原始错误。
+	Cause error
+	// Enqueued 失败前成功入队的消息数。
+	Enqueued int
+	// Written 已成功写出的消息数。
+	Written int
+	// Dropped 被丢弃的消息数。
+	Dropped int
+	// CloseResult 会话关闭返回的错误（如有）。
+	CloseResult error
+	// SessionClosed 失败时会话是否已关闭。
 	SessionClosed bool
 }
 
@@ -74,24 +81,42 @@ func (f SendFailure) Unwrap() error { return f.Cause }
 
 // SendQueueStats 异步发送队列只读快照；Enabled=false 时返回零值。
 type SendQueueStats struct {
-	Enabled               bool
-	Size                  int
-	MaxQueuedBytes        int64
-	MaxWaiters            int
-	MaxWaiterBytes        int64
-	Queued                int
-	InFlight              int
-	QueuedBytes           int64
-	Waiters               int
-	WaiterBytes           int64
-	FullPolicy            SendFullPolicy
-	Enqueued              uint64
-	Written               uint64
-	Rejected              uint64
-	WaitTimeouts          uint64
-	Closed                uint64
+	// Enabled 是否启用异步发送队列。
+	Enabled bool
+	// Size 队列长度上限。
+	Size int
+	// MaxQueuedBytes 排队字节上限。
+	MaxQueuedBytes int64
+	// MaxWaiters 最大等待者数。
+	MaxWaiters int
+	// MaxWaiterBytes 等待者字节上限。
+	MaxWaiterBytes int64
+	// Queued 当前排队消息数。
+	Queued int
+	// InFlight 正在写出的消息数。
+	InFlight int
+	// QueuedBytes 当前排队字节数。
+	QueuedBytes int64
+	// Waiters 当前等待者数。
+	Waiters int
+	// WaiterBytes 当前等待者字节数。
+	WaiterBytes int64
+	// FullPolicy 队列满背压策略。
+	FullPolicy SendFullPolicy
+	// Enqueued 累计入队消息数。
+	Enqueued uint64
+	// Written 累计写出消息数。
+	Written uint64
+	// Rejected 因队列满被拒绝次数。
+	Rejected uint64
+	// WaitTimeouts 等待入队超时次数。
+	WaitTimeouts uint64
+	// Closed 因队列关闭失败次数。
+	Closed uint64
+	// ErrorNotifyQueueDepth 异步错误通知队列当前深度。
 	ErrorNotifyQueueDepth int
-	ErrorNotifyDropped    uint64
+	// ErrorNotifyDropped 异步错误通知丢弃次数。
+	ErrorNotifyDropped uint64
 }
 
 // SendQueueConfig 可选的有界异步发送队列配置（默认关闭）。
@@ -102,17 +127,28 @@ type SendQueueStats struct {
 // ErrorNotifyQueueSize 默认 16（1..4096）；MaxWaiters 默认 64（1..4096）；
 // MaxWaiterBytes 默认 16MiB（1..1GiB）；任意非法/越界值均为配置错误（即使 Enabled=false 也校验）。
 type SendQueueConfig struct {
-	Enabled              bool              `json:"enabled,omitempty"`
-	Size                 int               `json:"size,omitempty"`
-	MaxQueuedBytes       int64             `json:"max_queued_bytes,omitempty"`
-	WriteTimeout         time.Duration     `json:"write_timeout,omitempty"`
-	CloseDrainTimeout    time.Duration     `json:"close_drain_timeout,omitempty"`
-	FullPolicy           SendFullPolicy    `json:"full_policy,omitempty"`
-	WaitTimeout          time.Duration     `json:"wait_timeout,omitempty"`
-	ErrorNotifyQueueSize int               `json:"error_notify_queue_size,omitempty"`
-	MaxWaiters           int               `json:"max_waiters,omitempty"`
-	MaxWaiterBytes       int64             `json:"max_waiter_bytes,omitempty"`
-	OnAsyncSendError     func(SendFailure) `json:"-"`
+	// Enabled 是否启用异步发送队列。
+	Enabled bool `json:"enabled,omitempty"`
+	// Size 队列长度；0 使用默认 256。
+	Size int `json:"size,omitempty"`
+	// MaxQueuedBytes 排队字节上限；0 使用默认 64MiB。
+	MaxQueuedBytes int64 `json:"max_queued_bytes,omitempty"`
+	// WriteTimeout 单次写超时；0 继承 ClientConfig.WriteTimeout。
+	WriteTimeout time.Duration `json:"write_timeout,omitempty"`
+	// CloseDrainTimeout 关闭时排空队列超时；0 使用默认 1s。
+	CloseDrainTimeout time.Duration `json:"close_drain_timeout,omitempty"`
+	// FullPolicy 队列满策略；空/reject 默认拒绝，wait 启用有界等待。
+	FullPolicy SendFullPolicy `json:"full_policy,omitempty"`
+	// WaitTimeout 满队列等待超时；0 使用默认 5s。
+	WaitTimeout time.Duration `json:"wait_timeout,omitempty"`
+	// ErrorNotifyQueueSize 异步错误通知队列容量；0 使用默认 16。
+	ErrorNotifyQueueSize int `json:"error_notify_queue_size,omitempty"`
+	// MaxWaiters 最大等待者数；0 使用默认 64。
+	MaxWaiters int `json:"max_waiters,omitempty"`
+	// MaxWaiterBytes 等待者字节上限；0 使用默认 16MiB。
+	MaxWaiterBytes int64 `json:"max_waiter_bytes,omitempty"`
+	// OnAsyncSendError 异步发送失败聚合回调。
+	OnAsyncSendError func(SendFailure) `json:"-"`
 }
 
 var (
@@ -189,6 +225,7 @@ func normalizeSendQueueConfig(cfg SendQueueConfig, inheritedWriteTimeout time.Du
 	return cfg, nil
 }
 
+// asyncFrameKind 标识异步发送队列帧类别（数据/认证）。
 type asyncFrameKind uint8
 
 const (
@@ -196,6 +233,7 @@ const (
 	asyncFrameAuth
 )
 
+// asyncFrame 是异步发送队列中的单个待写帧。
 type asyncFrame struct {
 	kind        asyncFrameKind
 	messageType int
@@ -308,6 +346,7 @@ func (c *ClientConnect) prepareAsyncSend() {
 	}()
 }
 
+// newSendQueue 按归一化配置创建异步发送队列。
 func newSendQueue(cfg SendQueueConfig) *sendQueue {
 	if cfg.FullPolicy == "" {
 		cfg.FullPolicy = SendFullPolicyReject
@@ -357,6 +396,7 @@ func (q *sendQueue) enqueueFrameLocked(frame asyncFrame, priority bool) error {
 	return nil
 }
 
+// popFrameLocked 在持锁状态下从环形队列弹出队头帧并推进头指针。
 func (q *sendQueue) popFrameLocked() asyncFrame {
 	frame := q.ring[q.head]
 	q.ring[q.head] = asyncFrame{}
@@ -373,6 +413,7 @@ func (q *sendQueue) popFrameLocked() asyncFrame {
 	return frame
 }
 
+// finishInFlightLocked 在持锁状态下结算当前 in-flight 帧并更新成功写出计数。
 func (q *sendQueue) finishInFlightLocked() {
 	if q.inFlightCount > 0 && q.inFlightKind == asyncFrameData {
 		q.written++
@@ -404,14 +445,14 @@ func (q *sendQueue) writeDeadlineLocked(now time.Time) (time.Time, bool) {
 
 // classifyWriteErrorLocked 区分关闭排空超时/取消与真实致命写错误：
 // 排空超时/取消不写入 fatalErr（不 poisoning 队列），返回排空错误与 drainFail=true。
-func (q *sendQueue) classifyWriteErrorLocked(err error, now time.Time) (error, bool) {
+func (q *sendQueue) classifyWriteErrorLocked(err error, now time.Time) (bool, error) {
 	if q.closing && (q.drainErr != nil || (!q.drainDeadline.IsZero() && !now.Before(q.drainDeadline))) {
 		if q.drainErr == nil {
 			q.drainErr = ws.ErrCloseTimeout
 		}
-		return q.drainErr, true
+		return true, q.drainErr
 	}
-	return err, false
+	return false, err
 }
 
 // appendWaiterLocked 将等待者追加到 FIFO 链表尾部；调用方需持有 q.mu。
@@ -559,6 +600,7 @@ func (q *sendQueue) failLockedWithError(err error) ([]chan error, []*clientstate
 	return waiters, leases
 }
 
+// signalAsyncWaiters 向全部等待者通道发送结果（非阻塞，nil 安全）。
 func signalAsyncWaiters(waiters []chan error, err error) {
 	for _, ch := range waiters {
 		if ch == nil {
@@ -618,14 +660,17 @@ func (q *sendQueue) enqueueDataWaitLocked(frame asyncFrame) (*asyncWaiter, error
 	return w, nil
 }
 
+// enqueueAsyncDataContext 以独立副本语义将数据帧入异步队列。
 func (c *ClientConnect) enqueueAsyncDataContext(ctx context.Context, messageType int, data []byte) error {
 	return c.enqueueAsyncDataOwnedContext(ctx, messageType, data, nil)
 }
 
+// enqueueAsyncDataOwnedContext 将带 payload 租约的数据帧入异步队列。
 func (c *ClientConnect) enqueueAsyncDataOwnedContext(ctx context.Context, messageType int, data []byte, lease *clientstate.PayloadLease) error {
 	return c.enqueueAsyncDataOwnedContextWithTrigger(ctx, messageType, data, lease, true)
 }
 
+// enqueueAsyncDataOwnedContextWithTrigger 是带触发器的异步入队核心实现。
 func (c *ClientConnect) enqueueAsyncDataOwnedContextWithTrigger(ctx context.Context, messageType int, data []byte, lease *clientstate.PayloadLease, triggerBefore bool) error {
 	if ctx == nil {
 		ctx = context.Background()
@@ -689,7 +734,7 @@ func (c *ClientConnect) enqueueAsyncDataOwnedContextWithTrigger(ctx context.Cont
 	done := w.done
 	q.mu.Unlock()
 	faultpoint.Trigger(faultpoint.PointBudgetReserve)
-	if err := q.waitForGrant(w, done, ctx); err != nil {
+	if err := q.waitForGrant(ctx, w, done); err != nil {
 		return err
 	}
 	faultpoint.Trigger(faultpoint.PointEnqueueAfter)
@@ -744,7 +789,7 @@ func (c *ClientConnect) enqueueAsyncDataCopyContext(ctx context.Context, message
 }
 
 // waitForGrant 锁外等待 waiter 被授权/超时/ctx 取消/关闭；不迁移已授权帧。
-func (q *sendQueue) waitForGrant(w *asyncWaiter, done <-chan struct{}, ctx context.Context) error {
+func (q *sendQueue) waitForGrant(ctx context.Context, w *asyncWaiter, done <-chan struct{}) error {
 	timeout := q.waitTimeout
 	if timeout <= 0 {
 		timeout = defaultSendQueueWaitTimeout
@@ -808,6 +853,7 @@ func (q *sendQueue) cancelWaiter(w *asyncWaiter, retErr error, timeout bool) err
 	}
 }
 
+// enqueueAsyncData 以 Background 上下文将数据帧入异步队列。
 func (c *ClientConnect) enqueueAsyncData(messageType int, data []byte) error {
 	return c.enqueueAsyncDataOwnedContext(context.Background(), messageType, data, nil)
 }
@@ -996,6 +1042,7 @@ func (c *ClientConnect) runAsyncWorker() {
 	c.asyncWorkerLoop(q)
 }
 
+// asyncWorkerLoop 是单写 worker 主循环：按优先级取帧、写出、结算预算并唤醒等待者。
 func (c *ClientConnect) asyncWorkerLoop(q *sendQueue) {
 	for {
 		var (
@@ -1003,6 +1050,7 @@ func (c *ClientConnect) asyncWorkerLoop(q *sendQueue) {
 			heartbeat bool
 			deadline  time.Time
 		)
+		// 锁内决定下一动作：关闭且队列空则退出；已过写截止期则统一失败；Auth 帧优先于心跳和普通帧。
 		q.mu.Lock()
 		for {
 			if q.closing && q.count == 0 {
@@ -1051,11 +1099,13 @@ func (c *ClientConnect) asyncWorkerLoop(q *sendQueue) {
 			messageType = frame.messageType
 			data = frame.data
 		}
+		// 锁外执行网络写，避免慢连接阻塞入队与取消。
 		err := c.writeAsyncFrame(frame, messageType, data, deadline)
 		if err != nil {
+			// 写失败按是否处于关闭排空阶段分类：排空失败静默收敛，普通写失败上报 WRITE_MESSAGE_ERROR。
 			frame.data = nil
 			q.mu.Lock()
-			failErr, drainFail := q.classifyWriteErrorLocked(err, time.Now())
+			drainFail, failErr := q.classifyWriteErrorLocked(err, time.Now())
 			q.mu.Unlock()
 			if drainFail {
 				c.asyncWorkerFail(q, failErr, ws.NULL, false, false)
@@ -1070,6 +1120,7 @@ func (c *ClientConnect) asyncWorkerLoop(q *sendQueue) {
 			isAuth    = !heartbeat && frame.kind == asyncFrameAuth
 			hbWaiters []chan error
 		)
+		// 写成功归还 in-flight 预算并唤醒等待者；Auth 成功先标记就绪再通知等待方。
 		q.mu.Lock()
 		if heartbeat {
 			hbWaiters = q.inFlightHB
@@ -1151,6 +1202,7 @@ func (c *ClientConnect) asyncWorkerFail(q *sendQueue, err error, event ws.EventE
 	}
 }
 
+// asyncErrorCapacity 返回生效的异步错误通知队列容量。
 func (c *ClientConnect) asyncErrorCapacity() int {
 	if c != nil && c.errorNotifyQueueSize > 0 {
 		return c.errorNotifyQueueSize
@@ -1242,6 +1294,7 @@ func (c *ClientConnect) runAsyncErrorNotifier() {
 	}
 }
 
+// closeAsyncConn 幂等关闭异步模式底层连接并记录关闭错误。
 func (c *ClientConnect) closeAsyncConn(conn *websocket.Conn) error {
 	if conn == nil {
 		return nil
@@ -1250,6 +1303,7 @@ func (c *ClientConnect) closeAsyncConn(conn *websocket.Conn) error {
 	return c.asyncConnCloseErr
 }
 
+// forceAsyncDrain 在失败路径清空队列、释放预算并收敛等待者与终态。
 func (c *ClientConnect) forceAsyncDrain(err error, canceled bool) {
 	q := c.sendQueue
 	q.mu.Lock()
@@ -1270,7 +1324,7 @@ func (c *ClientConnect) forceAsyncDrain(err error, canceled bool) {
 
 // asyncForceCloseGrace 计算强制关闭连接后等待 worker 退出的有界宽限：
 // 受 CloseDrainTimeout 与尚未到期的 ctx deadline 约束，并设上下限避免过短抖动与过长阻塞。
-func (c *ClientConnect) asyncForceCloseGrace(q *sendQueue, ctx context.Context) time.Duration {
+func (c *ClientConnect) asyncForceCloseGrace(ctx context.Context, q *sendQueue) time.Duration {
 	grace := q.closeDrainTimeout
 	if grace <= 0 {
 		grace = defaultSendQueueCloseDrainTimeout
@@ -1342,14 +1396,14 @@ func (c *ClientConnect) asyncCloseSession(ctx context.Context, st closeState, er
 			case <-ctxDone:
 				timer.Stop()
 				c.forceAsyncDrain(ctx.Err(), true)
-				workerExited = waitAsyncWorkerDoneBounded(done, c.asyncForceCloseGrace(q, ctx))
+				workerExited = waitAsyncWorkerDoneBounded(done, c.asyncForceCloseGrace(ctx, q))
 			case <-timer.C:
 				if ctx != nil && ctx.Err() != nil {
 					c.forceAsyncDrain(ctx.Err(), true)
 				} else {
 					c.forceAsyncDrain(ws.ErrCloseTimeout, false)
 				}
-				workerExited = waitAsyncWorkerDoneBounded(done, c.asyncForceCloseGrace(q, ctx))
+				workerExited = waitAsyncWorkerDoneBounded(done, c.asyncForceCloseGrace(ctx, q))
 			}
 		}
 	}

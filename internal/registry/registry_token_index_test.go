@@ -763,8 +763,8 @@ func TestTokenIndexRandomizedAgainstNaive(t *testing.T) {
 					m.epoch++
 				}
 			} else {
-				cap := rng.Intn(40)
-				if gotErr, wantErr := r.SetMax(cap), m.setMax(cap); !errors.Is(gotErr, wantErr) {
+				capLimit := rng.Intn(40)
+				if gotErr, wantErr := r.SetMax(capLimit), m.setMax(capLimit); !errors.Is(gotErr, wantErr) {
 					t.Fatalf("step %d SetMax = %v, want %v", step, gotErr, wantErr)
 				}
 			}

@@ -219,7 +219,7 @@ func TestShardedMapSnapshotAndString(t *testing.T) {
 		t.Fatalf("RangeInto nil fn len = %d", len(got))
 	}
 	called := 0
-	m4.Range(func(k, v int) bool {
+	m4.Range(func(k, _ int) bool {
 		called++
 		if called == 1 {
 			m4.Del(k)
@@ -270,7 +270,7 @@ func TestShardedMapSnapshotTransformPanicReleasesLocks(t *testing.T) {
 				t.Fatal("expected convert panic")
 			}
 		}()
-		_ = SnapshotTransform(m, []int(nil), func(k, v int) int {
+		_ = SnapshotTransform(m, []int(nil), func(_, _ int) int {
 			panic("boom")
 		})
 	}()

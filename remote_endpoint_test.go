@@ -196,24 +196,24 @@ func TestResolveRemoteAddrCanonicalization(t *testing.T) {
 	// v2 规范：真实/未改写对端统一为规范化 host:port（IPv4-mapped -> IPv4，IPv6 压缩）。
 	mapped := httptest.NewRequest(http.MethodGet, "/", nil)
 	mapped.RemoteAddr = "[::ffff:198.51.100.7]:9000"
-	if eff, real := resolveRemoteAddr(mapped, &WSConfig{TrustProxy: true}); eff != "198.51.100.7:9000" || real != "198.51.100.7:9000" {
-		t.Fatalf("mapped direct canonical = %q/%q", eff, real)
+	if eff, realAddr := resolveRemoteAddr(mapped, &WSConfig{TrustProxy: true}); eff != "198.51.100.7:9000" || realAddr != "198.51.100.7:9000" {
+		t.Fatalf("mapped direct canonical = %q/%q", eff, realAddr)
 	}
 	ipv6 := httptest.NewRequest(http.MethodGet, "/", nil)
 	ipv6.RemoteAddr = "[2001:0db8:0000:0000:0000:0000:0000:0001]:443"
-	if eff, real := resolveRemoteAddr(ipv6, nil); eff != "[2001:db8::1]:443" || real != "[2001:db8::1]:443" {
-		t.Fatalf("ipv6 direct canonical = %q/%q", eff, real)
+	if eff, realAddr := resolveRemoteAddr(ipv6, nil); eff != "[2001:db8::1]:443" || realAddr != "[2001:db8::1]:443" {
+		t.Fatalf("ipv6 direct canonical = %q/%q", eff, realAddr)
 	}
 	// XFF 命中有效地址为规范化裸 IP，真实对端仍为规范化 host:port。
 	xff2 := httptest.NewRequest(http.MethodGet, "/", nil)
 	xff2.RemoteAddr = "127.0.0.1:12345"
 	xff2.Header.Set("X-Forwarded-For", "::ffff:198.51.100.9")
-	if eff, real := resolveRemoteAddr(xff2, &WSConfig{TrustProxy: true}); eff != "198.51.100.9" || real != "127.0.0.1:12345" {
-		t.Fatalf("xff canonical eff=%q real=%q", eff, real)
+	if eff, realAddr := resolveRemoteAddr(xff2, &WSConfig{TrustProxy: true}); eff != "198.51.100.9" || realAddr != "127.0.0.1:12345" {
+		t.Fatalf("xff canonical eff=%q real=%q", eff, realAddr)
 	}
 	// 非法输入保持原值（用于诊断，不伪造地址）。
 	bad := &http.Request{RemoteAddr: "not-an-ip"}
-	if eff, real := resolveRemoteAddr(bad, &WSConfig{TrustProxy: true}); eff != "not-an-ip" || real != "not-an-ip" {
-		t.Fatalf("invalid preserved = %q/%q", eff, real)
+	if eff, realAddr := resolveRemoteAddr(bad, &WSConfig{TrustProxy: true}); eff != "not-an-ip" || realAddr != "not-an-ip" {
+		t.Fatalf("invalid preserved = %q/%q", eff, realAddr)
 	}
 }

@@ -487,8 +487,8 @@ func TestUpgradeAdmissionConcurrentStress(t *testing.T) {
 					}
 					cur := active.Add(1)
 					for {
-						max := maxActive.Load()
-						if cur <= max || maxActive.CompareAndSwap(max, cur) {
+						maxObserved := maxActive.Load()
+						if cur <= maxObserved || maxActive.CompareAndSwap(maxObserved, cur) {
 							break
 						}
 					}

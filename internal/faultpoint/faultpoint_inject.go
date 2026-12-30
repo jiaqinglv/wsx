@@ -7,6 +7,7 @@ import (
 	"sync/atomic"
 )
 
+// registeredHook 是已注册故障钩子及其唯一 ID。
 type registeredHook struct {
 	id   uint64
 	hook Hook

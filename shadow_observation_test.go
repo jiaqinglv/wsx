@@ -30,7 +30,7 @@ func TestShadowObservationSteadyConcurrentBroadcast(t *testing.T) {
 	}
 	sp.SetRecheckAuthOnSend(true)
 	var authCalls atomic.Uint64
-	sp.SetSpaceAuth(func(c *Client) bool {
+	sp.SetSpaceAuth(func(_ *Client) bool {
 		authCalls.Add(1)
 		return true
 	})
@@ -95,7 +95,7 @@ func TestShadowObservationConcurrentChurnAndBroadcast(t *testing.T) {
 	}
 	sp.SetRecheckAuthOnSend(true)
 	var authCalls atomic.Uint64
-	sp.SetSpaceAuth(func(c *Client) bool {
+	sp.SetSpaceAuth(func(_ *Client) bool {
 		authCalls.Add(1)
 		return true
 	})
@@ -208,7 +208,7 @@ func TestShadowObservationVersionInvariant(t *testing.T) {
 		t.Fatal(err)
 	}
 	sp.SetRecheckAuthOnSend(true)
-	sp.SetSpaceAuth(func(c *Client) bool { return true })
+	sp.SetSpaceAuth(func(_ *Client) bool { return true })
 	stable := newShadowObsClient(200)
 	if err := sp.Join(stable); err != nil {
 		t.Fatal(err)
@@ -302,7 +302,7 @@ func BenchmarkMembershipShadowCheck(b *testing.B) {
 		b.Fatal(err)
 	}
 	sp.SetRecheckAuthOnSend(true)
-	sp.SetSpaceAuth(func(c *Client) bool { return true })
+	sp.SetSpaceAuth(func(_ *Client) bool { return true })
 	for i := 0; i < members; i++ {
 		c := newShadowObsClient(int64(300 + i))
 		if err := sp.Join(c); err != nil {

@@ -87,7 +87,7 @@ func Normalize(mode string, workers, queueSize, errorQueueSize, timeoutSeconds i
 }
 
 // WaitForSlot 等待终端槽唤醒、ctx 取消或 deadline 到期。
-func WaitForSlot(wake <-chan struct{}, ctx context.Context, deadline time.Time) error {
+func WaitForSlot(ctx context.Context, wake <-chan struct{}, deadline time.Time) error {
 	var timer *time.Timer
 	var timerC <-chan time.Time
 	if !deadline.IsZero() {

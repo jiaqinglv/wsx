@@ -876,7 +876,7 @@ func TestPhase2NotifierSerialPanicCapacityAndStats(t *testing.T) {
 		var mu sync.Mutex
 		var events []string
 		panicOnce := true
-		c.OnError = func(et ws.EventError, _ error) {
+		c.OnError = func(_ ws.EventError, _ error) {
 			mu.Lock()
 			events = append(events, "onerror")
 			mu.Unlock()
@@ -1144,7 +1144,7 @@ func TestPhase2WaitInternalBranches(t *testing.T) {
 	wGrantedEarly := &asyncWaiter{state: waiterStateGranted, done: make(chan struct{})}
 	close(wGrantedEarly.done)
 	q.waitTimeout = 0
-	if err := q.waitForGrant(wGrantedEarly, wGrantedEarly.done, context.Background()); err != nil {
+	if err := q.waitForGrant(context.Background(), wGrantedEarly, wGrantedEarly.done); err != nil {
 		t.Fatalf("default wait timeout branch err=%v", err)
 	}
 	q.waitTimeout = 2 * time.Second
@@ -1182,7 +1182,7 @@ func TestPhase2WaitInternalBranches(t *testing.T) {
 	// waitForGrant 在 done 关闭且 state closed/err nil 时回退连接关闭错误。
 	wClosed := &asyncWaiter{state: waiterStateClosed, done: make(chan struct{})}
 	close(wClosed.done)
-	if err := q.waitForGrant(wClosed, wClosed.done, context.Background()); !errors.Is(err, ws.ErrClientClosed) {
+	if err := q.waitForGrant(context.Background(), wClosed, wClosed.done); !errors.Is(err, ws.ErrClientClosed) {
 		t.Fatalf("wait closed nil err=%v", err)
 	}
 	// cancelWaiter waiting + timeout 计数。

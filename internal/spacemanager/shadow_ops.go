@@ -353,6 +353,7 @@ func (m *Manager) SnapshotState(namespace string) StateSnapshot {
 	return snap
 }
 
+// snapshotReverseLocked 在持锁状态下生成客户端反向空间视图快照。
 func snapshotReverseLocked(m *Manager) []ClientMemberships {
 	if len(m.clientSpaces) == 0 {
 		return nil
@@ -371,6 +372,7 @@ func snapshotReverseLocked(m *Manager) []ClientMemberships {
 	return out
 }
 
+// snapshotParentsLocked 在持锁状态下生成父链快照。
 func snapshotParentsLocked(m *Manager) []ParentLink {
 	if len(m.parents) == 0 {
 		return nil
@@ -382,6 +384,7 @@ func snapshotParentsLocked(m *Manager) []ParentLink {
 	return out
 }
 
+// snapshotTombstonesLocked 在持锁状态下生成墓碑快照。
 func snapshotTombstonesLocked(m *Manager) []Tombstone {
 	if len(m.memberVersion) == 0 {
 		return nil

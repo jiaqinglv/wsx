@@ -201,7 +201,7 @@ func TestNotifySessionReservationExactlyOncePerSession(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewReconnectClient: %v", err)
 	}
-	rc.SetOnClose(func(id int64, name string) error {
+	rc.SetOnClose(func(id int64, _ string) error {
 		closedIDs <- id
 		return nil
 	})
@@ -1079,7 +1079,7 @@ func TestReconnectAdoptCanceledSessionKeepsReservedSlotForOnClose(t *testing.T) 
 		t.Fatalf("NewReconnectClient: %v", err)
 	}
 	closedIDs := make(chan int64, 2)
-	rc.SetOnClose(func(id int64, name string) error {
+	rc.SetOnClose(func(id int64, _ string) error {
 		closedIDs <- id
 		return nil
 	})
@@ -1170,7 +1170,7 @@ func TestReconnectTerminalFullStopCloseContextRace(t *testing.T) {
 			if err != nil {
 				t.Fatalf("NewReconnectClient: %v", err)
 			}
-			rc.SetOnClose(func(id int64, name string) error {
+			rc.SetOnClose(func(id int64, _ string) error {
 				calls.Add(1)
 				closedIDs <- id
 				return nil
@@ -1265,7 +1265,7 @@ func TestReconnectTerminalFullStopCloseContextRace(t *testing.T) {
 				cancel()
 				t.Fatalf("NewReconnectClient: %v", err)
 			}
-			rc.SetOnClose(func(id int64, name string) error {
+			rc.SetOnClose(func(id int64, _ string) error {
 				calls.Add(1)
 				closedIDs <- id
 				return nil

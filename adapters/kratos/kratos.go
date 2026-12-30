@@ -17,6 +17,7 @@ import (
 // Registrar 是 Kratos HTTP Server / 通用 HTTP 路由的最小注册接口：
 // Kratos *http.Server 的 Handle(path string, h http.Handler) 方法满足该接口。
 type Registrar interface {
+	// Handle 在指定路径注册 http.Handler。
 	Handle(path string, h http.Handler)
 }
 

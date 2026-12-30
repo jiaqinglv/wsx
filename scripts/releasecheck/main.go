@@ -44,6 +44,7 @@ var goOfflineEnv = []string{
 // zeroSHA 是 GitHub Actions 在新建分支/标签等场景下 before 字段可能出现的全零 SHA。
 const zeroSHA = "0000000000000000000000000000000000000000"
 
+// main 是发布检查命令行入口。
 func main() {
 	root := flag.String("root", ".", "仓库根目录")
 	base := flag.String("base", os.Getenv("RELEASECHECK_BASE"), "可选的 git 比较基线（PR base SHA / push before SHA）")
@@ -61,11 +62,13 @@ func main() {
 	fmt.Println("releasecheck: OK")
 }
 
+// fatalf 输出错误并退出。
 func fatalf(format string, args ...any) {
 	fmt.Fprintf(os.Stderr, format+"\n", args...)
 	os.Exit(1)
 }
 
+// runChecks 执行全部发布检查项。
 func runChecks(root, base string) error {
 	steps := []struct {
 		name string
@@ -87,6 +90,7 @@ func runChecks(root, base string) error {
 	return nil
 }
 
+// runCmd 执行外部命令并返回输出。
 func runCmd(root string, name string, args ...string) (string, error) {
 	cmd := exec.Command(name, args...)
 	cmd.Dir = root
@@ -98,6 +102,7 @@ func runCmd(root string, name string, args ...string) (string, error) {
 	return string(out), nil
 }
 
+// requireSubstrings 要求文本包含全部指定子串。
 func requireSubstrings(label, doc string, wants []string, issues *[]string) {
 	for _, want := range wants {
 		if !strings.Contains(doc, want) {
@@ -106,6 +111,7 @@ func requireSubstrings(label, doc string, wants []string, issues *[]string) {
 	}
 }
 
+// readFile 读取文件内容。
 func readFile(root, rel string, issues *[]string) string {
 	data, err := os.ReadFile(filepath.Join(root, rel))
 	if err != nil {
@@ -115,6 +121,7 @@ func readFile(root, rel string, issues *[]string) string {
 	return string(data)
 }
 
+// checkDocs 检查文档链接与说明。
 func checkDocs(root string) error {
 	var issues []string
 	required := []string{
@@ -236,6 +243,7 @@ func checkDocs(root string) error {
 	return nil
 }
 
+// extractBaseline 从文档提取基线信息。
 func extractBaseline(doc string) string {
 	re := regexp.MustCompile(`\b[0-9a-f]{7,40}\b`)
 	for _, line := range strings.Split(doc, "\n") {
@@ -251,6 +259,7 @@ func extractBaseline(doc string) string {
 
 var markdownLinkRe = regexp.MustCompile(`\[[^\]]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)`)
 
+// extractMarkdownLinks 提取 Markdown 链接。
 func extractMarkdownLinks(doc string) []string {
 	var links []string
 	inFence := false
@@ -269,6 +278,7 @@ func extractMarkdownLinks(doc string) []string {
 	return links
 }
 
+// skipLinkTarget 判断链接目标是否应跳过。
 func skipLinkTarget(target string) bool {
 	if target == "" || strings.HasPrefix(target, "#") || strings.HasPrefix(target, "/") {
 		return true
@@ -281,6 +291,7 @@ func skipLinkTarget(target string) bool {
 	return strings.Contains(target, "{{") || strings.Contains(target, "}}")
 }
 
+// checkGofmt 检查 Go 代码格式。
 func checkGofmt(root string) error {
 	out, err := runCmd(root, "gofmt", "-l", ".")
 	if err != nil {
@@ -292,6 +303,7 @@ func checkGofmt(root string) error {
 	return nil
 }
 
+// fileDigest 计算文件内容摘要。
 func fileDigest(path string) (string, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -301,6 +313,7 @@ func fileDigest(path string) (string, error) {
 	return hex.EncodeToString(sum[:]), nil
 }
 
+// goModSnapshot 获取 go.mod 依赖快照。
 func goModSnapshot(root string) (map[string]string, error) {
 	snap := make(map[string]string, 2)
 	for _, rel := range []string{"go.mod", "go.sum"} {
@@ -313,6 +326,7 @@ func goModSnapshot(root string) (map[string]string, error) {
 	return snap, nil
 }
 
+// checkGoMod 检查 go.mod/go.sum 状态。
 func checkGoMod(root, base string) error {
 	before, err := goModSnapshot(root)
 	if err != nil {
@@ -406,11 +420,13 @@ func checkModuleFilesDiff(root string, gitArgs ...string) error {
 	return nil
 }
 
+// checkGoVet 执行 go vet 检查。
 func checkGoVet(root string) error {
 	_, err := runCmd(root, "go", "vet", "./...")
 	return err
 }
 
+// checkContractTests 执行契约测试。
 func checkContractTests(root string) error {
 	pattern := `^(TestRound8|TestDefaultizationContract|TestErrorConstantsContract|TestLegacyErrorIsAsAndSpaceConflictContract)`
 	checks := []struct {
@@ -458,6 +474,7 @@ func checkContractTests(root string) error {
 	return nil
 }
 
+// checkDiff 检查工作区差异是否干净。
 func checkDiff(root, base string) error {
 	if _, err := runCmd(root, "git", "diff", "--check"); err != nil {
 		return err

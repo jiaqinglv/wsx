@@ -12,11 +12,15 @@ import (
 // observations themselves and expose Text/WriteText wherever they already
 // serve metrics.
 type BroadcastLatencyHistograms struct {
+	// QueueWait 异步广播队列等待延迟直方图（秒）。
 	QueueWait *Histogram
-	Snapshot  *Histogram
-	Fanout    *Histogram
+	// Snapshot 广播成员快照延迟直方图（秒）。
+	Snapshot *Histogram
+	// Fanout 广播分发延迟直方图（秒）。
+	Fanout *Histogram
 }
 
+// defaultBroadcastLatencyBounds 返回广播阶段延迟直方图的默认秒级桶边界。
 func defaultBroadcastLatencyBounds() []float64 {
 	return []float64{0.0001, 0.0005, 0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10}
 }
@@ -72,6 +76,7 @@ func (h *BroadcastLatencyHistograms) ObserveFanout(d time.Duration) {
 	h.Fanout.Observe(d.Seconds())
 }
 
+// appendText 将各阶段直方图以 Prometheus 文本格式追加到 buf。
 func (h *BroadcastLatencyHistograms) appendText(buf *bytes.Buffer) {
 	if h == nil {
 		return

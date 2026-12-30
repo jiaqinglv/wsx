@@ -86,16 +86,25 @@ func normalizeSpaceBroadcastConfig(cfg *WSConfig) spaceBroadcastConfig {
 // BroadcastResult 描述一次异步空间广播任务的收件人最终决策结果。
 // 收件人桶互斥求和等于 Recipients；任务完成/取消前未生成快照时各计数均为 0。
 type BroadcastResult struct {
+	// Recipients 本次广播的收件人总数。
 	Recipients int
-	Enqueued   int
-	Skipped    int
-	Failed     int
-	Deleted    int
-	Canceled   int
-	Samples    []*BroadcastRecipientError
-	Omitted    int
+	// Enqueued 成功入队的收件人数。
+	Enqueued int
+	// Skipped 跳过发送的收件人数。
+	Skipped int
+	// Failed 发送或决策失败的收件人数。
+	Failed int
+	// Deleted 因空间删除而失败的收件人数。
+	Deleted int
+	// Canceled 因任务取消未处理的收件人数。
+	Canceled int
+	// Samples 失败收件人的错误样本（最多 maxErrorSamples 条）。
+	Samples []*BroadcastRecipientError
+	// Omitted 因样本上限被省略的错误数。
+	Omitted int
 }
 
+// broadcastTask 是 BroadcastTask 的包内别名。
 type broadcastTask = BroadcastTask
 
 // BroadcastTask 表示一次已接纳的异步空间广播任务。
@@ -293,29 +302,29 @@ func (t *broadcastTask) addOutcomeLocked(status asyncSendStatus, clientID int64,
 	}
 }
 
-// 返回任务中止原因对应的状态码、示例错误以及是否处于已请求中止状态。
-func (t *broadcastTask) abortedOutcome() (asyncSendStatus, error, bool) {
+// 返回任务中止原因对应的状态码、是否处于已请求中止状态与示例错误。
+func (t *broadcastTask) abortedOutcome() (asyncSendStatus, bool, error) {
 	if t == nil {
-		return 0, nil, false
+		return 0, false, nil
 	}
 	if t.deleteRequested.Load() {
-		return asyncSendDeleted, ErrSpaceDeleted, true
+		return asyncSendDeleted, true, ErrSpaceDeleted
 	}
 	if t.stopRequested.Load() {
-		return asyncSendCanceled, ErrServerClosed, true
+		return asyncSendCanceled, true, ErrServerClosed
 	}
 	if t.cancelRequested.Load() {
-		return asyncSendCanceled, ErrBroadcastCanceled, true
+		return asyncSendCanceled, true, ErrBroadcastCanceled
 	}
 	if t.authUnsupported.Load() {
-		return asyncSendFailed, ErrSpaceBroadcastAuthUnsupported, true
+		return asyncSendFailed, true, ErrSpaceBroadcastAuthUnsupported
 	}
 	if t.ctx != nil {
 		if err := broadcastContextErr(t.ctx); err != nil {
-			return asyncSendCanceled, err, true
+			return asyncSendCanceled, true, err
 		}
 	}
-	return 0, nil, false
+	return 0, false, nil
 }
 
 // broadcastContextErr 读取 ctx.Err()；Background/TODO 恒为 nil 走快速路径。
@@ -328,11 +337,13 @@ func broadcastContextErr(ctx context.Context) error {
 
 // ==================== hub / coordinator / 队列 ====================
 
+// broadcastJob 是异步广播 worker 队列中的调度单元。
 type broadcastJob struct {
 	space *Space
 	batch *broadcastBatch
 }
 
+// broadcastBatch 是一次广播任务处理中的成员批次。
 type broadcastBatch struct {
 	task    *broadcastTask
 	members []spaceMember
@@ -355,6 +366,7 @@ var broadcastDispatchBufPool = sync.Pool{
 	New: func() any { return &broadcastDispatchBuf{} },
 }
 
+// acquireBroadcastDispatchBuf 从对象池获取广播分发缓冲。
 func acquireBroadcastDispatchBuf() *broadcastDispatchBuf {
 	b, _ := broadcastDispatchBufPool.Get().(*broadcastDispatchBuf)
 	if b == nil {
@@ -363,6 +375,7 @@ func acquireBroadcastDispatchBuf() *broadcastDispatchBuf {
 	return b
 }
 
+// releaseBroadcastDispatchBuf 清空并归还广播分发缓冲。
 func releaseBroadcastDispatchBuf(b *broadcastDispatchBuf) {
 	if b == nil {
 		return
@@ -538,6 +551,7 @@ func (ws *Server) SendAllSpaceTextOwnedAsync(ctx context.Context, spaceName stri
 func (ws *Server) submitSpaceBroadcast(ctx context.Context, spaceName string, rawMessageType int, typ ClientMessageType, data any, isRaw bool, isOwned bool, ownedRaw []byte, ownedOnRelease func(), rawData ...*[]byte) (task *BroadcastTask, err error) {
 	var owned *sharedPayloadOwner
 	if isOwned {
+		// 所有权移交路径：提交成功由任务持有引用；失败返回且 task 未发布时由 base 引用兜底释放。
 		owned = newSharedPayloadOwner(ownedOnRelease)
 		defer func() {
 			if task == nil {
@@ -551,6 +565,7 @@ func (ws *Server) submitSpaceBroadcast(ctx context.Context, spaceName string, ra
 	if ws.isStoppingOrStopped() {
 		return nil, ErrServerClosed
 	}
+	// 先快照空间注册表并做存在/删除预检，避免为已删除空间构建 payload。
 	ws.spacesMu.RLock()
 	var space *Space
 	if spaces := ws.spaces; spaces != nil {
@@ -574,6 +589,7 @@ func (ws *Server) submitSpaceBroadcast(ctx context.Context, spaceName string, ra
 	var typedType ClientMessageType
 	var typedPayload []byte
 	if isRaw {
+		// raw 路径：所有权模式直接复用调用方转移的切片；非所有权模式必须拷贝，防止提交后数据被篡改。
 		if isOwned {
 			messageType = rawMessageType
 			if ownedRaw == nil {
@@ -597,6 +613,7 @@ func (ws *Server) submitSpaceBroadcast(ctx context.Context, spaceName string, ra
 			}
 		}
 	} else {
+		// 结构化消息先序列化 JSON，再封装为协议帧二进制负载。
 		if typ == 0 {
 			return nil, ErrInvalidMessage
 		}
@@ -613,6 +630,7 @@ func (ws *Server) submitSpaceBroadcast(ctx context.Context, spaceName string, ra
 		typedType = typ
 		typedPayload = sendM
 	}
+	// 提交前快照空间发送策略，避免提交后策略变更影响已在途任务的认证判断。
 	policy := space.sendPolicy()
 	requireAuth = policy.requireAuth
 	if space.isDeleted() {
@@ -645,6 +663,7 @@ func (ws *Server) submitSpaceBroadcast(ctx context.Context, spaceName string, ra
 	if h == nil || h.hub == nil {
 		return nil, ErrSpaceBroadcastDisabled
 	}
+	// 在 hub 锁内完成停止检查与任务准入，确保与 Stop 竞态时不会重复记录拒绝或误启动 worker。
 	h.mu.Lock()
 	if h.stoppingFlag.Load() || ws.isStoppingOrStopped() {
 		h.mu.Unlock()
@@ -668,6 +687,7 @@ func (ws *Server) submitSpaceBroadcast(ctx context.Context, spaceName string, ra
 	task.mu.Lock()
 	task.hubTask = hubTask
 	task.mu.Unlock()
+	// 首次提交时惰性启动 worker；按分片推入 job 后在锁外非阻塞唤醒对应 worker。
 	if !h.started {
 		h.startWorkersLocked()
 	}
@@ -745,6 +765,7 @@ func (ws *Server) SetSpaceBroadcastBatchSize(size int) error {
 
 // ==================== hub 生命周期 ====================
 
+// nextDispatchShardLocked 在锁内轮询选择分发 worker 分片。
 func (h *spaceBroadcastHub) nextDispatchShardLocked() int {
 	if h.workers <= 0 {
 		return 0
@@ -1071,6 +1092,7 @@ func (h *spaceBroadcastHub) tryRetireWorkers() {
 
 // ==================== worker / dispatch / batch ====================
 
+// runJob 执行单个异步广播调度单元（批次或整任务）。
 func (h *spaceBroadcastHub) runJob(job broadcastJob) {
 	if job.batch != nil {
 		h.runBatch(job.batch)
@@ -1404,12 +1426,14 @@ type broadcastOutcomeBatch struct {
 	samples  []broadcastOutcomeSample
 }
 
+// broadcastOutcomeSample 是广播收件人结果样本。
 type broadcastOutcomeSample struct {
 	clientID int64
 	status   asyncSendStatus
 	err      error
 }
 
+// record 记录一个收件人的异步入队结果。
 func (b *broadcastOutcomeBatch) record(task *broadcastTask, status asyncSendStatus, clientID int64, err error) {
 	switch status {
 	case asyncSendEnqueued:
@@ -1434,6 +1458,7 @@ func (b *broadcastOutcomeBatch) record(task *broadcastTask, status asyncSendStat
 	}
 }
 
+// flush 将批次累计结果提交到任务。
 func (b *broadcastOutcomeBatch) flush(task *broadcastTask) {
 	if task == nil {
 		return
@@ -1443,6 +1468,7 @@ func (b *broadcastOutcomeBatch) flush(task *broadcastTask) {
 	task.mu.Unlock()
 }
 
+// flushLocked 在批次锁内将累计结果提交到任务。
 func (b *broadcastOutcomeBatch) flushLocked(task *broadcastTask) {
 	if b == nil || task == nil {
 		return
@@ -1553,7 +1579,7 @@ func (h *spaceBroadcastHub) runBatch(batch *broadcastBatch) {
 	task.mu.Unlock()
 	for idx < len(batch.members) {
 		member := batch.members[idx]
-		if status, sampleErr, aborted := task.abortedOutcome(); aborted {
+		if status, aborted, sampleErr := task.abortedOutcome(); aborted {
 			acc.record(task, status, member.id, sampleErr)
 			idx++
 			continue
@@ -1593,7 +1619,7 @@ func (h *spaceBroadcastHub) recordAsyncSendResultBatch(acc *broadcastOutcomeBatc
 		task.authUnsupported.Store(true)
 		acc.record(task, asyncSendFailed, clientID, ErrSpaceBroadcastAuthUnsupported)
 	case asyncSendAborted:
-		if status, sampleErr, aborted := task.abortedOutcome(); aborted {
+		if status, aborted, sampleErr := task.abortedOutcome(); aborted {
 			acc.record(task, status, clientID, sampleErr)
 		} else {
 			acc.record(task, asyncSendFailed, clientID, res.err)
@@ -1645,7 +1671,7 @@ func (h *spaceBroadcastHub) recordAsyncSendResult(task *broadcastTask, clientID 
 		task.authUnsupported.Store(true)
 		task.recordOutcome(asyncSendFailed, clientID, ErrSpaceBroadcastAuthUnsupported)
 	case asyncSendAborted:
-		if status, sampleErr, aborted := task.abortedOutcome(); aborted {
+		if status, aborted, sampleErr := task.abortedOutcome(); aborted {
 			task.recordOutcome(status, clientID, sampleErr)
 		} else {
 			task.recordOutcome(asyncSendFailed, clientID, res.err)
@@ -1841,6 +1867,7 @@ func (h *spaceBroadcastHub) finishClaimed(task *broadcastTask) {
 
 // ==================== Server Stop/Delete/Stats 集成 helper ====================
 
+// beginSpaceBroadcastStop 通知空间广播 hub 进入停止状态。
 func (ws *Server) beginSpaceBroadcastStop() {
 	if h := ws.spaceBroadcastHubSnapshot(); h != nil {
 		h.beginStop()
@@ -1923,6 +1950,7 @@ func (ws *Server) fillSpaceBroadcastStats(stats *ServerStats) {
 
 // ==================== 分片 hash / context helper ====================
 
+// spaceBroadcastShardForClient 按客户端 ID 计算所属广播分片。
 func spaceBroadcastShardForClient(id int64, shards int) int {
 	return broadcast.ShardForClient(id, shards)
 }
@@ -1979,6 +2007,7 @@ func (e *spaceDeletedOrNotFoundError) Is(target error) bool {
 	return e != nil && e.base != nil && errors.Is(e.base, target)
 }
 
+// asyncSendStatus 标识异步发送的最终状态类别。
 type asyncSendStatus uint8
 
 const (
@@ -1991,6 +2020,7 @@ const (
 	asyncSendFailed
 )
 
+// asyncSendResult 汇总异步发送状态与错误。
 type asyncSendResult struct {
 	status asyncSendStatus
 	err    error
@@ -2012,7 +2042,7 @@ func (c *Client) recordAsyncDropped() {
 }
 
 // 异步路径在帧全局预留就绪前等待，受 ctx/abort/超时约束。
-func waitFrameBudgetReadyAsync(f *frameBudget, ctx context.Context, abort <-chan struct{}, timeout time.Duration) error {
+func waitFrameBudgetReadyAsync(ctx context.Context, f *frameBudget, abort <-chan struct{}, timeout time.Duration) error {
 	return f.waitReadyWithAbort(ctx, abort, errBroadcastTaskAborted, timeout)
 }
 
@@ -2081,7 +2111,7 @@ func (c *Client) sendPreparedForSpaceAsync(space *Space, token uint64, messageTy
 		lease = task.owned.newLease()
 	}
 	for {
-		if status, err, aborted := task.abortedOutcome(); aborted {
+		if status, aborted, err := task.abortedOutcome(); aborted {
 			releaseLocal()
 			return asyncSendResult{status: status, err: err}
 		}
@@ -2090,7 +2120,7 @@ func (c *Client) sendPreparedForSpaceAsync(space *Space, token uint64, messageTy
 			// 避免已终止任务在解锁后仍被错误入队；随后重新进入完整复核。
 			c.rwMutex.RLock()
 			c.rwMutex.RUnlock()
-			if status, err, aborted := task.abortedOutcome(); aborted {
+			if status, aborted, err := task.abortedOutcome(); aborted {
 				releaseLocal()
 				return asyncSendResult{status: status, err: err}
 			}
@@ -2279,19 +2309,19 @@ func (c *Client) sendPreparedForSpaceAsync(space *Space, token uint64, messageTy
 			return asyncSendResult{status: asyncSendFailed, err: ErrSendQueueFull}
 		case frameBudgetReserving:
 			releaseLocks()
-			err := waitFrameBudgetReadyAsync(frame, task.ctx, task.abortCh, frameBudgetWaitTimeout)
+			err := waitFrameBudgetReadyAsync(task.ctx, frame, task.abortCh, frameBudgetWaitTimeout)
 			if err != nil {
 				if errors.Is(err, errBroadcastTaskAborted) {
 					releaseLocal()
 					return asyncSendResult{status: asyncSendAborted, err: err}
 				}
-				if _, _, aborted := task.abortedOutcome(); aborted {
+				if _, aborted, _ := task.abortedOutcome(); aborted {
 					releaseLocal()
 					return asyncSendResult{status: asyncSendAborted, err: err}
 				}
 				return fail(asyncSendFailed, err, true)
 			}
-			if status, err, aborted := task.abortedOutcome(); aborted {
+			if status, aborted, err := task.abortedOutcome(); aborted {
 				releaseLocal()
 				return asyncSendResult{status: status, err: err}
 			}

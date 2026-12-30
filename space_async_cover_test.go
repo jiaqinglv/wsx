@@ -67,7 +67,7 @@ func TestSpaceBroadcastAsyncSmallHelperCoverage(t *testing.T) {
 	tNoAbort.requestAbort()
 	tNoAbort.requestAbort()
 	nilTask.recordOutcome(asyncSendEnqueued, 1, nil)
-	if status, err, ok := nilTask.abortedOutcome(); status != 0 || err != nil || ok {
+	if status, ok, err := nilTask.abortedOutcome(); status != 0 || err != nil || ok {
 		t.Fatalf("nil abortedOutcome = %v/%v/%v", status, err, ok)
 	}
 	if _, perr := snapshotContextErr(&panicErrContext{Context: context.Background(), panicAt: 1}); perr == nil {
@@ -91,7 +91,7 @@ func TestSpaceBroadcastAsyncSmallHelperCoverage(t *testing.T) {
 	task.requestAbort()
 	task.requestAbort()
 	task.authUnsupported.Store(true)
-	if status, _, ok := task.abortedOutcome(); !ok || status != asyncSendFailed {
+	if status, ok, _ := task.abortedOutcome(); !ok || status != asyncSendFailed {
 		t.Fatalf("auth unsupported abortedOutcome status=%v ok=%v", status, ok)
 	}
 

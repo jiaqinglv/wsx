@@ -1,4 +1,5 @@
 // event.go 是事件消息公开 API 适配层：EventMessage/ClientEvent/解析校验委托给 internal/protocol。
+
 package ws
 
 import "github.com/jiaqinglv/wsx/internal/protocol"

@@ -1,5 +1,6 @@
 // safe.go 保留根包回调保护包装、goroutine ID/预算下界辅助与 callbackScope/goroutineSet 状态；
 // 底层通用实现位于 internal/safecall。
+
 package ws
 
 import (
@@ -11,28 +12,35 @@ import (
 	"github.com/jiaqinglv/wsx/internal/safecall"
 )
 
+// panicToError 将 panic 值转换为错误。
 func panicToError(r any) error { return safecall.PanicToError(r) }
 
+// safeLogPanic 安全记录 panic 信息并隔离日志器异常。
 func safeLogPanic(logger *slog.Logger, where string, r any, stack []byte) {
 	safecall.SafeLogPanic(logger, where, r, stack)
 }
 
+// safeLogError 安全记录错误日志并隔离日志器异常。
 func safeLogError(logger *slog.Logger, msg string, args ...any) {
 	safecall.SafeLogError(logger, msg, args...)
 }
 
+// runUserCallback 执行无返回值用户回调并隔离 panic。
 func runUserCallback(logger *slog.Logger, where string, fn func()) error {
 	return safecall.RunUserCallback(logger, where, fn)
 }
 
+// runUserCallbackErr 执行返回错误的用户回调并同时返回回调错误与 panic 错误。
 func runUserCallbackErr(logger *slog.Logger, where string, fn func() error) (error, error) {
 	return safecall.RunUserCallbackErr(logger, where, fn)
 }
 
+// runUserCallbackBool 执行返回布尔的用户回调并同时返回结果与 panic 错误。
 func runUserCallbackBool(logger *slog.Logger, where string, fn func() bool) (bool, error) {
 	return safecall.RunUserCallbackBool(logger, where, fn)
 }
 
+// currentGoroutineID 返回当前 goroutine 的 ID。
 func currentGoroutineID() uint64 { return safecall.CurrentGoroutineID() }
 
 // flightTracker 保留包内名称，实际实现位于 internal/safecall。
@@ -40,10 +48,13 @@ type flightTracker struct {
 	inner safecall.FlightTracker
 }
 
+// add 增加在途任务计数。
 func (t *flightTracker) add() { t.inner.Add() }
 
+// done 减少在途任务计数。
 func (t *flightTracker) done() { t.inner.Done() }
 
+// wait 等待在途任务归零或上下文取消。
 func (t *flightTracker) wait(ctx context.Context) error { return t.inner.Wait(ctx) }
 
 // callbackScope 缓存单个长期 goroutine 的 goroutine ID，避免消息热路径回调反复调用 runtime.Stack。
@@ -69,6 +80,7 @@ func (s *callbackScope) goroutineID() uint64 {
 // 分片只影响锁竞争，不改变集合语义；同协程嵌套计数仍由所在分片的 map 维护。
 const goroutineSetShardCount = 64
 
+// goroutineSetShard 是 goroutine 集合的分片存储。
 type goroutineSetShard struct {
 	mu     sync.Mutex
 	ids    map[uint64]int
@@ -100,6 +112,7 @@ func (g *goroutineSet) shard(id uint64) *goroutineSetShard {
 	return &g.shards[mixed&(goroutineSetShardCount-1)]
 }
 
+// enter 将当前 goroutine 加入集合并返回其 ID。
 func (g *goroutineSet) enter() uint64 {
 	return g.add(currentGoroutineID())
 }
@@ -128,6 +141,7 @@ func (g *goroutineSet) add(id uint64) uint64 {
 	return id
 }
 
+// leave 从集合中移除指定 goroutine ID。
 func (g *goroutineSet) leave(id uint64) {
 	if id == 0 {
 		return
@@ -159,6 +173,7 @@ func (g *goroutineSet) count() int64 {
 	return g.active.Load()
 }
 
+// contains 判断集合是否包含指定 goroutine ID。
 func (g *goroutineSet) contains(id uint64) bool {
 	if id == 0 {
 		return false

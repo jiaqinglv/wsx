@@ -485,7 +485,7 @@ func TestRound9StopStageFailurePaths(t *testing.T) {
 	t.Run("httpShutdown failure", func(t *testing.T) {
 		handlerStarted := make(chan struct{})
 		handlerRelease := make(chan struct{})
-		hs := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hs := &http.Server{Handler: http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) {
 			close(handlerStarted)
 			<-handlerRelease
 		})}

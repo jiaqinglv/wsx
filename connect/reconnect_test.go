@@ -71,7 +71,7 @@ func TestReconnectClientInitialSendAndClose(t *testing.T) {
 	}
 	rc.Current().OnError(ws.DATA_SCHEMA_ERROR, errors.New("default error wrapper"))
 	_ = rc.Current().OnBinaryMessage(100, nil, nil)
-	rc.On("evt", func(data *[]byte) error { return nil })
+	rc.On("evt", func(_ *[]byte) error { return nil })
 	rc.SetOnBinaryMessage(func(uint32, *ClientConnect, *[]byte) error { return nil })
 	rc.SetOnError(func(ws.EventError, error) {})
 	rc.SetOnClose(func(int64, string) error { return nil })
@@ -147,7 +147,7 @@ func TestReconnectClientAutoReconnect(t *testing.T) {
 			ProtocolVersion: "v1",
 		},
 		AuthProvider: func() ([]byte, error) { return []byte("auth"), nil },
-		OnReconnectFailed: func(attempt int, err error) {
+		OnReconnectFailed: func(_ int, err error) {
 			authProviderErrSeen <- err
 		},
 		MinBackoff:  5 * time.Millisecond,
@@ -175,7 +175,7 @@ func TestReconnectClientAutoReconnect(t *testing.T) {
 		}
 		return nil
 	})
-	rc.On("retained", func(data *[]byte) error { return nil })
+	rc.On("retained", func(_ *[]byte) error { return nil })
 	select {
 	case <-authReceived:
 	case <-time.After(2 * time.Second):
@@ -256,7 +256,7 @@ func TestReconnectClientMaxRetries(t *testing.T) {
 		Multiplier:        2,
 		Jitter:            0,
 		MaxRetries:        2,
-		OnReconnectFailed: func(attempt int, err error) { failed <- err },
+		OnReconnectFailed: func(_ int, err error) { failed <- err },
 	})
 	if err != nil {
 		t.Fatalf("NewReconnectClient: %v", err)
@@ -553,7 +553,7 @@ func TestReconnectFailNilAndNilClose(t *testing.T) {
 	failed := make(chan error, 1)
 	rc, err := NewReconnectClient(context.Background(), ReconnectConfig{
 		Client:            ClientConfig{ConnectUrl: ts.wsURL},
-		OnReconnectFailed: func(attempt int, err error) { failed <- err },
+		OnReconnectFailed: func(_ int, err error) { failed <- err },
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -1232,4 +1232,32 @@ func TestReconnectManualDelayClampsAndNilHelpers(t *testing.T) {
 	}
 	var nilRC *ReconnectClient
 	nilRC.stop()
+}
+
+func TestReconnectStartStoppedBeforeAdopt(t *testing.T) {
+	ts := newTestWSServer(t, nil)
+	rc, err := NewReconnectClient(context.Background(), ReconnectConfig{
+		Client: ClientConfig{
+			ConnectUrl:    ts.wsURL,
+			HeartbeatTime: 50 * time.Millisecond,
+		},
+		AuthData:   []byte("token"),
+		MinBackoff: 10 * time.Millisecond,
+		MaxBackoff: 20 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatalf("NewReconnectClient: %v", err)
+	}
+	rc.sendAuthData = func(*ClientConnect, *[]byte) error {
+		// 在会话建连完成、adoptSession 之前停止实例，覆盖 doStart 的 ErrReconnectClientClosed 分支。
+		rc.stop()
+		return nil
+	}
+	if err := rc.Start(); !errors.Is(err, ErrReconnectClientClosed) {
+		t.Fatalf("Start error = %v, want ErrReconnectClientClosed", err)
+	}
+	if rc.Current() != nil {
+		t.Fatal("stopped start should not leave current session")
+	}
+	_ = rc.Close()
 }

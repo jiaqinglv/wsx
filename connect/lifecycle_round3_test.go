@@ -245,7 +245,7 @@ func TestConnectErrorIsolationReentrantAndPanics(t *testing.T) {
 	t.Run("reportError reentrant and persistent panic", func(t *testing.T) {
 		c := connectCovManualClient()
 		var calls atomic.Int32
-		c.OnError = func(et ws.EventError, err error) {
+		c.OnError = func(et ws.EventError, _ error) {
 			calls.Add(1)
 			if et == ws.CLOSE_ERROR {
 				c.reportError(ws.RECOVER_ERROR, errors.New("nested"))
@@ -408,7 +408,7 @@ func TestConnectHandleMessageCoverageAndStrictEvents(t *testing.T) {
 
 	t.Run("reciveData recover via resolver panic", func(t *testing.T) {
 		ts := newTestWSServer(t, nil)
-		c := connectCovDial(t, context.Background(), &ClientConfig{ConnectUrl: ts.wsURL, NoAuth: true})
+		c := connectCovDial(context.Background(), t, &ClientConfig{ConnectUrl: ts.wsURL, NoAuth: true})
 		serverConn := <-ts.newConn
 		defer serverConn.Close()
 		rec := &connectCovErrRecorder{}
@@ -541,7 +541,7 @@ func (h panicHandler) WithGroup(string) slog.Handler      { return h }
 
 func TestConnectLocksDoNotBlockControlOrCallbacks(t *testing.T) {
 	ts := newTestWSServer(t, nil)
-	c := connectCovDial(t, context.Background(), &ClientConfig{ConnectUrl: ts.wsURL, NoAuth: true})
+	c := connectCovDial(context.Background(), t, &ClientConfig{ConnectUrl: ts.wsURL, NoAuth: true})
 	defer c.Close()
 	callbackCh := make(chan struct{}, 1)
 	c.OnBinaryMessage = func(uint32, *ClientConnect, *[]byte) error {
@@ -745,7 +745,7 @@ func TestClientServerCoverageAndZombieProtection(t *testing.T) {
 		}
 		zombieConf := &ClientConfig{
 			ConnectUrl: ts.wsURL,
-			dialContext: func(ctx context.Context, rawURL string) (*websocket.Conn, *http.Response, error) {
+			dialContext: func(_ context.Context, rawURL string) (*websocket.Conn, *http.Response, error) {
 				conn, resp, err := websocket.DefaultDialer.DialContext(context.Background(), rawURL, nil)
 				if err != nil {
 					return nil, nil, err
@@ -1007,7 +1007,7 @@ func TestReconnectLifecycleCoverageAndSemantics(t *testing.T) {
 			t.Fatal(err)
 		}
 		closeCh := make(chan int64, 4)
-		rc.SetOnClose(func(id int64, name string) error {
+		rc.SetOnClose(func(id int64, _ string) error {
 			closeCh <- id
 			return nil
 		})
@@ -1368,11 +1368,11 @@ func TestReconnectRetryNetworkAuthAndEmptyAuth(t *testing.T) {
 			}
 			return nil
 		})
-		rc2.On("both", func(data *[]byte) error {
+		rc2.On("both", func(_ *[]byte) error {
 			localCh <- "dynamic"
 			return nil
 		})
-		session.On("both", func(data *[]byte) error {
+		session.On("both", func(_ *[]byte) error {
 			localCh <- "local"
 			return nil
 		})
@@ -1424,7 +1424,7 @@ func TestReconnectRedactionAndErrors(t *testing.T) {
 	var buf bytes.Buffer
 	logger := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	rawURL := "ws://user:pass@example.invalid/ws/abcdefghijklmnop?token=supersecret"
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		http.Error(w, "bad", http.StatusInternalServerError)
 	}))
 	defer ts.Close()

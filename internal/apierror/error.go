@@ -21,64 +21,71 @@ type SpaceErrorType int32 // 空间错误类型
 // ClientErrorType 客户端操作错误类型。
 type ClientErrorType int32 // 客户端错误类型
 
-// websocket 错误
+// WebsocketError 是旧版 WebSocket 错误接口。
 type WebsocketError interface {
 	Error() string   // 错误
 	GetType() int32  // 类型
 	GetInfo() string // 信息
 }
 
-// 事件错误常量（保持原有 0..9 顺序，新常量追加在末尾）
+// 事件错误常量（保持原有 0..9 顺序，新常量追加在末尾）。
 const (
 	NULL                     EventError = iota // 错误类型从0开始,初始为NULL
-	WS_READ_MESSAGE_ERROR    EventError = iota // websocket 读取错误
-	UNKNOWN_MESSAGE_TYPE     EventError = iota // 未知的消息类型
-	DATA_SCHEMA_ERROR        EventError = iota // 数据结构错误
-	UNSUPPORTED_MESSAGE_TYPE EventError = iota // 不支持的消息类型
-	// CONNECT_INFO_ERROR 为 v1 兼容保留的占位事件错误，数值固定为 5。
-	// 当前生产路径未使用；为保持既有 0..9 数值兼容，严禁重排 iota 或在其前插入/删除常量。
-	// 新代码请使用统一 *Error 模型与稳定的 *_ERROR 分类；v2 再评估是否移除。
-	CONNECT_INFO_ERROR  EventError = iota // 连接信息错误
-	CLOSE_ERROR         EventError = iota // 关闭连接错误
-	RECOVER_ERROR       EventError = iota // 恢复错误
-	PING_ERROR          EventError = iota // ping 类型错误
-	WRITE_MESSAGE_ERROR EventError = iota // websocket 写入错误
+	WS_READ_MESSAGE_ERROR    EventError = iota //nolint:revive // websocket 读取错误；保持公开 API 兼容
+	UNKNOWN_MESSAGE_TYPE     EventError = iota //nolint:revive // 未知的消息类型；保持公开 API 兼容
+	DATA_SCHEMA_ERROR        EventError = iota //nolint:revive // 数据结构错误；保持公开 API 兼容
+	UNSUPPORTED_MESSAGE_TYPE EventError = iota //nolint:revive // 不支持的消息类型；保持公开 API 兼容
+	// CONNECT_INFO_ERROR 是 v1 兼容保留的占位事件错误（数值固定为 5）。
+	//
+	// Deprecated: 当前生产路径未使用；为保持既有 0..9 数值兼容，严禁重排 iota 或在其前插入/删除常量；
+	// 新代码请使用统一 *Error 模型与稳定的 *_ERROR 分类，v2 再评估是否移除。
+	CONNECT_INFO_ERROR  EventError = iota //nolint:revive // 连接信息错误；保持公开 API 兼容
+	CLOSE_ERROR         EventError = iota //nolint:revive // 关闭连接错误；保持公开 API 兼容
+	RECOVER_ERROR       EventError = iota //nolint:revive // 恢复错误；保持公开 API 兼容
+	PING_ERROR          EventError = iota //nolint:revive // ping 类型错误；保持公开 API 兼容
+	WRITE_MESSAGE_ERROR EventError = iota //nolint:revive // websocket 写入错误；保持公开 API 兼容
 	// 以下为新增事件错误，追加在既有常量之后以保持 0..9 兼容。
-	AUTH_ERROR        EventError = iota // 认证回调失败
-	HEARTBEAT_ERROR   EventError = iota // 心跳回调失败
-	CALLBACK_ERROR    EventError = iota // 业务回调失败
-	QUEUE_FULL_ERROR  EventError = iota // 发送队列满/慢消费者
-	MESSAGE_TOO_LARGE EventError = iota // 消息超过大小限制
+	AUTH_ERROR        EventError = iota //nolint:revive // 认证回调失败；保持公开 API 兼容
+	HEARTBEAT_ERROR   EventError = iota //nolint:revive // 心跳回调失败；保持公开 API 兼容
+	CALLBACK_ERROR    EventError = iota //nolint:revive // 业务回调失败；保持公开 API 兼容
+	QUEUE_FULL_ERROR  EventError = iota //nolint:revive // 发送队列满/慢消费者；保持公开 API 兼容
+	MESSAGE_TOO_LARGE EventError = iota //nolint:revive // 消息超过大小限制；保持公开 API 兼容
 )
 
 // 客户端错误常量：使用独立类别数值空间（100+），避免与 EventError(9) 等碰撞。
 const (
-	// Deprecated: CLIENT_ERROR_RED_MESSAGE 仅用于 v1 兼容，数值固定为 100，
-	// 与 EventError（0..14）及 SpaceErrorType（200+）使用独立数值空间，禁止重排或复用。
-	// v1 保留该常量及既有分类/errors.Is/As 语义；生产路径已使用 CLIENT_ERROR_SEND_MESSAGE 与 EventError，
-	// 新代码请使用统一 *Error 模型（ErrorCategoryClient）。v2 将随旧错误模型清理删除该常量。
-	CLIENT_ERROR_RED_MESSAGE  ClientErrorType = 100 // 读取消息错误
-	CLIENT_ERROR_SEND_MESSAGE ClientErrorType = 101 // 发送消息错误
+	// CLIENT_ERROR_RED_MESSAGE 是仅用于 v1 兼容的客户端读消息错误码（数值固定 100）。
+	//
+	// Deprecated: 与 EventError（0..14）及 SpaceErrorType（200+）使用独立数值空间，禁止重排或复用；
+	// v1 保留该常量及既有分类/errors.Is/As 语义，生产路径已使用 CLIENT_ERROR_SEND_MESSAGE 与 EventError；
+	// 新代码请使用统一 *Error 模型（ErrorCategoryClient），v2 将随旧错误模型清理删除该常量。
+	CLIENT_ERROR_RED_MESSAGE  ClientErrorType = 100 //nolint:revive // 读取消息错误；保持公开 API 兼容
+	CLIENT_ERROR_SEND_MESSAGE ClientErrorType = 101 //nolint:revive // 发送消息错误；保持公开 API 兼容
 )
 
 // 空间错误常量：使用独立类别数值空间（200+），避免与事件/客户端错误碰撞。
 const (
-	SPACE_ERROR_UNKNOWN SpaceErrorType = 200 // 未知空间错误
-	SPACE_ERROR_JOIN    SpaceErrorType = 201 // 加入空间错误
-	SPACE_ERROR_SEND    SpaceErrorType = 202 // 空间错误
-	SPACE_ERROR_EXIT    SpaceErrorType = 203 // 空间踢出连接错误
+	SPACE_ERROR_UNKNOWN SpaceErrorType = 200 //nolint:revive // 未知空间错误；保持公开 API 兼容
+	SPACE_ERROR_JOIN    SpaceErrorType = 201 //nolint:revive // 加入空间错误；保持公开 API 兼容
+	SPACE_ERROR_SEND    SpaceErrorType = 202 //nolint:revive // 空间错误；保持公开 API 兼容
+	SPACE_ERROR_EXIT    SpaceErrorType = 203 //nolint:revive // 空间踢出连接错误；保持公开 API 兼容
 )
 
-// =========== 统一错误模型 ===========
+// =========== 统一错误模型 ===========。
 
-// ErrorCategory 错误类别
+// ErrorCategory 错误类别。
 type ErrorCategory string
 
 const (
-	ErrorCategoryEvent  ErrorCategory = "event"
+	// ErrorCategoryEvent 事件回调错误类别。
+	ErrorCategoryEvent ErrorCategory = "event"
+	// ErrorCategoryClient 客户端错误类别。
 	ErrorCategoryClient ErrorCategory = "client"
-	ErrorCategorySpace  ErrorCategory = "space"
+	// ErrorCategorySpace 空间操作错误类别。
+	ErrorCategorySpace ErrorCategory = "space"
+	// ErrorCategoryServer 服务端错误类别。
 	ErrorCategoryServer ErrorCategory = "server"
+	// ErrorCategoryConfig 配置校验错误类别。
 	ErrorCategoryConfig ErrorCategory = "config"
 	// ErrorCategoryMessage 用于消息参数/编码错误分类（生产路径使用，例如 connect 发送 nil 消息）。
 	ErrorCategoryMessage ErrorCategory = "message"
@@ -162,12 +169,16 @@ const (
 	LegacySpaceErrorCodeBase  int32 = 5000
 )
 
-// Error 统一错误类型
+// Error 统一错误类型。
 type Error struct {
+	// Category 错误类别，用于区分事件/客户端/空间/服务端/配置/消息。
 	Category ErrorCategory
-	Code     int32
-	Message  string
-	Cause    error
+	// Code 稳定错误码；通用错误码 1..6，配置错误码 1000+，旧错误转换使用 3000+ 基址。
+	Code int32
+	// Message 面向调用方的错误描述。
+	Message string
+	// Cause 可选底层错误，供 errors.Is/As/Unwrap 沿错误链匹配。
+	Cause error
 }
 
 // Error 返回错误信息，优先包含 Cause 文本。
@@ -219,7 +230,7 @@ func (e *Error) GetCategory() ErrorCategory {
 	return e.Category
 }
 
-// NewError 创建统一错误
+// NewError 创建统一错误。
 func NewError(category ErrorCategory, code int32, message string, cause error) *Error {
 	return &Error{
 		Category: category,
@@ -229,7 +240,7 @@ func NewError(category ErrorCategory, code int32, message string, cause error) *
 	}
 }
 
-// 哨兵错误
+// 哨兵错误。
 var (
 	ErrServerClosed         = errors.New("server is closed")
 	ErrServerAlreadyStarted = errors.New("server already started")
@@ -269,14 +280,14 @@ var (
 
 // =========== Websocket Event Error ==========
 
-// websocket 连接错误
+// WSEventError 表示旧版 WebSocket 事件错误。
 type WSEventError struct {
 	Type  EventError // 事件错误类型
 	Info  string     // 事件错误信息
 	Cause error      // 可选的底层 cause；Error() 优先返回 Info
 }
 
-// NewEventError 创建事件错误
+// NewEventError 创建事件错误。
 func NewEventError(t EventError, info string) *WSEventError {
 	return &WSEventError{
 		Type: t,
@@ -293,7 +304,7 @@ func NewEventErrorWithCause(t EventError, info string, cause error) *WSEventErro
 	}
 }
 
-// Error 事件错误信息
+// Error 事件错误信息。
 func (we *WSEventError) Error() string {
 	if we == nil {
 		return "<nil>"
@@ -307,7 +318,7 @@ func (we *WSEventError) Error() string {
 	return fmt.Sprintf("event error: %d", we.Type)
 }
 
-// websocket 事件错误类型
+// GetType 返回事件错误类型码。
 func (we *WSEventError) GetType() int32 {
 	if we == nil {
 		return 0
@@ -315,7 +326,7 @@ func (we *WSEventError) GetType() int32 {
 	return int32(we.Type)
 }
 
-// websocket 连接类型错误
+// GetInfo 返回事件错误信息。
 func (we *WSEventError) GetInfo() string {
 	if we == nil {
 		return ""
@@ -363,16 +374,16 @@ func (we *WSEventError) As(target any) bool {
 	return false
 }
 
-//	=============== client ===============
+//	=============== client ===============。
 
-// ClientError 客户端错误
+// ClientError 客户端错误。
 type ClientError struct {
 	Type  ClientErrorType // 客户端错误类型
 	Info  string          // 空间错误信息
 	Cause error           // 可选的底层 cause；Error() 优先返回 Info
 }
 
-// NewClientError 创建客户端错误
+// NewClientError 创建客户端错误。
 func NewClientError(t ClientErrorType, info string) *ClientError {
 	return &ClientError{
 		Type: t,
@@ -389,7 +400,7 @@ func NewClientErrorWithCause(t ClientErrorType, info string, cause error) *Clien
 	}
 }
 
-// Error 客户端错误信息
+// Error 客户端错误信息。
 func (ce *ClientError) Error() string {
 	if ce == nil {
 		return "<nil>"
@@ -403,7 +414,7 @@ func (ce *ClientError) Error() string {
 	return fmt.Sprintf("client error: %d", ce.Type)
 }
 
-// GetType 客户端错误类型
+// GetType 客户端错误类型。
 func (ce *ClientError) GetType() int32 {
 	if ce == nil {
 		return 0
@@ -411,7 +422,7 @@ func (ce *ClientError) GetType() int32 {
 	return int32(ce.Type)
 }
 
-// GetInfo 客户端错误信息
+// GetInfo 客户端错误信息。
 func (ce *ClientError) GetInfo() string {
 	if ce == nil {
 		return ""
@@ -459,16 +470,16 @@ func (ce *ClientError) As(target any) bool {
 	return false
 }
 
-// ================== space =================
+// ================== space =================。
 
-// SpaceError 空间错误
+// SpaceError 空间错误。
 type SpaceError struct {
 	Type  SpaceErrorType // 空间错误类型
 	Info  string         // 空间错误信息
 	Cause error          // 可选的底层 cause；Error() 优先返回 Info
 }
 
-// NewSpaceError 创建空间错误
+// NewSpaceError 创建空间错误。
 func NewSpaceError(t SpaceErrorType, info string) *SpaceError {
 	return &SpaceError{
 		Type: t,
@@ -485,7 +496,7 @@ func NewSpaceErrorWithCause(t SpaceErrorType, info string, cause error) *SpaceEr
 	}
 }
 
-// Error 错误信息
+// Error 错误信息。
 func (se *SpaceError) Error() string {
 	if se == nil {
 		return "<nil>"
@@ -499,7 +510,7 @@ func (se *SpaceError) Error() string {
 	return fmt.Sprintf("space error: %d", se.Type)
 }
 
-// GetType 客户端错误类型
+// GetType 客户端错误类型。
 func (se *SpaceError) GetType() int32 {
 	if se == nil {
 		return 0
@@ -507,7 +518,7 @@ func (se *SpaceError) GetType() int32 {
 	return int32(se.Type)
 }
 
-// GetInfo 客户端错误信息
+// GetInfo 客户端错误信息。
 func (se *SpaceError) GetInfo() string {
 	if se == nil {
 		return ""
@@ -561,33 +572,50 @@ func (se *SpaceError) As(target any) bool {
 type BroadcastErrorCategory string
 
 const (
+	// BroadcastErrorCategoryOther 未归类的收件人错误。
 	BroadcastErrorCategoryOther BroadcastErrorCategory = "other"
-	BroadcastErrorCategoryAuth  BroadcastErrorCategory = "auth"
-	// Deprecated: BroadcastErrorCategoryUnauthorized 是 BroadcastErrorCategoryAuth 的同值别名（"auth"），
-	// 当前无生产引用；v1 保留以兼容旧调用方，v2 移除后请迁移到 BroadcastErrorCategoryAuth。
-	BroadcastErrorCategoryUnauthorized     BroadcastErrorCategory = "auth"
+	// BroadcastErrorCategoryAuth 认证/未授权类收件人错误。
+	BroadcastErrorCategoryAuth BroadcastErrorCategory = "auth"
+	// BroadcastErrorCategoryUnauthorized 是 BroadcastErrorCategoryAuth 的同值兼容别名（"auth"）。
+	//
+	// Deprecated: 当前无生产引用；v1 保留以兼容旧调用方，v2 移除后请迁移到 BroadcastErrorCategoryAuth。
+	BroadcastErrorCategoryUnauthorized BroadcastErrorCategory = "auth"
+	// BroadcastErrorCategoryNotAuthenticated 收件人未认证。
 	BroadcastErrorCategoryNotAuthenticated BroadcastErrorCategory = "not_authenticated"
-	BroadcastErrorCategoryClientClosed     BroadcastErrorCategory = "client_closed"
-	// Deprecated: BroadcastErrorCategoryClosed 是 BroadcastErrorCategoryClientClosed 的同值别名（"client_closed"），
-	// 当前无生产引用；v1 保留以兼容旧调用方，v2 移除后请迁移到 BroadcastErrorCategoryClientClosed。
-	BroadcastErrorCategoryClosed             BroadcastErrorCategory = "client_closed"
+	// BroadcastErrorCategoryClientClosed 收件人客户端已关闭。
+	BroadcastErrorCategoryClientClosed BroadcastErrorCategory = "client_closed"
+	// BroadcastErrorCategoryClosed 是 BroadcastErrorCategoryClientClosed 的同值兼容别名（"client_closed"）。
+	//
+	// Deprecated: 当前无生产引用；v1 保留以兼容旧调用方，v2 移除后请迁移到 BroadcastErrorCategoryClientClosed。
+	BroadcastErrorCategoryClosed BroadcastErrorCategory = "client_closed"
+	// BroadcastErrorCategoryClientNotConnected 收件人客户端未连接。
 	BroadcastErrorCategoryClientNotConnected BroadcastErrorCategory = "client_not_connected"
-	// Deprecated: BroadcastErrorCategoryNotConnected 是 BroadcastErrorCategoryClientNotConnected 的同值别名（"client_not_connected"），
-	// 当前无生产引用；v1 保留以兼容旧调用方，v2 移除后请迁移到 BroadcastErrorCategoryClientNotConnected。
-	BroadcastErrorCategoryNotConnected        BroadcastErrorCategory = "client_not_connected"
-	BroadcastErrorCategoryQueueFull           BroadcastErrorCategory = "queue_full"
+	// BroadcastErrorCategoryNotConnected 是 BroadcastErrorCategoryClientNotConnected 的同值兼容别名（"client_not_connected"）。
+	//
+	// Deprecated: 当前无生产引用；v1 保留以兼容旧调用方，v2 移除后请迁移到 BroadcastErrorCategoryClientNotConnected。
+	BroadcastErrorCategoryNotConnected BroadcastErrorCategory = "client_not_connected"
+	// BroadcastErrorCategoryQueueFull 发送队列已满。
+	BroadcastErrorCategoryQueueFull BroadcastErrorCategory = "queue_full"
+	// BroadcastErrorCategoryQueuedBytesExceeded 排队字节超限。
 	BroadcastErrorCategoryQueuedBytesExceeded BroadcastErrorCategory = "queued_bytes_exceeded"
-	BroadcastErrorCategoryWrite               BroadcastErrorCategory = "write"
-	// Deprecated: BroadcastErrorCategoryWriteError 是 BroadcastErrorCategoryWrite 的同值别名（"write"），
-	// 当前无生产引用；v1 保留以兼容旧调用方，v2 移除后请迁移到 BroadcastErrorCategoryWrite。
+	// BroadcastErrorCategoryWrite 写入连接失败。
+	BroadcastErrorCategoryWrite BroadcastErrorCategory = "write"
+	// BroadcastErrorCategoryWriteError 是 BroadcastErrorCategoryWrite 的同值兼容别名（"write"）。
+	//
+	// Deprecated: 当前无生产引用；v1 保留以兼容旧调用方，v2 移除后请迁移到 BroadcastErrorCategoryWrite。
 	BroadcastErrorCategoryWriteError BroadcastErrorCategory = "write"
-	BroadcastErrorCategoryPanic      BroadcastErrorCategory = "panic"
-	BroadcastErrorCategoryInternal   BroadcastErrorCategory = "internal"
-	BroadcastErrorCategoryDeleted    BroadcastErrorCategory = "deleted"
-	// Deprecated: BroadcastErrorCategorySpaceDeleted 是 BroadcastErrorCategoryDeleted 的同值别名（"deleted"），
-	// 当前无生产引用；v1 保留以兼容旧调用方，v2 移除后请迁移到 BroadcastErrorCategoryDeleted。
+	// BroadcastErrorCategoryPanic 回调发生 panic。
+	BroadcastErrorCategoryPanic BroadcastErrorCategory = "panic"
+	// BroadcastErrorCategoryInternal 内部错误。
+	BroadcastErrorCategoryInternal BroadcastErrorCategory = "internal"
+	// BroadcastErrorCategoryDeleted 目标空间已删除。
+	BroadcastErrorCategoryDeleted BroadcastErrorCategory = "deleted"
+	// BroadcastErrorCategorySpaceDeleted 是 BroadcastErrorCategoryDeleted 的同值兼容别名（"deleted"）。
+	//
+	// Deprecated: 当前无生产引用；v1 保留以兼容旧调用方，v2 移除后请迁移到 BroadcastErrorCategoryDeleted。
 	BroadcastErrorCategorySpaceDeleted BroadcastErrorCategory = "deleted"
-	BroadcastErrorCategoryCanceled     BroadcastErrorCategory = "canceled"
+	// BroadcastErrorCategoryCanceled 广播任务被取消或超时。
+	BroadcastErrorCategoryCanceled BroadcastErrorCategory = "canceled"
 )
 
 // BroadcastRecipientError 包装广播/单播收件人错误，保留底层错误链并附带收件人 ID 与类别。

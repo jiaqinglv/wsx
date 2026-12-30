@@ -78,7 +78,7 @@ func TestGoleakVerifyNoneDetectsLeakAndDumpsProfiles(t *testing.T) {
 	}
 }
 
-func TestGoleakDumpProfilesEmptyDir(t *testing.T) {
+func TestGoleakDumpProfilesEmptyDir(_ *testing.T) {
 	goleakutil.DumpProfiles("")
 }
 

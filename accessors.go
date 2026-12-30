@@ -131,9 +131,12 @@ func (c *Client) RemoteHostPort() string {
 // MemberSnapshot 是空间成员表的只读快照项。
 // Token 为空间内成员关系版本（不透明，仅用于诊断/一致性校验，不作为授权凭据）。
 type MemberSnapshot struct {
+	// ClientID 成员客户端唯一 ID。
 	ClientID int64
-	Client   *Client
-	Token    uint64
+	// Client 成员客户端只读引用（客户端可能已离开空间，仅表示快照解析结果）。
+	Client *Client
+	// Token 空间内成员关系版本（不透明，仅用于诊断/一致性校验，不作为授权凭据）。
+	Token uint64
 }
 
 // SnapshotMembers 在 SpaceMutex 读锁内通过 Manager 原子快照成员/版本并解析客户端指针；
@@ -156,6 +159,7 @@ func (s *Space) SnapshotClients() []*Client {
 	return s.snapshotClients()
 }
 
+// snapshotSpaceValues 从空间注册表快照非 nil 空间值；nil 表返回 nil。
 func snapshotSpaceValues(spaces *Map[string, *Space]) []*Space {
 	if spaces == nil {
 		return nil
@@ -229,21 +233,36 @@ func (c *Client) GetRealRemoteAddr() string {
 // 避免裸露连接句柄或鼓励对已关闭/已替换连接的操作。
 // HeartbeatTime 单独通过 HeartbeatTimeRWMutex 读取，与 Status/IsAuth 不保证跨字段同一原子瞬间。
 type ClientSnapshot struct {
-	ID             int64
-	Name           string
-	RemoteAddr     string
+	// ID 客户端唯一 ID。
+	ID int64
+	// Name 客户端名称。
+	Name string
+	// RemoteAddr 规范化后的远端地址。
+	RemoteAddr string
+	// RealRemoteAddr 未经规范化（不信任代理头修正前）的真实对端地址。
 	RealRemoteAddr string
-	Type           ClientType
-	Path           string
-	Status         ClientStatus
-	IsAuth         bool
-	HasConn        bool
-	ConnectTime    time.Time
-	HeartbeatTime  time.Time
-	WSServer       *Server
-	TraceID        string
-	SpanID         string
-	TraceFlags     byte
+	// Type 客户端类型。
+	Type ClientType
+	// Path 客户端连接路由路径。
+	Path string
+	// Status 连接状态。
+	Status ClientStatus
+	// IsAuth 客户端是否已认证。
+	IsAuth bool
+	// HasConn 是否仍然持有活跃连接。
+	HasConn bool
+	// ConnectTime 连接建立时间。
+	ConnectTime time.Time
+	// HeartbeatTime 最近心跳时间。
+	HeartbeatTime time.Time
+	// WSServer 客户端所属服务端。
+	WSServer *Server
+	// TraceID 链路追踪 Trace ID。
+	TraceID string
+	// SpanID 链路追踪 Span ID。
+	SpanID string
+	// TraceFlags 链路追踪标志位。
+	TraceFlags byte
 }
 
 // Snapshot 返回客户端状态快照；nil Client 返回 Status=CLOSED 的零值快照。

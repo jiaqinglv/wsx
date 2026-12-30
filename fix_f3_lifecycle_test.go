@@ -37,7 +37,7 @@ func TestFixF3CloseFinalizeSerializesOnClosed(t *testing.T) {
 	c.OnError = nil
 	o := c.ensureCloseOutcome()
 	c.finishCloseResource(o, nil)
-	entry, owner, err := srv.admitStopCallback(c, o, notify, time.Now().Add(2*time.Second), nil, 0)
+	entry, owner, err := srv.admitStopCallback(nil, c, o, notify, time.Now().Add(2*time.Second), 0)
 	if err != nil || !owner {
 		t.Fatalf("admit = owner=%v err=%v", owner, err)
 	}
@@ -81,7 +81,7 @@ func TestFixF3StopNotifierStoppingRejects(t *testing.T) {
 	admitted.OnError = nil
 	oAdmitted := admitted.ensureCloseOutcome()
 	admitted.finishCloseResource(oAdmitted, nil)
-	entry, owner, err := srv.admitStopCallback(admitted, oAdmitted, notify, time.Now().Add(time.Second), nil, 0)
+	entry, owner, err := srv.admitStopCallback(nil, admitted, oAdmitted, notify, time.Now().Add(time.Second), 0)
 	if err != nil || !owner {
 		t.Fatalf("pre-shutdown admit = owner=%v err=%v", owner, err)
 	}
@@ -91,7 +91,7 @@ func TestFixF3StopNotifierStoppingRejects(t *testing.T) {
 	}
 	c := covNewClient(13002, nil, srv)
 	o := c.ensureCloseOutcome()
-	if e, ow, err := srv.admitStopCallback(c, o, notify, time.Now().Add(time.Second), nil, 0); e != nil || ow || !errors.Is(err, errStopNotifierStopped) {
+	if e, ow, err := srv.admitStopCallback(nil, c, o, notify, time.Now().Add(time.Second), 0); e != nil || ow || !errors.Is(err, errStopNotifierStopped) {
 		t.Fatalf("admit after shutdown = %v,%v,%v", e, ow, err)
 	}
 	if err := srv.submitStopTerminal(entry); !errors.Is(err, errStopNotifierStopped) {

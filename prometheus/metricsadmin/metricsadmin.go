@@ -27,16 +27,26 @@ import (
 
 // Config 是 /metrics 独立内部监听配置。密码不写入配置文件，仅通过环境变量名指定。
 type Config struct {
-	Enabled           bool   `json:"enabled"`
-	Addr              string `json:"addr"`
-	Path              string `json:"path"`
-	TLSCertFile       string `json:"tls_cert_file"`
-	TLSKeyFile        string `json:"tls_key_file"`
-	ClientCAFile      string `json:"client_ca_file"`
-	RequireMTLS       bool   `json:"require_mtls"`
-	BasicAuthUser     string `json:"basic_auth_user"`
-	BasicAuthPassEnv  string `json:"basic_auth_password_env"`
-	WriterPoolMetrics *bool  `json:"writer_pool_metrics,omitempty"`
+	// Enabled 是否启用独立 /metrics 服务。
+	Enabled bool `json:"enabled"`
+	// Addr 监听地址。
+	Addr string `json:"addr"`
+	// Path 指标输出路径；空值默认 "/metrics"。
+	Path string `json:"path"`
+	// TLSCertFile 服务端 TLS 证书文件。
+	TLSCertFile string `json:"tls_cert_file"`
+	// TLSKeyFile 服务端 TLS 私钥文件。
+	TLSKeyFile string `json:"tls_key_file"`
+	// ClientCAFile 客户端 CA 文件（RequireMTLS 时用于校验客户端证书）。
+	ClientCAFile string `json:"client_ca_file"`
+	// RequireMTLS 是否要求双向 TLS 认证。
+	RequireMTLS bool `json:"require_mtls"`
+	// BasicAuthUser HTTP Basic Auth 用户名。
+	BasicAuthUser string `json:"basic_auth_user"`
+	// BasicAuthPassEnv 保存 Basic Auth 密码的环境变量名（密码不落配置文件）。
+	BasicAuthPassEnv string `json:"basic_auth_password_env"`
+	// WriterPoolMetrics 是否附加 WriterPool/SpaceManagerShadow 指标；nil 默认开启。
+	WriterPoolMetrics *bool `json:"writer_pool_metrics,omitempty"`
 }
 
 // LoadConfig 严格加载 JSON 配置（拒绝未知字段与尾随数据）；path 为空时默认 "/metrics"。
@@ -66,6 +76,7 @@ func (c *Config) IncludeWriterPoolMetrics() bool {
 	return c == nil || c.WriterPoolMetrics == nil || *c.WriterPoolMetrics
 }
 
+// validate 校验 metricsadmin 配置字段与 TLS/认证组合。
 func (c *Config) validate() error {
 	if c.Addr == "" {
 		return errors.New("metricsadmin: addr is empty")
@@ -136,6 +147,7 @@ func Start(cfg *Config, source prometheus.StatsSource) (*Server, error) {
 	return s, nil
 }
 
+// buildTLSConfig 根据配置构建服务端 TLS/mTLS 配置。
 func buildTLSConfig(cfg *Config) (*tls.Config, error) {
 	if cfg.TLSCertFile == "" {
 		return nil, nil
@@ -167,6 +179,7 @@ func buildTLSConfig(cfg *Config) (*tls.Config, error) {
 	return tlsCfg, nil
 }
 
+// buildHandler 构建带可选 Basic Auth 保护的 /metrics HTTP handler。
 func buildHandler(cfg *Config, source prometheus.StatsSource) http.Handler {
 	metricsHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
@@ -213,6 +226,7 @@ func buildHandler(cfg *Config, source prometheus.StatsSource) http.Handler {
 	return mux
 }
 
+// serve 启动内部 HTTP 服务并在非正常关闭时记录错误。
 func (s *Server) serve() {
 	err := s.http.Serve(s.lis)
 	if err != nil && !errors.Is(err, http.ErrServerClosed) {

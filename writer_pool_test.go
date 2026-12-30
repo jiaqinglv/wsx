@@ -363,7 +363,7 @@ func TestWriterPoolSameClientNoConcurrentWriter(t *testing.T) {
 	var wg sync.WaitGroup
 	for p := 0; p < producers; p++ {
 		wg.Add(1)
-		go func(id int) {
+		go func(_ int) {
 			defer wg.Done()
 			for i := 0; i < perProducer; i++ {
 				if err := c.enqueue(websocket.BinaryMessage, []byte("same-client"), false); err != nil {

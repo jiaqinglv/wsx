@@ -352,7 +352,7 @@ func TestTraceparentReconnectPropagationAndAccessors(t *testing.T) {
 		MinBackoff: 5 * time.Millisecond,
 		MaxBackoff: 20 * time.Millisecond,
 		Jitter:     -1,
-		OnReconnect: func(attempt int) {
+		OnReconnect: func(_ int) {
 			select {
 			case reconnected <- struct{}{}:
 			default:

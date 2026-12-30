@@ -2,6 +2,7 @@
 // 新增只读访问器与安全快照，不改变既有字段、锁与 GetClients/GetSpaces live 指针契约。
 // v2 主线将按 docs/design/v2_breaking_changes.md 私有化这些字段与锁；
 // 本文件的方法在 v1 兼容轨道与 v2 迁移期保持可用。
+
 package ws
 
 import (

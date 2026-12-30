@@ -676,7 +676,7 @@ func TestRound3OnAuthPostReturnValidation(t *testing.T) {
 
 	// 合法慢认证（未超认证截止）仍成功提交。
 	srv3 := covServer()
-	srv3.OnAuth = func(c *Client, _ *[]byte) error {
+	srv3.OnAuth = func(_ *Client, _ *[]byte) error {
 		return nil
 	}
 	c3 := covNewClient(972, nil, srv3)

@@ -10,4 +10,5 @@ func Trigger(Point) {}
 // function so callers can use the same pattern in both builds.
 func Register(Point, Hook) func() { return noop }
 
+// noop 是空操作钩子函数。
 func noop() {}

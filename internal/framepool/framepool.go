@@ -56,13 +56,20 @@ type Config struct {
 // nil without changing counters. CurrentBuffers and CurrentBytes describe the
 // buffers retained by the pool at snapshot time.
 type Stats struct {
-	Acquire        uint64
-	Reuse          uint64
-	Put            uint64
-	Release        uint64
-	Discard        uint64
+	// Acquire 成功返回非 nil 缓冲的调用次数。
+	Acquire uint64
+	// Reuse 从池中复用缓冲的 Acquire 次数。
+	Reuse uint64
+	// Put 累计调用次数。
+	Put uint64
+	// Release 成功归还并移交所有权给池的次数。
+	Release uint64
+	// Discard 被拒绝的超限 Acquire 与未归还的 Put 次数。
+	Discard uint64
+	// CurrentBuffers 快照时池保留的缓冲数。
 	CurrentBuffers int
-	CurrentBytes   int
+	// CurrentBytes 快照时池保留缓冲的总容量。
+	CurrentBytes int
 }
 
 // Pool is a bounded, concurrency-safe buffer pool. A Pool must be created by

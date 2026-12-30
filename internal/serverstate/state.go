@@ -6,9 +6,13 @@ package serverstate
 type State int32
 
 const (
+	// StateCreated 服务已创建但尚未启动。
 	StateCreated State = iota
+	// StateRunning 服务正在运行。
 	StateRunning
+	// StateStopping 服务正在停止。
 	StateStopping
+	// StateStopped 服务已停止。
 	StateStopped
 )
 

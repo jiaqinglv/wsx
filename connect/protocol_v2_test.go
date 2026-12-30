@@ -489,7 +489,7 @@ func TestConnectInboundDecodeLegacyAndMalformed(t *testing.T) {
 		authCalled = string(*data) == "auth"
 		return nil
 	}
-	v2.OnEventMessage = func(msg *ws.EventMessage) error {
+	v2.OnEventMessage = func(_ *ws.EventMessage) error {
 		eventCalled = true
 		return nil
 	}
@@ -527,7 +527,7 @@ func TestConnectInboundDecodeLegacyAndMalformed(t *testing.T) {
 			}
 			return nil
 		}
-		c.OnBinaryMessage = func(messageType uint32, client *ClientConnect, message *[]byte) error {
+		c.OnBinaryMessage = func(messageType uint32, _ *ClientConnect, _ *[]byte) error {
 			if ws.ClientMessageType(messageType) == ws.LegacySYSMessage {
 				gotBin = true
 			}
@@ -545,11 +545,11 @@ func TestConnectInboundDecodeLegacyAndMalformed(t *testing.T) {
 	v2Legacy := connectCovManualClient()
 	setConnectClientProtocol(v2Legacy, "v2", true)
 	var gotBinType ws.ClientMessageType
-	v2Legacy.OnBinaryMessage = func(messageType uint32, client *ClientConnect, message *[]byte) error {
+	v2Legacy.OnBinaryMessage = func(messageType uint32, _ *ClientConnect, _ *[]byte) error {
 		gotBinType = ws.ClientMessageType(messageType)
 		return nil
 	}
-	v2Legacy.OnEventMessage = func(msg *ws.EventMessage) error {
+	v2Legacy.OnEventMessage = func(_ *ws.EventMessage) error {
 		t.Fatal("v2 type7 should not map to SYS event")
 		return nil
 	}
@@ -561,7 +561,7 @@ func TestConnectInboundDecodeLegacyAndMalformed(t *testing.T) {
 	v1Custom := connectCovManualClient()
 	setConnectClientProtocol(v1Custom, "v1", false)
 	var customType ws.ClientMessageType
-	v1Custom.OnBinaryMessage = func(messageType uint32, client *ClientConnect, message *[]byte) error {
+	v1Custom.OnBinaryMessage = func(messageType uint32, _ *ClientConnect, _ *[]byte) error {
 		customType = ws.ClientMessageType(messageType)
 		return nil
 	}
@@ -743,7 +743,7 @@ func FuzzConnectProtocolV2DecodeInbound(f *testing.F) {
 	f.Add([]byte{0, 0, 0, 1, 'a'})
 	f.Add([]byte{'W', 'S', 2, 0, 0, 0, 0, 1, 'a'})
 	f.Add([]byte{'W', 'S', 3, 0, 0, 0, 0, 1})
-	f.Fuzz(func(t *testing.T, frame []byte) {
+	f.Fuzz(func(_ *testing.T, frame []byte) {
 		for _, version := range []string{"v1", "v2", "auto"} {
 			p := connectProtocolForConfig(version, version == "v1")
 			_, _, _, _ = p.decodeInbound(frame, 1024)

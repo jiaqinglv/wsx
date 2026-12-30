@@ -75,6 +75,7 @@ var (
 	setTLSConfigFn = func(s *ws.Server, cfg *tls.Config) error { return s.SetTLSConfig(cfg) }
 )
 
+// config 是压测工具的完整运行配置。
 type config struct {
 	profile                string
 	configPath             string
@@ -118,6 +119,7 @@ type config struct {
 	slowConsumerDelay      time.Duration
 }
 
+// parseSourceIPs 解析源 IP 列表配置。
 func parseSourceIPs(raw string) ([]net.IP, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
@@ -139,6 +141,7 @@ func parseSourceIPs(raw string) ([]net.IP, error) {
 	return ips, nil
 }
 
+// validateProfile 校验压测 profile 名称。
 func validateProfile(profile string) error {
 	switch profile {
 	case "security", "performance":
@@ -148,6 +151,7 @@ func validateProfile(profile string) error {
 	}
 }
 
+// validateRole 校验角色配置（server/client）。
 func validateRole(role string) error {
 	switch role {
 	case "all", "server", "client":
@@ -157,6 +161,7 @@ func validateRole(role string) error {
 	}
 }
 
+// validateServerURL 校验目标 WebSocket 服务地址。
 func validateServerURL(raw string) error {
 	u, err := url.Parse(raw)
 	if err != nil || (u.Scheme != "ws" && u.Scheme != "wss") || u.Host == "" {
@@ -165,6 +170,7 @@ func validateServerURL(raw string) error {
 	return nil
 }
 
+// resolveConfigPath 解析配置文件路径。
 func resolveConfigPath(profile, configured string) (string, error) {
 	if err := validateProfile(profile); err != nil {
 		return "", err
@@ -178,6 +184,7 @@ func resolveConfigPath(profile, configured string) (string, error) {
 	return "example/config.performance.json", nil
 }
 
+// applyWritePoolOverrides 将 CLI 写池参数覆盖到配置。
 func applyWritePoolOverrides(cfg *config, wsCfg *ws.WSConfig) {
 	if wsCfg == nil || cfg == nil {
 		return
@@ -193,6 +200,7 @@ func applyWritePoolOverrides(cfg *config, wsCfg *ws.WSConfig) {
 	}
 }
 
+// effectiveWriteModel 返回生效的写入模型模式。
 func effectiveWriteModel(wsCfg *ws.WSConfig) string {
 	if wsCfg != nil && wsCfg.WriterPoolEnabled {
 		return "pool"
@@ -200,6 +208,7 @@ func effectiveWriteModel(wsCfg *ws.WSConfig) string {
 	return "perconn"
 }
 
+// writePoolConfigFields 输出写池配置字段。
 func writePoolConfigFields(wsCfg *ws.WSConfig) string {
 	workers := 0
 	if wsCfg != nil {
@@ -208,6 +217,7 @@ func writePoolConfigFields(wsCfg *ws.WSConfig) string {
 	return fmt.Sprintf("write_model=%s write_pool_workers=%d", effectiveWriteModel(wsCfg), workers)
 }
 
+// validateMode 校验运行模式。
 func validateMode(mode string) error {
 	switch mode {
 	case "load", "ramp":
@@ -217,6 +227,7 @@ func validateMode(mode string) error {
 	}
 }
 
+// validateWriteModel 校验写入模型取值。
 func validateWriteModel(model string) error {
 	switch model {
 	case "", "perconn", "pool":
@@ -231,6 +242,7 @@ const maxPayloadSize = 1 << 20
 // bcastReceiptRingSize 为广播按序号收件计数环大小；单档 hold/duration 内广播轮数必须小于该值。
 const bcastReceiptRingSize = 4096
 
+// validatePayloadSize 校验负载大小范围。
 func validatePayloadSize(name string, size int) error {
 	if size < 0 || size > maxPayloadSize {
 		return fmt.Errorf("%w: %s must be in [0,%d], got %d", errInvalidArgs, name, maxPayloadSize, size)
@@ -238,6 +250,7 @@ func validatePayloadSize(name string, size int) error {
 	return nil
 }
 
+// validateSlowConsumerMode 校验慢消费者模式取值。
 func validateSlowConsumerMode(mode string) error {
 	switch mode {
 	case "none", "stall", "slow":
@@ -247,6 +260,7 @@ func validateSlowConsumerMode(mode string) error {
 	}
 }
 
+// validateSlowConsumer 校验慢消费者相关配置组合。
 func validateSlowConsumer(role string, mode string, ratio float64, delay time.Duration) error {
 	if err := validateSlowConsumerMode(mode); err != nil {
 		return err
@@ -318,6 +332,7 @@ func isSlowClientIndex(index int, ratio float64) bool {
 	return math.Ceil(float64(index+1)*ratio) > math.Ceil(float64(index)*ratio)
 }
 
+// parseStages 解析分阶段压测参数。
 func parseStages(raw string) ([]int, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
@@ -347,6 +362,7 @@ func parseStages(raw string) ([]int, error) {
 	return stages, nil
 }
 
+// validateMTLSFlags 校验 mTLS 相关命令行参数组合。
 func validateMTLSFlags(cfg *config) error {
 	if (cfg.clientCertFile == "") != (cfg.clientKeyFile == "") {
 		return fmt.Errorf("%w: -client-cert and -client-key must be provided together", errInvalidArgs)
@@ -381,6 +397,7 @@ func validateMTLSFlags(cfg *config) error {
 	return nil
 }
 
+// parseConfig 解析命令行参数并生成压测配置。
 func parseConfig(args []string) (*config, error) {
 	fs := flag.NewFlagSet("loadtest", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
@@ -592,6 +609,7 @@ func parseConfig(args []string) (*config, error) {
 	return cfg, nil
 }
 
+// dialTarget 是单个拨号目标地址。
 func dialTarget(addr string, useTLS bool) (string, string, error) {
 	host, port, err := net.SplitHostPort(addr)
 	if err != nil {
@@ -608,6 +626,7 @@ func dialTarget(addr string, useTLS bool) (string, string, error) {
 	return target, scheme + "://" + target + "/", nil
 }
 
+// resolveClientTarget 解析客户端连接目标。
 func resolveClientTarget(serverURL, addr string, useTLS bool) (targetAddr, connURL, authMode string, err error) {
 	if serverURL != "" {
 		u, err := url.Parse(serverURL)
@@ -631,6 +650,7 @@ func resolveClientTarget(serverURL, addr string, useTLS bool) (targetAddr, connU
 	return target, rawURL, authMode, nil
 }
 
+// echoPayload 生成回显模式负载。
 type echoPayload struct {
 	ID  int64  `json:"id"`
 	Seq uint64 `json:"seq"`
@@ -638,6 +658,7 @@ type echoPayload struct {
 	Pad string `json:"pad"`
 }
 
+// makeEchoPayload 构造指定大小的回显负载字节切片。
 func makeEchoPayload(id int64, seq uint64) []byte {
 	return makeEchoPayloadWithSize(id, seq, echoPayloadLen)
 }
@@ -657,6 +678,7 @@ func makeEchoPayloadWithSize(id int64, seq uint64, size int) []byte {
 	return []byte(fmt.Sprintf(`{"id":%d,"seq":%d,"ts":%d,"pad":"%s"}`, id, seq, ts, strings.Repeat("p", pad)))
 }
 
+// broadcastPayload 构造广播模式负载。
 type broadcastPayload struct {
 	Kind string `json:"kind"`
 	Seq  uint64 `json:"seq"`
@@ -680,6 +702,7 @@ func makeBroadcastPayload(seq uint64, ts int64, size int) broadcastPayload {
 	return p
 }
 
+// counters 是压测流量计数器集合。
 type counters struct {
 	echoSent    atomic.Uint64
 	echoRecv    atomic.Uint64
@@ -719,6 +742,7 @@ type counters struct {
 	nextClientID  atomic.Int64
 }
 
+// trafficSnapshot 是流量计数器的只读快照。
 type trafficSnapshot struct {
 	echoSent        uint64
 	echoRecv        uint64
@@ -738,6 +762,7 @@ type trafficSnapshot struct {
 	bcastExpected   uint64
 }
 
+// resetTraffic 重置全局流量计数器。
 func (c *counters) resetTraffic() {
 	c.echoSent.Store(0)
 	c.echoRecv.Store(0)
@@ -757,6 +782,7 @@ func (c *counters) resetTraffic() {
 	c.bcastExpected.Store(0)
 }
 
+// snapshotTraffic 获取全局流量计数器快照。
 func (c *counters) snapshotTraffic() trafficSnapshot {
 	return trafficSnapshot{
 		echoSent:        c.echoSent.Load(),
@@ -778,6 +804,7 @@ func (c *counters) snapshotTraffic() trafficSnapshot {
 	}
 }
 
+// beginBroadcastWindow 开启广播观测窗口。
 func (c *counters) beginBroadcastWindow() {
 	maxEver := c.bcastMaxEver.Load()
 	base := uint64(0)
@@ -791,6 +818,7 @@ func (c *counters) beginBroadcastWindow() {
 	c.bcastFrozen.Store(false)
 }
 
+// resetBroadcastWindow 重置广播窗口观测状态。
 func (c *counters) resetBroadcastWindow() {
 	c.bcastBase.Store(0)
 	c.bcastMinWin.Store(0)
@@ -872,6 +900,7 @@ func (c *counters) acceptBroadcastSeq(seq uint64) bool {
 	return true
 }
 
+// observeBroadcastSeq 记录观测到的广播序号。
 func (c *counters) observeBroadcastSeq(seq uint64) bool {
 	if seq == 0 {
 		return true
@@ -935,6 +964,7 @@ func (c *counters) recordBroadcastReceipt(seq uint64) {
 	}
 }
 
+// broadcastReceiptCount 返回广播窗口内收到的广播数量。
 func (c *counters) broadcastReceiptCount(seq uint64) uint64 {
 	if seq == 0 || seq >= uint64(1)<<32 {
 		return 0
@@ -1042,6 +1072,7 @@ func (c *counters) broadcastWindowDrained(fast uint64) bool {
 	return true
 }
 
+// broadcastRounds 返回广播轮次计数。
 func (c *counters) broadcastRounds() uint64 {
 	minSeq, maxSeq := c.broadcastWindowRange()
 	if minSeq == 0 {
@@ -1062,6 +1093,7 @@ const (
 	latencyOverflowBuckets  = 600     // 1s..61s
 )
 
+// latencyStore 是并发安全的延迟样本存储。
 type latencyStore struct {
 	mu       sync.Mutex
 	exact    []uint64
@@ -1070,6 +1102,7 @@ type latencyStore struct {
 	maxUS    int64
 }
 
+// add 记录一项观测/样本。
 func (l *latencyStore) add(d time.Duration) {
 	if d < 0 {
 		return
@@ -1098,6 +1131,7 @@ func (l *latencyStore) add(d time.Duration) {
 	}
 }
 
+// reset 重置当前对象状态。
 func (l *latencyStore) reset() {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -1107,6 +1141,7 @@ func (l *latencyStore) reset() {
 	l.maxUS = 0
 }
 
+// percentiles 计算当前延迟分位数。
 func (l *latencyStore) percentiles() (int64, int64, int64) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -1143,6 +1178,7 @@ func (l *latencyStore) percentileLocked(p int) int64 {
 	return l.maxUS
 }
 
+// latencySummary 返回延迟统计摘要。
 type latencySummary struct {
 	calls int64
 	p50US int64
@@ -1151,6 +1187,7 @@ type latencySummary struct {
 	maxUS int64
 }
 
+// summary 返回统计摘要。
 func (l *latencyStore) summary() latencySummary {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -1164,6 +1201,7 @@ func (l *latencyStore) summary() latencySummary {
 	return s
 }
 
+// percentileIndex 计算分位点在有序样本中的索引。
 func percentileIndex(n, p int) int {
 	idx := (p*n + 99) / 100
 	if idx < 1 {
@@ -1175,6 +1213,7 @@ func percentileIndex(n, p int) int {
 	return idx - 1
 }
 
+// percentile 返回指定分位数延迟。
 func percentile(vals []int64, p int) int64 {
 	if len(vals) == 0 {
 		return 0
@@ -1184,6 +1223,7 @@ func percentile(vals []int64, p int) int64 {
 	return sorted[percentileIndex(len(sorted), p)]
 }
 
+// pct 返回百分位数。
 func pct(recv, expected uint64) float64 {
 	if expected == 0 {
 		return 100
@@ -1195,12 +1235,14 @@ func pct(recv, expected uint64) float64 {
 	return v
 }
 
+// memSnapshot 是进程内存指标快照。
 type memSnapshot struct {
 	heapKB     uint64
 	totalAlloc uint64
 	numGC      uint32
 }
 
+// readMem 读取当前内存指标。
 func readMem() memSnapshot {
 	var m runtime.MemStats
 	runtime.ReadMemStats(&m)
@@ -1213,6 +1255,7 @@ var (
 	procFDsPath   = "/proc/self/fd"
 )
 
+// readRSSKB 读取进程 RSS（KB）。
 func readRSSKB() uint64 {
 	data, err := os.ReadFile(procStatmPath)
 	if err != nil {
@@ -1229,6 +1272,7 @@ func readRSSKB() uint64 {
 	return pages * uint64(os.Getpagesize()) / 1024
 }
 
+// readFDs 读取进程打开的文件描述符数。
 func readFDs() int {
 	entries, err := os.ReadDir(procFDsPath)
 	if err != nil {
@@ -1237,6 +1281,7 @@ func readFDs() int {
 	return len(entries)
 }
 
+// readCPUTicks 读取进程 CPU 时间片计数。
 func readCPUTicks() (uint64, bool) {
 	data, err := os.ReadFile(procStatPath)
 	if err != nil {
@@ -1260,6 +1305,7 @@ func readCPUTicks() (uint64, bool) {
 	return utime + stime, true
 }
 
+// cpuCores 返回可用 CPU 核数。
 func cpuCores(startTicks uint64, startOK bool, startTime time.Time) float64 {
 	elapsed := time.Since(startTime).Seconds()
 	if !startOK || elapsed <= 0 {
@@ -1272,6 +1318,7 @@ func cpuCores(startTicks uint64, startOK bool, startTime time.Time) float64 {
 	return float64(endTicks-startTicks) / 100 / elapsed
 }
 
+// resourceTracker 采集运行时内存/CPU/连接资源样本。
 type resourceTracker struct {
 	mu         sync.Mutex
 	gorPeak    uint64
@@ -1282,6 +1329,7 @@ type resourceTracker struct {
 	started    bool
 }
 
+// reset 重置当前对象状态。
 func (t *resourceTracker) reset() {
 	mem := readMem()
 	g := uint64(runtime.NumGoroutine())
@@ -1293,6 +1341,7 @@ func (t *resourceTracker) reset() {
 	t.mu.Unlock()
 }
 
+// sample 采集一次资源快照。
 func (t *resourceTracker) sample() {
 	g := uint64(runtime.NumGoroutine())
 	heap := readMem().heapKB
@@ -1310,6 +1359,7 @@ func (t *resourceTracker) sample() {
 	t.mu.Unlock()
 }
 
+// start 启动后台采样。
 func (t *resourceTracker) start() {
 	if t.started {
 		return
@@ -1332,12 +1382,14 @@ func (t *resourceTracker) start() {
 	}()
 }
 
+// snapshot 返回当前状态快照。
 func (t *resourceTracker) snapshot() (uint64, uint64, uint64) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return t.gorPeak, t.heapPeakKB, t.rssPeakKB
 }
 
+// shutdown 清理并停止当前组件。
 func (t *resourceTracker) shutdown() {
 	if !t.started {
 		return
@@ -1347,6 +1399,7 @@ func (t *resourceTracker) shutdown() {
 	t.started = false
 }
 
+// env 是压测运行环境依赖集合。
 type env struct {
 	ctx                  context.Context
 	cfg                  *ws.WSConfig
@@ -1384,6 +1437,7 @@ type slowConsumerGate struct {
 	ch chan struct{}
 }
 
+// pause 暂停当前组件/消费者。
 func (g *slowConsumerGate) pause() {
 	if g == nil {
 		return
@@ -1395,6 +1449,7 @@ func (g *slowConsumerGate) pause() {
 	g.mu.Unlock()
 }
 
+// release 释放当前资源。
 func (g *slowConsumerGate) release() {
 	if g == nil {
 		return
@@ -1407,6 +1462,7 @@ func (g *slowConsumerGate) release() {
 	g.mu.Unlock()
 }
 
+// wait 等待操作完成。
 func (g *slowConsumerGate) wait(ctx context.Context) {
 	if g == nil {
 		return
@@ -1426,18 +1482,21 @@ func (g *slowConsumerGate) wait(ctx context.Context) {
 	}
 }
 
+// pauseSlowConsumers 暂停模拟慢消费者。
 func (e *env) pauseSlowConsumers() {
 	if e.slowMode == "stall" {
 		e.slowGate.pause()
 	}
 }
 
+// releaseSlowConsumers 恢复慢消费者。
 func (e *env) releaseSlowConsumers() {
 	if e.slowGate != nil {
 		e.slowGate.release()
 	}
 }
 
+// applySlowConsumerConfig 将慢消费者配置写入服务端配置。
 func (e *env) applySlowConsumerConfig(cfg *config) {
 	if cfg == nil {
 		return
@@ -1447,6 +1506,7 @@ func (e *env) applySlowConsumerConfig(cfg *config) {
 	e.slowDelay = cfg.slowConsumerDelay
 }
 
+// applyPayloadConfig 将负载配置写入服务端配置。
 func (e *env) applyPayloadConfig(cfg *config) {
 	if cfg == nil {
 		return
@@ -1456,6 +1516,7 @@ func (e *env) applyPayloadConfig(cfg *config) {
 	e.slowEchoPayloadSize = cfg.slowEchoPayloadSize
 }
 
+// isSlowClient 判断客户端是否为慢消费者模拟对象。
 func (e *env) isSlowClient(c *connect.ClientConnect) bool {
 	if c == nil || e.slowMode == "none" {
 		return false
@@ -1476,6 +1537,7 @@ func (e *env) fastConnectedCount(connected int) int {
 	return connected - slow
 }
 
+// resetTraffic 重置全局流量计数器。
 func (e *env) resetTraffic() {
 	e.resetTrafficStores()
 	if e.role == "client" {
@@ -1496,6 +1558,7 @@ func (e *env) resetTrafficAfterBroadcastSettle(base uint64) {
 	}
 }
 
+// resetTrafficStores 重置延迟与计数器存储。
 func (e *env) resetTrafficStores() {
 	e.ctr.resetTraffic()
 	e.lat.reset()
@@ -1536,6 +1599,7 @@ func (e *env) waitBroadcastSettle(fast int, timeout time.Duration) (uint64, bool
 	}
 }
 
+// waitBroadcastDrain 等待广播队列排空。
 func (e *env) waitBroadcastDrain(fast uint64, timeout time.Duration) {
 	if fast == 0 || e.ctr == nil {
 		return
@@ -1546,6 +1610,7 @@ func (e *env) waitBroadcastDrain(fast uint64, timeout time.Duration) {
 	}
 }
 
+// finalizeTrafficSnapshot 生成最终流量快照。
 func (e *env) finalizeTrafficSnapshot(snap *trafficSnapshot, connected int, window, broadcastInterval time.Duration) {
 	if e.role != "client" || connected <= 0 {
 		return
@@ -1564,6 +1629,7 @@ func (e *env) finalizeTrafficSnapshot(snap *trafficSnapshot, connected int, wind
 	}
 }
 
+// authOKCount 返回认证成功客户端数。
 func (e *env) authOKCount() uint64 {
 	if e.role == "client" {
 		return e.ctr.authAck.Load()
@@ -1571,6 +1637,7 @@ func (e *env) authOKCount() uint64 {
 	return e.ctr.serverAuthOK.Load()
 }
 
+// onBinaryMessage 处理客户端收到的二进制消息并更新统计。
 func (e *env) onBinaryMessage(messageType uint32, _ *connect.ClientConnect, message *[]byte) error {
 	if message == nil {
 		return nil
@@ -1660,6 +1727,7 @@ func (e *env) onSlowBinaryMessage(messageType uint32, conn *connect.ClientConnec
 	return nil
 }
 
+// dialClient 创建一个压测客户端连接。
 func (e *env) dialClient(ctx context.Context, id int64, slow bool) (*connect.ClientConnect, error) {
 	conf := &connect.ClientConfig{
 		ID:              id,
@@ -1713,6 +1781,7 @@ func (e *env) dialClient(ctx context.Context, id int64, slow bool) (*connect.Cli
 	return c, nil
 }
 
+// observeServerBroadcast 观测服务端广播回显并记录延迟。
 func (e *env) observeServerBroadcast(start time.Time) {
 	if e.serverBcastLat == nil {
 		return
@@ -1720,6 +1789,7 @@ func (e *env) observeServerBroadcast(start time.Time) {
 	e.serverBcastLat.add(time.Since(start))
 }
 
+// serverBroadcastSummary 汇总服务端广播观测结果。
 func (e *env) serverBroadcastSummary() latencySummary {
 	if e.serverBcastLat == nil {
 		return latencySummary{}
@@ -1727,6 +1797,7 @@ func (e *env) serverBroadcastSummary() latencySummary {
 	return e.serverBcastLat.summary()
 }
 
+// broadcastOnce 执行一次广播。
 func (e *env) broadcastOnce() {
 	e.ctr.bcastAttempts.Add(1)
 	seq := e.ctr.bcastSeq.Add(1)
@@ -1776,6 +1847,7 @@ func (e *env) broadcastOnce() {
 	e.ctr.bcastExpected.Add(connected)
 }
 
+// broadcastLoop 按间隔循环执行广播。
 func (e *env) broadcastLoop(stop <-chan struct{}, wg *sync.WaitGroup, interval time.Duration) {
 	defer wg.Done()
 	e.broadcastOnce()
@@ -1806,6 +1878,7 @@ func echoPhase(index, total int, interval time.Duration) time.Duration {
 	return time.Duration(int64(interval) * int64(index) / int64(total))
 }
 
+// sendEcho 发送回显消息并记录延迟。
 func (e *env) sendEcho(c *connect.ClientConnect, id int64, seq *uint64, slow bool) {
 	*seq++
 	size := e.echoPayloadSize
@@ -1828,6 +1901,7 @@ func (e *env) sendEcho(c *connect.ClientConnect, id int64, seq *uint64, slow boo
 	}
 }
 
+// echoLoop 循环发送回显消息。
 func (e *env) echoLoop(c *connect.ClientConnect, id int64, interval time.Duration, phase time.Duration, immediate bool, stop <-chan struct{}, wg *sync.WaitGroup) {
 	defer wg.Done()
 	slow := e.isSlowClient(c)
@@ -1856,12 +1930,14 @@ func (e *env) echoLoop(c *connect.ClientConnect, id int64, interval time.Duratio
 	}
 }
 
+// dialRateLimiter 限制拨号速率的令牌桶限流器。
 type dialRateLimiter struct {
 	interval time.Duration
 	mu       sync.Mutex
 	next     time.Time
 }
 
+// dialRateInterval 返回拨号限流间隔。
 func dialRateInterval(ratePerSec int) time.Duration {
 	if ratePerSec <= 0 {
 		return 0
@@ -1873,6 +1949,7 @@ func dialRateInterval(ratePerSec int) time.Duration {
 	return interval
 }
 
+// newDialRateLimiter 创建拨号速率限制器。
 func newDialRateLimiter(ratePerSec int) *dialRateLimiter {
 	return &dialRateLimiter{interval: dialRateInterval(ratePerSec)}
 }
@@ -1906,6 +1983,7 @@ func (l *dialRateLimiter) wait(ctx context.Context) error {
 	}
 }
 
+// dialMany 按配置批量拨号建立客户端连接。
 func (e *env) dialMany(startID int64, count, workers int, existing []*connect.ClientConnect) ([]*connect.ClientConnect, int) {
 	if count <= 0 {
 		return append([]*connect.ClientConnect(nil), existing...), 0
@@ -1968,6 +2046,7 @@ func (e *env) dialMany(startID int64, count, workers int, existing []*connect.Cl
 	return out, nFailed
 }
 
+// waitAuth 等待客户端认证完成。
 func (e *env) waitAuth(expected int, timeout time.Duration) bool {
 	deadline := time.Now().Add(timeout)
 	for {
@@ -1985,6 +2064,7 @@ func (e *env) waitAuth(expected int, timeout time.Duration) bool {
 	}
 }
 
+// closeClients 关闭全部压测客户端。
 func closeClients(clients []*connect.ClientConnect, workers int) time.Duration {
 	if len(clients) == 0 {
 		return 0
@@ -2015,6 +2095,7 @@ func closeClients(clients []*connect.ClientConnect, workers int) time.Duration {
 	return time.Since(start)
 }
 
+// setupClientEnv 初始化客户端压测环境。
 func setupClientEnv(ctx context.Context, cfg *ws.WSConfig, connURL string, useTLS bool, tlsConf *tls.Config, sourceIPs []net.IP, logger *slog.Logger) *env {
 	ctr := &counters{}
 	e := &env{
@@ -2042,10 +2123,12 @@ func setupClientEnv(ctx context.Context, cfg *ws.WSConfig, connURL string, useTL
 	return e
 }
 
+// setupEnv 初始化服务端压测环境。
 func setupEnv(ctx context.Context, cfg *ws.WSConfig, connURL string, useTLS bool, tlsConf *tls.Config, sourceIPs []net.IP, logger *slog.Logger, role string) (*env, error) {
 	return setupEnvWithServerTLS(ctx, cfg, connURL, useTLS, tlsConf, nil, sourceIPs, logger, role)
 }
 
+// setupEnvWithServerTLS 初始化带 TLS 的服务端压测环境。
 func setupEnvWithServerTLS(ctx context.Context, cfg *ws.WSConfig, connURL string, useTLS bool, tlsConf *tls.Config, serverTLSConf *tls.Config, sourceIPs []net.IP, logger *slog.Logger, role string) (*env, error) {
 	ctr := &counters{}
 	e := &env{
@@ -2134,6 +2217,7 @@ func setupEnvWithServerTLS(ctx context.Context, cfg *ws.WSConfig, connURL string
 	return e, nil
 }
 
+// selectedStats 筛选指定的压测统计项。
 type selectedStats struct {
 	Clients                             int    `json:"Clients"`
 	Spaces                              int    `json:"Spaces"`
@@ -2222,6 +2306,7 @@ func writerPoolStatField(st any, name string) (reflect.Value, bool) {
 	return reflect.Value{}, false
 }
 
+// writerPoolStringStat 提取字符串类型 WriterPool 指标。
 func writerPoolStringStat(st any, name string) string {
 	v, ok := writerPoolStatField(st, name)
 	if !ok || v.Kind() != reflect.String {
@@ -2230,6 +2315,7 @@ func writerPoolStringStat(st any, name string) string {
 	return v.String()
 }
 
+// writerPoolUintStat 提取 uint64 类型 WriterPool 指标。
 func writerPoolUintStat(st any, name string) uint64 {
 	v, ok := writerPoolStatField(st, name)
 	if !ok {
@@ -2248,6 +2334,7 @@ func writerPoolUintStat(st any, name string) uint64 {
 	}
 }
 
+// writerPoolIntStat 提取 int 类型 WriterPool 指标。
 func writerPoolIntStat(st any, name string) int {
 	v, ok := writerPoolStatField(st, name)
 	if !ok {
@@ -2263,6 +2350,7 @@ func writerPoolIntStat(st any, name string) int {
 	}
 }
 
+// writerPoolInt64Stat 提取 int64 类型 WriterPool 指标。
 func writerPoolInt64Stat(st any, name string) int64 {
 	v, ok := writerPoolStatField(st, name)
 	if !ok {
@@ -2278,6 +2366,7 @@ func writerPoolInt64Stat(st any, name string) int64 {
 	}
 }
 
+// selectStats 从服务端指标中选择需要输出的项。
 func selectStats(st ws.ServerStats) selectedStats {
 	return selectedStats{
 		Clients:                             st.Clients,
@@ -2352,6 +2441,7 @@ func selectStats(st ws.ServerStats) selectedStats {
 	}
 }
 
+// lines 是 JSON 报告行集合的辅助类型。
 func (s selectedStats) lines() []string {
 	return []string{
 		fmt.Sprintf("Clients:%d", s.Clients),
@@ -2426,6 +2516,7 @@ func (s selectedStats) lines() []string {
 	}
 }
 
+// resourceSummary 汇总资源采样结果。
 type resourceSummary struct {
 	GoroutinesBefore int     `json:"goroutines_before,omitempty"`
 	GoroutinesPeak   int     `json:"goroutines_peak"`
@@ -2442,6 +2533,7 @@ type resourceSummary struct {
 	NumGC            uint32  `json:"num_gc,omitempty"`
 }
 
+// cohortSummary 汇总单个客户端分组的统计。
 type cohortSummary struct {
 	Clients    int    `json:"clients"`
 	EchoSent   uint64 `json:"echo_sent"`
@@ -2451,6 +2543,7 @@ type cohortSummary struct {
 	RecvBytes  uint64 `json:"recv_bytes"`
 }
 
+// cohortsSummary 生成各分组的汇总。
 type cohortsSummary struct {
 	Mode  string        `json:"mode"`
 	Ratio float64       `json:"ratio"`
@@ -2458,6 +2551,7 @@ type cohortsSummary struct {
 	Slow  cohortSummary `json:"slow"`
 }
 
+// buildCohortsSummary 按客户端分组构建汇总数据。
 func buildCohortsSummary(mode string, ratio float64, snap trafficSnapshot, fastClients, slowClients int) *cohortsSummary {
 	if mode == "" || mode == "none" {
 		return nil
@@ -2490,6 +2584,7 @@ func buildCohortsSummary(mode string, ratio float64, snap trafficSnapshot, fastC
 	}
 }
 
+// slowClientCount 返回慢消费者客户端数量。
 func (e *env) slowClientCount(connected int) int {
 	slow := int(e.slowConnected.Load())
 	if slow < 0 {
@@ -2501,6 +2596,7 @@ func (e *env) slowClientCount(connected int) int {
 	return slow
 }
 
+// loadSummary 汇总压测负载结果。
 type loadSummary struct {
 	Role               string          `json:"role"`
 	Profile            string          `json:"profile"`
@@ -2553,6 +2649,7 @@ type loadSummary struct {
 	Cohorts            *cohortsSummary `json:"cohorts,omitempty"`
 }
 
+// stageSummary 汇总单个阶段的结果。
 type stageSummary struct {
 	Role             string          `json:"role"`
 	Profile          string          `json:"profile"`
@@ -2593,6 +2690,7 @@ type stageSummary struct {
 	Cohorts          *cohortsSummary `json:"cohorts,omitempty"`
 }
 
+// finalSummary 生成最终压测摘要。
 type finalSummary struct {
 	Role            string `json:"role"`
 	Profile         string `json:"profile"`
@@ -2613,6 +2711,7 @@ type finalSummary struct {
 	ServerSpaces    int    `json:"server_spaces"`
 }
 
+// runtimeSample 是单次运行时资源采样。
 type runtimeSample struct {
 	Goroutines int     `json:"goroutines"`
 	HeapKB     uint64  `json:"heap_kb"`
@@ -2621,6 +2720,7 @@ type runtimeSample struct {
 	CPUCores   float64 `json:"cpu_cores"`
 }
 
+// serverSnapshot 是服务端指标快照。
 type serverSnapshot struct {
 	UptimeMS                     int64         `json:"uptime_ms"`
 	Runtime                      runtimeSample `json:"runtime"`
@@ -2656,6 +2756,7 @@ type serverSnapshot struct {
 	ServerWriterPendingClients   int           `json:"server_writer_pending_clients"`
 }
 
+// line 生成一条 JSON 报告行。
 func (s serverSnapshot) line() string {
 	return fmt.Sprintf("SERVER_SNAPSHOT role=server uptime_ms=%d goroutines=%d heap_kb=%d rss_kb=%d fds=%d cpu_cores=%.2f server_clients=%d server_spaces=%d global_queued_bytes=%d auth_ok=%d auth_errors=%d bcast_attempts=%d bcast_submitted=%d bcast_errors=%d space_bcast_queue_full=%d space_bcast_completed=%d space_bcast_failed=%d heartbeat_scans=%d heartbeat_shadow_mismatches=%d space_shadow_mismatches=%d server_bcast_calls=%d server_bcast_p50_us=%d server_bcast_p95_us=%d server_bcast_p99_us=%d server_bcast_max_us=%d server_writer_writes=%d server_writer_write_nanos=%d server_writer_write_max_nanos=%d server_writer_write_p50_nanos=%d server_writer_write_p95_nanos=%d server_writer_write_p99_nanos=%d server_writer_wait_nanos=%d server_writer_wait_max_nanos=%d server_writer_wait_p50_nanos=%d server_writer_wait_p95_nanos=%d server_writer_wait_p99_nanos=%d server_writer_write_errors=%d server_writer_write_close_errors=%d server_writer_write_timeouts=%d server_writer_overflow_workers=%d server_writer_pending_clients=%d",
 		s.UptimeMS, s.Runtime.Goroutines, s.Runtime.HeapKB, s.Runtime.RSSKB, s.Runtime.FDs, s.Runtime.CPUCores,
@@ -2672,6 +2773,7 @@ func (s serverSnapshot) line() string {
 		s.ServerWriterOverflowWorkers, s.ServerWriterPendingClients)
 }
 
+// serverSummary 生成服务端侧运行摘要。
 type serverSummary struct {
 	Role                         string           `json:"role"`
 	Profile                      string           `json:"profile"`
@@ -2720,6 +2822,7 @@ type serverSummary struct {
 	Snapshots                    []serverSnapshot `json:"snapshots,omitempty"`
 }
 
+// jsonReport 汇总并输出压测 JSON 报告。
 type jsonReport struct {
 	Mode     string         `json:"mode"`
 	Role     string         `json:"role"`
@@ -2733,22 +2836,26 @@ type jsonReport struct {
 	Server   *serverSummary `json:"server,omitempty"`
 }
 
+// reporter 周期性输出压测进度报告。
 type reporter struct {
 	lines   []string
 	out     string
 	printed int
 }
 
+// add 记录一项观测/样本。
 func (r *reporter) add(line string) {
 	r.lines = append(r.lines, line)
 }
 
+// addLive 记录在线连接数采样。
 func (r *reporter) addLive(line string) {
 	fmt.Println(line)
 	r.lines = append(r.lines, line)
 	r.printed = len(r.lines)
 }
 
+// flush 刷新并写出报告。
 func (r *reporter) flush() error {
 	if r.printed < len(r.lines) {
 		fmt.Println(strings.Join(r.lines[r.printed:], "\n"))
@@ -2762,6 +2869,7 @@ func (r *reporter) flush() error {
 
 var marshalIndentJSON = json.MarshalIndent
 
+// writeJSONReport 写出 JSON 报告文件。
 func writeJSONReport(path string, rep jsonReport) error {
 	if path == "" || !strings.HasSuffix(strings.ToLower(path), ".json") {
 		return nil
@@ -2776,6 +2884,7 @@ func writeJSONReport(path string, rep jsonReport) error {
 
 var exitProcess = os.Exit
 
+// main 是压测工具入口。
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
@@ -2784,6 +2893,7 @@ func main() {
 	}
 }
 
+// startCPUProfile 启动 CPU profile 采集。
 func startCPUProfile(path string) (func(), error) {
 	if path == "" {
 		return func() {}, nil
@@ -2802,6 +2912,7 @@ func startCPUProfile(path string) (func(), error) {
 	}, nil
 }
 
+// buildClientTLSConfig 构建客户端 TLS 配置。
 func buildClientTLSConfig(wsCfg *ws.WSConfig, useTLS bool) (*tls.Config, error) {
 	return buildClientTLSConfigWithFlags(wsCfg, useTLS, nil)
 }
@@ -2879,6 +2990,7 @@ func buildServerMTLSConfig(certFile, keyFile, clientCAFile string) (*tls.Config,
 	}, nil
 }
 
+// run 按配置执行压测流程。
 func run(ctx context.Context, args []string) int {
 	cfg, err := parseConfig(args)
 	if err != nil {
@@ -3008,6 +3120,8 @@ func run(ctx context.Context, args []string) int {
 	}
 	return runRamp(ctx, cfg, e, targetAddr, authMode)
 }
+
+// runLoad 执行压测负载并输出结果。
 func runLoad(ctx context.Context, cfg *config, e *env, addr, authMode string) int {
 	r := &reporter{out: cfg.outPath}
 	goroutinesBefore := runtime.NumGoroutine()
@@ -3222,6 +3336,7 @@ func runLoad(ctx context.Context, cfg *config, e *env, addr, authMode string) in
 	return 0
 }
 
+// evaluateStageStatus 评估阶段是否满足通过阈值。
 func evaluateStageStatus(cfg *config, authIncomplete, settleOK bool, newCount, dialErrs int, snap trafficSnapshot, fastClients int, echoComplete, bcastComplete float64, rssPeakKB, gorPeak uint64) (string, string) {
 	if authIncomplete {
 		return "aborted", "connect_or_auth"
@@ -3256,6 +3371,7 @@ func evaluateStageStatus(cfg *config, authIncomplete, settleOK bool, newCount, d
 	return "pass", ""
 }
 
+// runRamp 执行递增/分阶段压测。
 func runRamp(ctx context.Context, cfg *config, e *env, addr, authMode string) int {
 	r := &reporter{out: cfg.outPath}
 	goroutinesBase := runtime.NumGoroutine()
@@ -3535,6 +3651,7 @@ func runRamp(ctx context.Context, cfg *config, e *env, addr, authMode string) in
 	return 0
 }
 
+// collectServerSnapshot 采集服务端指标快照。
 func collectServerSnapshot(e *env, start time.Time, cpuStartTicks uint64, cpuOK bool) serverSnapshot {
 	mem := readMem()
 	bcast := e.serverBroadcastSummary()
@@ -3581,6 +3698,7 @@ func collectServerSnapshot(e *env, start time.Time, cpuStartTicks uint64, cpuOK 
 	}
 }
 
+// runServer 运行压测服务端角色。
 func runServer(ctx context.Context, cfg *config, e *env, addr, authMode string) int {
 	r := &reporter{out: cfg.outPath}
 	goroutinesBefore := runtime.NumGoroutine()

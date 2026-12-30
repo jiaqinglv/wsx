@@ -15,10 +15,14 @@ const Version = 1
 // NonRecursiveDirs 只扫描目录本身的非 _test.go 文件；RecursiveDirs 递归扫描
 // 其下子目录（跳过 SkipDirNames 与隐藏目录）。
 type ScanConfig struct {
-	Root             string
+	// Root 扫描根目录。
+	Root string
+	// NonRecursiveDirs 仅扫描目录本身文件的目录列表。
 	NonRecursiveDirs []string
-	RecursiveDirs    []string
-	SkipDirNames     []string
+	// RecursiveDirs 递归扫描子目录的目录列表。
+	RecursiveDirs []string
+	// SkipDirNames 递归扫描时跳过的目录名列表。
+	SkipDirNames []string
 }
 
 // DefaultScanConfig 返回面向本仓库的默认扫描配置：根包文件 + internal 递归。
@@ -35,74 +39,114 @@ func DefaultScanConfig(root string) ScanConfig {
 
 // Node 表示一个锁节点（字段锁、包级锁或局部/参数锁）。
 type Node struct {
-	ID      string `json:"id"`
+	// ID 节点唯一标识。
+	ID string `json:"id"`
+	// Package 节点所属包。
 	Package string `json:"package"`
-	Owner   string `json:"owner,omitempty"`
-	Name    string `json:"name"`
-	Kind    string `json:"kind"`
-	Type    string `json:"type"`
-	File    string `json:"file"`
-	Line    int    `json:"line"`
+	// Owner 节点所属接收者/结构体。
+	Owner string `json:"owner,omitempty"`
+	// Name 锁名称。
+	Name string `json:"name"`
+	// Kind 节点类别（字段锁/包级锁/局部锁）。
+	Kind string `json:"kind"`
+	// Type 锁类型。
+	Type string `json:"type"`
+	// File 定义所在文件。
+	File string `json:"file"`
+	// Line 定义所在行号。
+	Line int `json:"line"`
 }
 
 // Edge 表示已观察到的嵌套锁边 From -> To（先持有 From 再获取 To）。
 type Edge struct {
-	From     string `json:"from"`
-	To       string `json:"to"`
-	File     string `json:"file,omitempty"`
-	Line     int    `json:"line,omitempty"`
+	// From 先持有的锁节点 ID。
+	From string `json:"from"`
+	// To 后获取的锁节点 ID。
+	To string `json:"to"`
+	// File 观察到的源码文件。
+	File string `json:"file,omitempty"`
+	// Line 观察到的源码行号。
+	Line int `json:"line,omitempty"`
+	// Function 所在函数名。
 	Function string `json:"function,omitempty"`
 }
 
 // Unresolved 记录无法静态解析的锁获取/释放表达式。
 type Unresolved struct {
-	File     string `json:"file"`
-	Line     int    `json:"line"`
+	// File 源码文件。
+	File string `json:"file"`
+	// Line 源码行号。
+	Line int `json:"line"`
+	// Function 所在函数名。
 	Function string `json:"function"`
-	Expr     string `json:"expr"`
-	Action   string `json:"action"`
-	Reason   string `json:"reason"`
+	// Expr 无法解析的锁表达式。
+	Expr string `json:"expr"`
+	// Action 加锁/解锁动作。
+	Action string `json:"action"`
+	// Reason 无法解析原因。
+	Reason string `json:"reason"`
 }
 
 // Graph 是一次扫描得到的锁节点/锁边图。
 type Graph struct {
-	Version    int          `json:"version"`
-	Nodes      []Node       `json:"nodes"`
-	Edges      []Edge       `json:"edges"`
+	// Version 图格式版本。
+	Version int `json:"version"`
+	// Nodes 锁节点集合。
+	Nodes []Node `json:"nodes"`
+	// Edges 锁嵌套边集合。
+	Edges []Edge `json:"edges"`
+	// Unresolved 无法静态解析的记录。
 	Unresolved []Unresolved `json:"unresolved,omitempty"`
 }
 
 // Exemption 是基线中的可配置豁免。
 // Kind 支持: "edge"(From/To)、"node"(ID)、"unresolved"(File/Function/Expr)。
 type Exemption struct {
-	Kind     string `json:"kind"`
-	From     string `json:"from,omitempty"`
-	To       string `json:"to,omitempty"`
-	ID       string `json:"id,omitempty"`
-	File     string `json:"file,omitempty"`
+	// Kind 豁免类型（edge/node/unresolved）。
+	Kind string `json:"kind"`
+	// From 边豁免的起始节点。
+	From string `json:"from,omitempty"`
+	// To 边豁免的目标节点。
+	To string `json:"to,omitempty"`
+	// ID 节点豁免的节点 ID。
+	ID string `json:"id,omitempty"`
+	// File 未解析豁免的源码文件。
+	File string `json:"file,omitempty"`
+	// Function 未解析豁免的函数名。
 	Function string `json:"function,omitempty"`
-	Expr     string `json:"expr,omitempty"`
-	Reason   string `json:"reason"`
+	// Expr 未解析豁免的锁表达式。
+	Expr string `json:"expr,omitempty"`
+	// Reason 豁免原因。
+	Reason string `json:"reason"`
 }
 
 // Baseline 是可提交的锁图基线（Order 为外->内拓扑顺序）。
 type Baseline struct {
-	Version    int          `json:"version"`
-	Order      []string     `json:"order,omitempty"`
-	Nodes      []Node       `json:"nodes"`
-	Edges      []Edge       `json:"edges"`
+	// Version 基线格式版本。
+	Version int `json:"version"`
+	// Order 外到内的锁获取顺序。
+	Order []string `json:"order,omitempty"`
+	// Nodes 基线锁节点集合。
+	Nodes []Node `json:"nodes"`
+	// Edges 基线锁嵌套边集合。
+	Edges []Edge `json:"edges"`
+	// Unresolved 已接受的未解析记录。
 	Unresolved []Unresolved `json:"unresolved,omitempty"`
-	Exemptions []Exemption  `json:"exemptions,omitempty"`
+	// Exemptions 豁免列表。
+	Exemptions []Exemption `json:"exemptions,omitempty"`
 }
 
 // Issue 是检查结果中的一条问题。
 type Issue struct {
-	Kind    string `json:"kind"`
+	// Kind 问题类别。
+	Kind string `json:"kind"`
+	// Message 问题描述。
 	Message string `json:"message"`
 }
 
 // CheckReport 是一次基线检查结果。
 type CheckReport struct {
+	// Issues 检查发现的问题列表。
 	Issues []Issue `json:"issues"`
 }
 

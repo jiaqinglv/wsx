@@ -16,7 +16,7 @@ import (
 type callbackContextTestKey struct{}
 
 // stopFromChild 在子 goroutine 中调用 srv.Stop(ctx) 并返回结果。
-func stopFromChild(srv *Server, ctx context.Context) error {
+func stopFromChild(ctx context.Context, srv *Server) error {
 	done := make(chan error, 1)
 	go func() {
 		done <- srv.Stop(ctx)
@@ -44,7 +44,7 @@ func TestCallbackContextMessageCallbackChildStop(t *testing.T) {
 				resultCh <- errors.New("callback context token not active")
 				return nil
 			}
-			resultCh <- stopFromChild(srv, ctx)
+			resultCh <- stopFromChild(ctx, srv)
 			return nil
 		}
 		if !client.handleMessageWithScope(websocket.BinaryMessage, covFrame(ClientMessageType(120), []byte("bin")), nil, nil) {
@@ -79,7 +79,7 @@ func TestCallbackContextMessageCallbackChildStop(t *testing.T) {
 				resultCh <- errors.New("callback context token not active")
 				return nil
 			}
-			resultCh <- stopFromChild(srv, ctx)
+			resultCh <- stopFromChild(ctx, srv)
 			return nil
 		}
 		frame := covFrame(SYS_MESSAGE, emitEventFrame(t, EventMessage{
@@ -128,7 +128,7 @@ func TestCallbackContextDerivedNestedAndExpiry(t *testing.T) {
 		defer cancelTimeout()
 		for _, derived := range []context.Context{cancelCtx, valueCtx, timeoutCtx} {
 			derived := derived
-			if err := stopFromChild(srv, derived); !errors.Is(err, ErrStopFromCallback) {
+			if err := stopFromChild(derived, srv); !errors.Is(err, ErrStopFromCallback) {
 				return fmt.Errorf("derived child Stop = %v, want ErrStopFromCallback", err)
 			}
 		}
@@ -143,7 +143,7 @@ func TestCallbackContextDerivedNestedAndExpiry(t *testing.T) {
 				return errors.New("outer callback token lost during nested callback")
 			}
 			for _, ctx := range []context.Context{innerCtx, outerCtx} {
-				if err := stopFromChild(srv, ctx); !errors.Is(err, ErrStopFromCallback) {
+				if err := stopFromChild(ctx, srv); !errors.Is(err, ErrStopFromCallback) {
 					return fmt.Errorf("nested child Stop = %v, want ErrStopFromCallback", err)
 				}
 			}
@@ -180,7 +180,7 @@ func TestCallbackContextDerivedNestedAndExpiry(t *testing.T) {
 	// 回调返回后即使子 goroutine 仍持有 ctx，令牌也已过期，Stop 按普通调用执行。
 	expiredCtx, cancel := context.WithTimeout(outerCtx, 2*time.Second)
 	defer cancel()
-	if err := stopFromChild(srv, expiredCtx); err != nil {
+	if err := stopFromChild(expiredCtx, srv); err != nil {
 		t.Fatalf("Stop with expired callback ctx = %v, want nil", err)
 	}
 	if got := srv.Stats(); got.State != serverStateStopped || got.StopAttempts != 1 {
@@ -239,7 +239,7 @@ func TestCallbackContextCrossServerIsolation(t *testing.T) {
 		}
 		derived, cancel := context.WithTimeout(ctxA, 2*time.Second)
 		defer cancel()
-		err := stopFromChild(srvB, derived)
+		err := stopFromChild(derived, srvB)
 		if errors.Is(err, ErrStopFromCallback) {
 			return errors.New("srvB.Stop returned ErrStopFromCallback for srvA token")
 		}
@@ -326,7 +326,7 @@ func TestCallbackContextOutsideAndNilHandling(t *testing.T) {
 		if nilParentCtx == nil || !srv.hasActiveCallbackContext(nilParentCtx) {
 			return errors.New("nil parent callback context missing token")
 		}
-		if err := stopFromChild(srv, nilParentCtx); !errors.Is(err, ErrStopFromCallback) {
+		if err := stopFromChild(nilParentCtx, srv); !errors.Is(err, ErrStopFromCallback) {
 			return fmt.Errorf("child Stop(nil parent ctx) = %v, want ErrStopFromCallback", err)
 		}
 		if err := srv.Stop(nil); !errors.Is(err, ErrStopFromCallback) {

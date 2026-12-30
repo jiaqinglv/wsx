@@ -130,7 +130,7 @@ type Server struct {
 	TimeOut         time.Duration                                                   // 超时时间
 	ID              string                                                          // 服务器ID uuid格式保证唯一
 	BaseContex      context.Context                                                 // 上下文
-	HttpServer      *http.Server                                                    // http.Server
+	HttpServer      *http.Server                                                    //nolint:revive // http.Server；保持公开字段名 HttpServer 兼容
 	id              *idgen.Snowflake                                                // 雪花数生成
 	clients         *Map[int64, *Client]                                            // 客户端 key可变
 	data            *Map[string, any]                                               // 服务器端数据
@@ -315,13 +315,13 @@ func (l *taskLease) startRelease() {
 	})
 }
 
-// 连接设置
+// OnConnectHandle 是 OnConnect 回调函数类型。
 type OnConnectHandle func(r *http.Request, c *Client) error
 
-// 错误接受
+// OnErrorHandle 是错误回调函数类型。
 type OnErrorHandle func(error)
 
-// 服务器启动设置
+// ServerOption 是服务端配置选项函数类型。
 type ServerOption func(s *Server)
 
 var upgrader = websocket.Upgrader{
@@ -876,18 +876,25 @@ const handshakePrevalidateOK = "ws-handshake-prevalidate-passed"
 // 不会实际写响应；合法请求到达 Hijack 时返回哨兵错误以区分“校验通过”。
 type prevalidateWriter struct{}
 
-func (prevalidateWriter) Header() http.Header         { return make(http.Header) }
+// Header 返回临时空头 map，仅满足 http.ResponseWriter 接口。
+func (prevalidateWriter) Header() http.Header { return make(http.Header) }
+
+// Write 吞掉预校验响应体写入并报告全部写入。
 func (prevalidateWriter) Write(b []byte) (int, error) { return len(b), nil }
-func (prevalidateWriter) WriteHeader(int)             {}
+
+// WriteHeader 忽略预校验阶段的状态码写入。
+func (prevalidateWriter) WriteHeader(int) {}
+
+// Hijack 返回预校验哨兵错误，表示 Upgrader 已通过全部校验。
 func (prevalidateWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 	return nil, nil, errors.New(handshakePrevalidateOK)
 }
 
 // prevalidateHandshake 复用 gorilla Upgrader 执行握手头/方法/Origin/Key 校验（不 Hijack）。
 // 返回 status/reason；valid=true 表示全部校验通过。
-func prevalidateHandshake(up websocket.Upgrader, r *http.Request) (status int, reason error, valid bool) {
+func prevalidateHandshake(up websocket.Upgrader, r *http.Request) (status int, valid bool, reason error) {
 	if r == nil {
-		return http.StatusBadRequest, errors.New("nil request"), false
+		return http.StatusBadRequest, false, errors.New("nil request")
 	}
 	gotStatus := http.StatusBadRequest
 	gotReason := errors.New("handshake prevalidation failed")
@@ -898,14 +905,14 @@ func prevalidateHandshake(up websocket.Upgrader, r *http.Request) (status int, r
 	}
 	_, _ = pre.Upgrade(prevalidateWriter{}, r, nil)
 	if gotReason != nil && gotReason.Error() == handshakePrevalidateOK {
-		return 0, nil, true
+		return 0, true, nil
 	}
-	return gotStatus, gotReason, false
+	return gotStatus, false, gotReason
 }
 
-// authTimeoutDuration 返回未认证连接的绝对认证超时（仅使用 AuthTimeoutSeconds）
-func (s *Server) authTimeoutDuration() time.Duration {
-	cfg := s.configSnapshot()
+// authTimeoutDuration 返回未认证连接的绝对认证超时（仅使用 AuthTimeoutSeconds）。
+func (ws *Server) authTimeoutDuration() time.Duration {
+	cfg := ws.configSnapshot()
 	if cfg != nil && cfg.AuthTimeoutSeconds > 0 {
 		return time.Duration(cfg.AuthTimeoutSeconds) * time.Second
 	}
@@ -913,8 +920,8 @@ func (s *Server) authTimeoutDuration() time.Duration {
 }
 
 // connectTimeoutDuration 返回 OnConnect 回调超时。
-func (s *Server) connectTimeoutDuration() time.Duration {
-	cfg := s.configSnapshot()
+func (ws *Server) connectTimeoutDuration() time.Duration {
+	cfg := ws.configSnapshot()
 	if cfg != nil && cfg.ConnectTimeoutSeconds > 0 {
 		return time.Duration(cfg.ConnectTimeoutSeconds) * time.Second
 	}
@@ -922,8 +929,8 @@ func (s *Server) connectTimeoutDuration() time.Duration {
 }
 
 // isTLSConfigured 判断是否配置了 TLS/wss。
-func (s *Server) isTLSConfigured() bool {
-	cfg := s.configSnapshot()
+func (ws *Server) isTLSConfigured() bool {
+	cfg := ws.configSnapshot()
 	if cfg == nil {
 		return false
 	}
@@ -933,15 +940,15 @@ func (s *Server) isTLSConfigured() bool {
 // endpointScheme 根据 TLS/反代配置返回 ws 或 wss。
 // TrustProxy 开启时仅当直连对端是可信代理（未显式配置 TrustedProxies 时默认仅回环）
 // 才采信 X-Forwarded-Proto；支持多值/逗号列表并取最右非空值，非可信直连的 XFP 一律忽略。
-func (s *Server) endpointScheme(r *http.Request) string {
-	if s.isTLSConfigured() {
+func (ws *Server) endpointScheme(r *http.Request) string {
+	if ws.isTLSConfigured() {
 		return "wss"
 	}
 	if r != nil {
 		if r.TLS != nil {
 			return "wss"
 		}
-		cfg := s.configSnapshot()
+		cfg := ws.configSnapshot()
 		if cfg != nil && cfg.TrustProxy {
 			if !isTrustedProxyRequest(r, cfg) {
 				return "ws"
@@ -990,49 +997,49 @@ func isTrustedProxyRequest(r *http.Request, cfg *WSConfig) bool {
 	return isTrustedProxyAddr(direct, prefixes)
 }
 
-// nextClientID 生成客户端 ID，支持测试注入
-func (s *Server) nextClientID() (int64, error) {
-	if s.nextClientIDFn != nil {
-		return s.nextClientIDFn()
+// nextClientID 生成客户端 ID，支持测试注入。
+func (ws *Server) nextClientID() (int64, error) {
+	if ws.nextClientIDFn != nil {
+		return ws.nextClientIDFn()
 	}
-	return s.id.NextIDWithError()
+	return ws.id.NextIDWithError()
 }
 
-// newClientUUID 生成客户端 UUID，支持测试注入
-func (s *Server) newClientUUID() (string, error) {
-	if s.newClientUUIDFn != nil {
-		return s.newClientUUIDFn()
+// newClientUUID 生成客户端 UUID，支持测试注入。
+func (ws *Server) newClientUUID() (string, error) {
+	if ws.newClientUUIDFn != nil {
+		return ws.newClientUUIDFn()
 	}
 	return idgen.NewUUIDStringWithError()
 }
 
-// newSnowflake 创建雪花 ID 生成器，支持测试注入
-func (s *Server) newSnowflake(node int64) (*idgen.Snowflake, error) {
-	if s.newSnowflakeFn != nil {
-		return s.newSnowflakeFn(node)
+// newSnowflake 创建雪花 ID 生成器，支持测试注入。
+func (ws *Server) newSnowflake(node int64) (*idgen.Snowflake, error) {
+	if ws.newSnowflakeFn != nil {
+		return ws.newSnowflakeFn(node)
 	}
 	return idgen.NewSnowflake(idgen.SnowflakeOptions{Node: node})
 }
 
-// newPool 创建任务池，支持测试注入
-func (s *Server) newPool(opts pool.Options) (*pool.Pool, error) {
-	if s.newPoolFn != nil {
-		return s.newPoolFn(opts)
+// newPool 创建任务池，支持测试注入。
+func (ws *Server) newPool(opts pool.Options) (*pool.Pool, error) {
+	if ws.newPoolFn != nil {
+		return ws.newPoolFn(opts)
 	}
 	return pool.New(opts)
 }
 
-// listen 创建 TCP/TLS 监听，支持测试注入
-func (s *Server) listen(network, address string) (net.Listener, error) {
-	if s.listenFn != nil {
-		return s.listenFn(network, address)
+// listen 创建 TCP/TLS 监听，支持测试注入。
+func (ws *Server) listen(network, address string) (net.Listener, error) {
+	if ws.listenFn != nil {
+		return ws.listenFn(network, address)
 	}
-	if tlsCfg := s.customTLSConfig(); tlsCfg != nil {
+	if tlsCfg := ws.customTLSConfig(); tlsCfg != nil {
 		return tls.Listen(network, address, tlsCfg)
 	}
-	cfg := s.configSnapshot()
+	cfg := ws.configSnapshot()
 	if cfg != nil && cfg.TLSCertFile != "" && cfg.TLSKeyFile != "" {
-		tlsCfg, err := s.fileTLSConfig(cfg)
+		tlsCfg, err := ws.fileTLSConfig(cfg)
 		if err != nil {
 			return nil, err
 		}
@@ -1041,15 +1048,15 @@ func (s *Server) listen(network, address string) (net.Listener, error) {
 	return net.Listen(network, address)
 }
 
-// checkHeartbeat 执行心跳检查，支持测试注入
-func (s *Server) checkHeartbeat() error {
-	if s.heartbeatCheckFn != nil {
-		return s.heartbeatCheckFn(s)
+// checkHeartbeat 执行心跳检查，支持测试注入。
+func (ws *Server) checkHeartbeat() error {
+	if ws.heartbeatCheckFn != nil {
+		return ws.heartbeatCheckFn(ws)
 	}
-	return s.CheckHeartbeat()
+	return ws.CheckHeartbeat()
 }
 
-// isStoppingOrStopped 判断服务器是否正在停止或已停止
+// isStoppingOrStopped 判断服务器是否正在停止或已停止。
 func (ws *Server) isStoppingOrStopped() bool {
 	if ws == nil {
 		return false
@@ -1123,25 +1130,25 @@ func canonicalRemoteAddr(addr string) string {
 // 无法解析的输入保持原值用于诊断。
 // TrustProxy 开启时仅当直连对端是可信代理（默认仅回环）才解析 XFF，
 // 并从右向左跳过可信代理取首个不可信地址，避免信任伪造的最左元素。
-func resolveRemoteAddr(r *http.Request, cfg *WSConfig) (effective string, real string) {
+func resolveRemoteAddr(r *http.Request, cfg *WSConfig) (effective string, realAddr string) {
 	if r == nil {
 		return "", ""
 	}
-	real = canonicalRemoteAddr(r.RemoteAddr)
-	effective = real
+	realAddr = canonicalRemoteAddr(r.RemoteAddr)
+	effective = realAddr
 	if cfg == nil || !cfg.TrustProxy {
-		return effective, real
+		return effective, realAddr
 	}
 	direct := parseAddrHost(r.RemoteAddr)
 	if !direct.IsValid() {
-		return effective, real
+		return effective, realAddr
 	}
 	prefixes, ok := parseTrustedProxyPrefixesChecked(cfg)
 	if !ok {
-		return effective, real
+		return effective, realAddr
 	}
 	if !isTrustedProxyAddr(direct, prefixes) {
-		return effective, real
+		return effective, realAddr
 	}
 	var values []string
 	for _, header := range r.Header.Values("X-Forwarded-For") {
@@ -1152,14 +1159,14 @@ func resolveRemoteAddr(r *http.Request, cfg *WSConfig) (effective string, real s
 		}
 	}
 	if len(values) == 0 {
-		return effective, real
+		return effective, realAddr
 	}
 	chain := make([]netip.Addr, 0, len(values))
 	for _, value := range values {
 		addr, err := netip.ParseAddr(value)
 		if err != nil {
 			// 任一地址非法则放弃整条链，避免绕过校验。
-			return effective, real
+			return effective, realAddr
 		}
 		chain = append(chain, addr.Unmap())
 	}
@@ -1167,10 +1174,10 @@ func resolveRemoteAddr(r *http.Request, cfg *WSConfig) (effective string, real s
 		if isTrustedProxyAddr(chain[i], prefixes) {
 			continue
 		}
-		return chain[i].String(), real
+		return chain[i].String(), realAddr
 	}
 	// 全链路均为可信代理时不得信任最左（易伪造）值：统一回退真实对端。
-	return real, real
+	return realAddr, realAddr
 }
 
 // registryCapacityFromConfig 返回注册表容量上限；nil/非正/超出平台配额范围按无限制处理。
@@ -1182,33 +1189,33 @@ func registryCapacityFromConfig(cfg *WSConfig) int {
 }
 
 // ensureRegistryLocked 在 ServerMutex 写锁下惰性创建注册表并同步只读投影。
-func (s *Server) ensureRegistryLocked(cfg *WSConfig) *internalregistry.Registry {
-	if s.registry == nil {
+func (ws *Server) ensureRegistryLocked(cfg *WSConfig) *internalregistry.Registry {
+	if ws.registry == nil {
 		reg, _ := internalregistry.New(registryCapacityFromConfig(cfg))
-		s.registry = reg
-		s.syncRegistryProjectionLocked(reg)
+		ws.registry = reg
+		ws.syncRegistryProjectionLocked(reg)
 	}
-	return s.registry
+	return ws.registry
 }
 
 // syncRegistryProjectionLocked 将 registry 的 Epoch/token 序列同步到根包原子只读投影。
-func (s *Server) syncRegistryProjectionLocked(reg *internalregistry.Registry) {
-	s.registryEpoch.Store(reg.Epoch())
-	s.registrationTokenSeq.Store(reg.TokenSequence())
+func (ws *Server) syncRegistryProjectionLocked(reg *internalregistry.Registry) {
+	ws.registryEpoch.Store(reg.Epoch())
+	ws.registrationTokenSeq.Store(reg.TokenSequence())
 }
 
 // syncRegistryCapacityLocked 在 ServerMutex 写锁下把 MaxConnections 同步为 registry 容量。
-func (s *Server) syncRegistryCapacityLocked(reg *internalregistry.Registry, cfg *WSConfig) {
+func (ws *Server) syncRegistryCapacityLocked(reg *internalregistry.Registry, cfg *WSConfig) {
 	_ = reg.SetMax(registryCapacityFromConfig(cfg))
-	s.syncRegistryProjectionLocked(reg)
+	ws.syncRegistryProjectionLocked(reg)
 }
 
 // pendingConnectionsLocked 返回未决连接预留数量；registry 存在时以其为权威。
-func (s *Server) pendingConnectionsLocked() int {
-	if s.registry != nil {
-		return s.registry.Pending()
+func (ws *Server) pendingConnectionsLocked() int {
+	if ws.registry != nil {
+		return ws.registry.Pending()
 	}
-	return s.pendingConns
+	return ws.pendingConns
 }
 
 // clientOwnerTag 将 *Client 指针身份映射为 registry owner 标签（保留 CAS 指针语义）。
@@ -1220,94 +1227,94 @@ func clientOwnerTag(c *Client) uint64 {
 }
 
 // reserveConn 兼容入口：原子预留连接配额并把凭证记入兼容队列，供无凭证释放回收。
-func (s *Server) reserveConn() error {
-	_, err := s.reserveConnLocked(true)
+func (ws *Server) reserveConn() error {
+	_, err := ws.reserveConnLocked(true)
 	return err
 }
 
 // reserveConnCredential 原子预留连接配额并返回贯穿 Upgrade->tryRegister 的凭证。
-func (s *Server) reserveConnCredential() (internalregistry.Reservation, error) {
-	return s.reserveConnLocked(false)
+func (ws *Server) reserveConnCredential() (internalregistry.Reservation, error) {
+	return ws.reserveConnLocked(false)
 }
 
 // reserveConnLocked 在 ServerMutex/state/MaxConnections 同一事务内通过 registry 预留配额。
-func (s *Server) reserveConnLocked(legacy bool) (internalregistry.Reservation, error) {
-	lock := s.serverLock()
+func (ws *Server) reserveConnLocked(legacy bool) (internalregistry.Reservation, error) {
+	lock := ws.serverLock()
 	lock.Lock()
 	defer lock.Unlock()
-	if state := s.stateValue(); state == serverStateStopping || state == serverStateStopped {
+	if state := ws.stateValue(); state == serverStateStopping || state == serverStateStopped {
 		return internalregistry.Reservation{}, ErrServerClosed
 	}
-	cfg := s.configSnapshot()
-	reg := s.ensureRegistryLocked(cfg)
-	s.syncRegistryCapacityLocked(reg, cfg)
-	total := s.pendingConnectionsLocked()
-	if s.clients != nil {
-		total += s.clients.Len()
+	cfg := ws.configSnapshot()
+	reg := ws.ensureRegistryLocked(cfg)
+	ws.syncRegistryCapacityLocked(reg, cfg)
+	total := ws.pendingConnectionsLocked()
+	if ws.clients != nil {
+		total += ws.clients.Len()
 	}
 	if cfg != nil && cfg.MaxConnections > 0 && total >= cfg.MaxConnections {
 		return internalregistry.Reservation{}, ErrConnectionLimit
 	}
 	res, err := reg.Reserve()
 	if err != nil {
-		s.syncRegistryProjectionLocked(reg)
+		ws.syncRegistryProjectionLocked(reg)
 		mapped := ErrConnectionLimit
 		if errors.Is(err, internalregistry.ErrAdmissionClosed) {
 			mapped = ErrServerClosed
 		}
 		return internalregistry.Reservation{}, mapped
 	}
-	s.syncRegistryProjectionLocked(reg)
-	s.pendingConns = reg.Pending()
+	ws.syncRegistryProjectionLocked(reg)
+	ws.pendingConns = reg.Pending()
 	if legacy {
-		s.connReservations = append(s.connReservations, res)
+		ws.connReservations = append(ws.connReservations, res)
 	}
-	s.inFlight.add()
+	ws.inFlight.add()
 	return res, nil
 }
 
 // releaseConnReservation 释放兼容入口预留的凭证。
-func (s *Server) releaseConnReservation() {
-	lock := s.serverLock()
+func (ws *Server) releaseConnReservation() {
+	lock := ws.serverLock()
 	lock.Lock()
 	defer lock.Unlock()
-	if s.registry != nil && len(s.connReservations) > 0 {
-		last := len(s.connReservations) - 1
-		res := s.connReservations[last]
-		s.connReservations = s.connReservations[:last]
-		s.releaseConnReservationLocked(res)
+	if ws.registry != nil && len(ws.connReservations) > 0 {
+		last := len(ws.connReservations) - 1
+		res := ws.connReservations[last]
+		ws.connReservations = ws.connReservations[:last]
+		ws.releaseConnReservationLocked(res)
 		return
 	}
-	s.releaseConnReservationLocked(internalregistry.Reservation{})
+	ws.releaseConnReservationLocked(internalregistry.Reservation{})
 }
 
 // releaseConnReservationCredential 按凭证释放 Upgrade 流程中尚未消费的预留。
-func (s *Server) releaseConnReservationCredential(res internalregistry.Reservation) {
-	lock := s.serverLock()
+func (ws *Server) releaseConnReservationCredential(res internalregistry.Reservation) {
+	lock := ws.serverLock()
 	lock.Lock()
 	defer lock.Unlock()
-	s.releaseConnReservationLocked(res)
+	ws.releaseConnReservationLocked(res)
 }
 
 // releaseConnReservationLocked 在 ServerMutex 写锁下归还预留并同步 pendingConns 投影。
-func (s *Server) releaseConnReservationLocked(res internalregistry.Reservation) {
-	if s.registry != nil {
-		_ = s.registry.ReleaseReservation(res)
-		s.syncRegistryProjectionLocked(s.registry)
-		s.pendingConns = s.registry.Pending()
+func (ws *Server) releaseConnReservationLocked(res internalregistry.Reservation) {
+	if ws.registry != nil {
+		_ = ws.registry.ReleaseReservation(res)
+		ws.syncRegistryProjectionLocked(ws.registry)
+		ws.pendingConns = ws.registry.Pending()
 		return
 	}
-	if s.pendingConns > 0 {
-		s.pendingConns--
+	if ws.pendingConns > 0 {
+		ws.pendingConns--
 	}
 }
 
 // safeBuildTransport 为请求构建 Transport 并注入上下文。
-func (s *Server) buildTransport(r *http.Request) *Transport {
+func (ws *Server) buildTransport(r *http.Request) *Transport {
 	if r == nil {
 		return nil
 	}
-	scheme := s.endpointScheme(r)
+	scheme := ws.endpointScheme(r)
 	return newTransport(
 		scheme+"://"+r.Host+r.URL.Path,
 		r.Method+" "+r.URL.Path,
@@ -1319,7 +1326,7 @@ func (s *Server) buildTransport(r *http.Request) *Transport {
 }
 
 // ensureTransport 复用上下文中的 Transport，否则新建并注入请求上下文。
-func (s *Server) ensureTransport(r *http.Request) (*Transport, *http.Request) {
+func (ws *Server) ensureTransport(r *http.Request) (*Transport, *http.Request) {
 	if r == nil {
 		return nil, nil
 	}
@@ -1327,7 +1334,7 @@ func (s *Server) ensureTransport(r *http.Request) (*Transport, *http.Request) {
 		if existing, ok := tr.(*Transport); ok && existing != nil {
 			// 复用已有 Transport 时按当前请求刷新 RequestHeader/Endpoint/PathTemplate 与 request，
 			// 保留自定义 operation 与 ReplyHeader（中间件改写请求后字段保持一致）。
-			scheme := s.endpointScheme(r)
+			scheme := ws.endpointScheme(r)
 			endpoint := scheme + "://" + r.Host + r.URL.Path
 			pathTemplate := r.URL.Path
 			defaultOperation := r.Method + " " + pathTemplate
@@ -1335,7 +1342,7 @@ func (s *Server) ensureTransport(r *http.Request) (*Transport, *http.Request) {
 			return existing, r
 		}
 	}
-	tr := s.buildTransport(r)
+	tr := ws.buildTransport(r)
 	req := r.WithContext(NewServerContext(r.Context(), tr))
 	tr.SetRequest(req)
 	return tr, req
@@ -1344,15 +1351,15 @@ func (s *Server) ensureTransport(r *http.Request) (*Transport, *http.Request) {
 // invokeOnConnect 在超时与有界并发约束下执行 OnConnect 回调，panic 隔离并计入在途任务。
 // 先校验请求再获取槽位；超时后释放在途记账与槽位并计入残留计数，仅在残留未超过上限时
 // 允许新连接，避免不可控回调无限积累或永久耗尽槽位。
-func (s *Server) invokeOnConnect(r *http.Request, client *Client) error {
+func (ws *Server) invokeOnConnect(r *http.Request, client *Client) error {
 	if r == nil {
 		return NewError(ErrorCategoryServer, ErrorCodeInvalidArgument, "request is nil", nil)
 	}
-	sem, ok := s.acquireOnConnectSlot()
+	sem, ok := ws.acquireOnConnectSlot()
 	if !ok {
 		return ErrOnConnectConcurrency
 	}
-	timeout := s.connectTimeoutDuration()
+	timeout := ws.connectTimeoutDuration()
 	ctx := r.Context()
 	if timeout > 0 {
 		var cancel context.CancelFunc
@@ -1361,9 +1368,9 @@ func (s *Server) invokeOnConnect(r *http.Request, client *Client) error {
 		r = r.WithContext(ctx)
 	}
 	done := make(chan error, 1)
-	s.inFlight.add()
+	ws.inFlight.add()
 	var releaseOnce sync.Once
-	releaseInFlight := func() { releaseOnce.Do(s.inFlight.done) }
+	releaseInFlight := func() { releaseOnce.Do(ws.inFlight.done) }
 	var releaseSlotOnce sync.Once
 	releaseSlot := func() {
 		releaseSlotOnce.Do(func() {
@@ -1374,10 +1381,10 @@ func (s *Server) invokeOnConnect(r *http.Request, client *Client) error {
 	finished := false
 	abandoned := false
 	go func() {
-		gid := s.callbackGoroutines.enter()
-		defer s.callbackGoroutines.leave(gid)
-		cbErr, panicErr := runUserCallbackErr(s.loggerOrDefault(), "Server.OnConnect", func() error {
-			return s.OnConnect(r, client)
+		gid := ws.callbackGoroutines.enter()
+		defer ws.callbackGoroutines.leave(gid)
+		cbErr, panicErr := runUserCallbackErr(ws.loggerOrDefault(), "Server.OnConnect", func() error {
+			return ws.OnConnect(r, client)
 		})
 		if panicErr != nil {
 			cbErr = panicErr
@@ -1386,7 +1393,7 @@ func (s *Server) invokeOnConnect(r *http.Request, client *Client) error {
 		wasAbandoned := abandoned
 		finished = true
 		if wasAbandoned {
-			s.onConnectResidual.Add(-1)
+			ws.onConnectResidual.Add(-1)
 		}
 		mu.Unlock()
 		if wasAbandoned {
@@ -1408,8 +1415,8 @@ func (s *Server) invokeOnConnect(r *http.Request, client *Client) error {
 			return <-done
 		}
 		abandoned = true
-		s.onConnectTimeouts.Add(1)
-		s.onConnectResidual.Add(1)
+		ws.onConnectTimeouts.Add(1)
+		ws.onConnectResidual.Add(1)
 		mu.Unlock()
 		releaseSlot()
 		releaseInFlight()
@@ -1419,9 +1426,9 @@ func (s *Server) invokeOnConnect(r *http.Request, client *Client) error {
 
 // acquireOnConnectSlot 尝试获取 OnConnect 并发槽位（Upgrade 已成功后的连接初始化阶段），
 // 不阻塞调用；并发或残留回调达到上限时返回 false（由调用方记录日志并关闭已升级连接）。
-func (s *Server) acquireOnConnectSlot() (chan struct{}, bool) {
-	sem, limit := s.onConnectSemaphore()
-	if s.onConnectResidual.Load() >= int64(limit) {
+func (ws *Server) acquireOnConnectSlot() (chan struct{}, bool) {
+	sem, limit := ws.onConnectSemaphore()
+	if ws.onConnectResidual.Load() >= int64(limit) {
 		return nil, false
 	}
 	select {
@@ -1433,36 +1440,36 @@ func (s *Server) acquireOnConnectSlot() (chan struct{}, bool) {
 }
 
 // 惰性初始化并返回 OnConnect 并发信号量及其容量（<=0 时使用默认并发上限）。
-func (s *Server) onConnectSemaphore() (chan struct{}, int) {
-	s.onConnectMu.Lock()
-	defer s.onConnectMu.Unlock()
-	if s.onConnectSem == nil {
-		limit := s.MaxConcurrentOnConnect
+func (ws *Server) onConnectSemaphore() (chan struct{}, int) {
+	ws.onConnectMu.Lock()
+	defer ws.onConnectMu.Unlock()
+	if ws.onConnectSem == nil {
+		limit := ws.MaxConcurrentOnConnect
 		if limit <= 0 {
 			limit = defaultOnConnectConcurrency
 		}
-		s.onConnectSem = make(chan struct{}, limit)
+		ws.onConnectSem = make(chan struct{}, limit)
 	}
-	return s.onConnectSem, cap(s.onConnectSem)
+	return ws.onConnectSem, cap(ws.onConnectSem)
 }
 
 // acquireAuthSlot 尝试获取 OnAuth 并发槽位；残留超时回调达到上限时拒绝。
-func (s *Server) acquireAuthSlot() (chan struct{}, bool) {
-	if s == nil {
+func (ws *Server) acquireAuthSlot() (chan struct{}, bool) {
+	if ws == nil {
 		return nil, false
 	}
-	s.authMu.Lock()
-	if s.authSem == nil {
-		limit := s.MaxConcurrentOnConnect
+	ws.authMu.Lock()
+	if ws.authSem == nil {
+		limit := ws.MaxConcurrentOnConnect
 		if limit <= 0 {
 			limit = defaultOnConnectConcurrency
 		}
-		s.authSem = make(chan struct{}, limit)
+		ws.authSem = make(chan struct{}, limit)
 	}
-	sem := s.authSem
+	sem := ws.authSem
 	limit := cap(sem)
-	s.authMu.Unlock()
-	if s.authResidual.Load() >= int64(limit) {
+	ws.authMu.Unlock()
+	if ws.authResidual.Load() >= int64(limit) {
 		return nil, false
 	}
 	select {
@@ -1474,52 +1481,52 @@ func (s *Server) acquireAuthSlot() (chan struct{}, bool) {
 }
 
 // runServerCallback 在记录当前回调 goroutine 的情况下执行无返回值服务器用户回调。
-func (s *Server) runServerCallback(where string, fn func()) error {
-	return s.runServerCallbackWithGID(where, currentGoroutineID(), fn)
+func (ws *Server) runServerCallback(where string, fn func()) error {
+	return ws.runServerCallbackWithGID(where, currentGoroutineID(), fn)
 }
 
 // runServerCallbackErr 在记录当前回调 goroutine 的情况下执行返回 error 的服务器用户回调。
-func (s *Server) runServerCallbackErr(where string, fn func() error) (error, error) {
-	return s.runServerCallbackErrWithGID(where, currentGoroutineID(), fn)
+func (ws *Server) runServerCallbackErr(where string, fn func() error) (error, error) {
+	return ws.runServerCallbackErrWithGID(where, currentGoroutineID(), fn)
 }
 
 // runServerCallbackWithGID 使用调用方已缓存的 goroutine ID 记录回调上下文，避免热路径 runtime.Stack。
-func (s *Server) runServerCallbackWithGID(where string, gid uint64, fn func()) error {
-	gid = s.callbackGoroutines.add(gid)
-	defer s.callbackGoroutines.leave(gid)
-	return runUserCallback(s.loggerOrDefault(), where, fn)
+func (ws *Server) runServerCallbackWithGID(where string, gid uint64, fn func()) error {
+	gid = ws.callbackGoroutines.add(gid)
+	defer ws.callbackGoroutines.leave(gid)
+	return runUserCallback(ws.loggerOrDefault(), where, fn)
 }
 
 // runServerCallbackErrWithGID 使用调用方已缓存的 goroutine ID 执行返回 error 的服务器用户回调。
-func (s *Server) runServerCallbackErrWithGID(where string, gid uint64, fn func() error) (error, error) {
-	gid = s.callbackGoroutines.add(gid)
-	defer s.callbackGoroutines.leave(gid)
-	return runUserCallbackErr(s.loggerOrDefault(), where, fn)
+func (ws *Server) runServerCallbackErrWithGID(where string, gid uint64, fn func() error) (error, error) {
+	gid = ws.callbackGoroutines.add(gid)
+	defer ws.callbackGoroutines.leave(gid)
+	return runUserCallbackErr(ws.loggerOrDefault(), where, fn)
 }
 
 // inUserCallback 判断当前 goroutine 是否正在执行该服务器的用户回调。
-func (s *Server) inUserCallback() bool {
-	return s != nil && s.callbackGoroutines.contains(currentGoroutineID())
+func (ws *Server) inUserCallback() bool {
+	return ws != nil && ws.callbackGoroutines.contains(currentGoroutineID())
 }
 
 // acquireUpgradeSlot 非阻塞尝试获取升级准入槽位（仅在 MaxConcurrentUpgrades > 0 时启用）。
 // 返回 nil 且 ok=true 表示未配置限制（默认 0，行为完全不变）；达到上限时返回 ok=false，
 // 由升级入口快速返回 503，不等待、不占用连接配额/OnHandshake。
-func (s *Server) acquireUpgradeSlot() (chan struct{}, bool) {
-	if s == nil {
+func (ws *Server) acquireUpgradeSlot() (chan struct{}, bool) {
+	if ws == nil {
 		return nil, true
 	}
 	limit := 0
-	if cfg := s.configSnapshot(); cfg != nil {
+	if cfg := ws.configSnapshot(); cfg != nil {
 		limit = cfg.MaxConcurrentUpgrades
 	}
 	if limit <= 0 {
 		return nil, true
 	}
-	s.upgradeSemOnce.Do(func() {
-		s.upgradeSem = make(chan struct{}, limit)
+	ws.upgradeSemOnce.Do(func() {
+		ws.upgradeSem = make(chan struct{}, limit)
 	})
-	sem := s.upgradeSem
+	sem := ws.upgradeSem
 	if sem == nil {
 		return nil, true
 	}
@@ -1540,17 +1547,17 @@ func releaseUpgradeSlot(sem chan struct{}) {
 
 // upgradeAdmissionPrecheck 非预留地检查 Server 状态与当前连接容量，用于在握手校验前
 // 保留 stopped/connection-limit 的既有响应语义；不修改配额、inFlight 或 Transport。
-func (s *Server) upgradeAdmissionPrecheck() error {
-	lock := s.serverLock()
+func (ws *Server) upgradeAdmissionPrecheck() error {
+	lock := ws.serverLock()
 	lock.Lock()
 	defer lock.Unlock()
-	if state := s.stateValue(); state == serverStateStopping || state == serverStateStopped {
+	if state := ws.stateValue(); state == serverStateStopping || state == serverStateStopped {
 		return ErrServerClosed
 	}
-	cfg := s.configSnapshot()
-	total := s.pendingConnectionsLocked()
-	if s.clients != nil {
-		total += s.clients.Len()
+	cfg := ws.configSnapshot()
+	total := ws.pendingConnectionsLocked()
+	if ws.clients != nil {
+		total += ws.clients.Len()
 	}
 	if cfg != nil && cfg.MaxConnections > 0 && total >= cfg.MaxConnections {
 		return ErrConnectionLimit
@@ -1558,8 +1565,8 @@ func (s *Server) upgradeAdmissionPrecheck() error {
 	return nil
 }
 
-// upgrade http 升级为 websocket
-func (s *Server) upgradeHTTP(w http.ResponseWriter, r *http.Request, setRequest func(*http.Request)) {
+// upgrade http 升级为 websocket。
+func (ws *Server) upgradeHTTP(w http.ResponseWriter, r *http.Request, setRequest func(*http.Request)) {
 	var wsConn *websocket.Conn
 	var client *Client
 	var err error
@@ -1569,21 +1576,21 @@ func (s *Server) upgradeHTTP(w http.ResponseWriter, r *http.Request, setRequest 
 	defer func() {
 		if err := recover(); err != nil {
 			args := []any{"error", err, "stack", string(debug.Stack())}
-			safeLogError(s.loggerOrDefault(), "upgrade panic recovered", appendClientTraceLogArgs(args, client)...)
+			safeLogError(ws.loggerOrDefault(), "upgrade panic recovered", appendClientTraceLogArgs(args, client)...)
 			closeUpgradeConnection(client, wsConn)
 			if wsConn == nil {
 				writeHTTPString(w, http.StatusInternalServerError, "Internal server error")
 			}
 		}
 		if reserved {
-			s.releaseConnReservationCredential(reservation)
+			ws.releaseConnReservationCredential(reservation)
 		}
 		if inFlightAdded {
-			s.inFlight.done()
+			ws.inFlight.done()
 		}
 	}()
 
-	if cfg := s.configSnapshot(); cfg != nil && cfg.RequireTLS && !s.requestSatisfiesTLS(r) {
+	if cfg := ws.configSnapshot(); cfg != nil && cfg.RequireTLS && !ws.requestSatisfiesTLS(r) {
 		writeHTTPString(w, http.StatusForbidden, "tls required")
 		return
 	}
@@ -1592,7 +1599,7 @@ func (s *Server) upgradeHTTP(w http.ResponseWriter, r *http.Request, setRequest 
 		return
 	}
 	// 预检查状态/容量以保留既有响应语义，但不预留配额、不增加 inFlight。
-	if err := s.upgradeAdmissionPrecheck(); err != nil {
+	if err := ws.upgradeAdmissionPrecheck(); err != nil {
 		if errors.Is(err, ErrConnectionLimit) {
 			writeHTTPString(w, http.StatusServiceUnavailable, "connection limit reached")
 		} else {
@@ -1602,12 +1609,12 @@ func (s *Server) upgradeHTTP(w http.ResponseWriter, r *http.Request, setRequest 
 	}
 
 	up := upgrader
-	if s.Upgrader != nil {
-		up = *s.Upgrader
+	if ws.Upgrader != nil {
+		up = *ws.Upgrader
 	}
 	if up.CheckOrigin == nil {
-		if s.CheckOrigin != nil {
-			up.CheckOrigin = s.CheckOrigin
+		if ws.CheckOrigin != nil {
+			up.CheckOrigin = ws.CheckOrigin
 		} else {
 			up.CheckOrigin = checkSameOrigin
 		}
@@ -1619,7 +1626,7 @@ func (s *Server) upgradeHTTP(w http.ResponseWriter, r *http.Request, setRequest 
 		writeHTTPString(w, http.StatusBadRequest, "")
 		return
 	}
-	if status, reason, ok := prevalidateHandshake(up, r); !ok {
+	if status, ok, reason := prevalidateHandshake(up, r); !ok {
 		if up.Error != nil {
 			up.Error(w, r, status, reason)
 		} else {
@@ -1631,7 +1638,7 @@ func (s *Server) upgradeHTTP(w http.ResponseWriter, r *http.Request, setRequest 
 
 	// 握手预校验通过后再申请升级准入槽位：非法请求保持原有 4xx 语义且不占用槽位；
 	// 槽位先于连接配额预留与 OnHandshake 获取，超限时快速 503 拒绝，不排队等待。
-	upgradeSem, ok := s.acquireUpgradeSlot()
+	upgradeSem, ok := ws.acquireUpgradeSlot()
 	if !ok {
 		w.Header().Set("Retry-After", "1")
 		writeHTTPString(w, http.StatusServiceUnavailable, "upgrade concurrency limit reached")
@@ -1641,7 +1648,7 @@ func (s *Server) upgradeHTTP(w http.ResponseWriter, r *http.Request, setRequest 
 		defer releaseUpgradeSlot(upgradeSem)
 	}
 
-	reservation, err = s.reserveConnCredential()
+	reservation, err = ws.reserveConnCredential()
 	if err != nil {
 		if errors.Is(err, ErrConnectionLimit) {
 			writeHTTPString(w, http.StatusServiceUnavailable, "connection limit reached")
@@ -1655,7 +1662,7 @@ func (s *Server) upgradeHTTP(w http.ResponseWriter, r *http.Request, setRequest 
 
 	req := r
 	// 确保 Transport 已注入上下文并复用同一 ReplyHeader map 作为握手响应头。
-	tr, reqWithTransport := s.ensureTransport(req)
+	tr, reqWithTransport := ws.ensureTransport(req)
 	if tr != nil && reqWithTransport != nil {
 		req = reqWithTransport
 		if setRequest != nil {
@@ -1664,8 +1671,8 @@ func (s *Server) upgradeHTTP(w http.ResponseWriter, r *http.Request, setRequest 
 	}
 	var responseHeader http.Header
 	if tr != nil {
-		if s.OnHandshake != nil {
-			if err := s.invokeOnHandshake(req, tr); err != nil {
+		if ws.OnHandshake != nil {
+			if err := ws.invokeOnHandshake(req, tr); err != nil {
 				if errors.Is(err, callbackcontrol.ErrTimeout) || errors.Is(err, context.DeadlineExceeded) {
 					writeHTTPString(w, http.StatusGatewayTimeout, "handshake callback timeout")
 				} else {
@@ -1683,11 +1690,11 @@ func (s *Server) upgradeHTTP(w http.ResponseWriter, r *http.Request, setRequest 
 	// 升级连接
 	wsConn, err = up.Upgrade(w, req, responseHeader)
 	if err != nil {
-		safeLogError(s.loggerOrDefault(), "upgrade websocket failed", "error", err)
+		safeLogError(ws.loggerOrDefault(), "upgrade websocket failed", "error", err)
 		return
 	}
 
-	cfg := s.configSnapshot()
+	cfg := ws.configSnapshot()
 	if cfg != nil && cfg.MaxMessageSize > 0 {
 		readLimit := cfg.MaxMessageSize
 		if cfg.MalformedFramePolicy == "default" || cfg.MalformedFramePolicy == "lenient" {
@@ -1698,22 +1705,22 @@ func (s *Server) upgradeHTTP(w http.ResponseWriter, r *http.Request, setRequest 
 	}
 
 	// 生成客户端标识，失败时关闭连接避免使用无效 ID 注册
-	clientID, err := s.nextClientID()
+	clientID, err := ws.nextClientID()
 	if err != nil {
-		safeLogError(s.loggerOrDefault(), "generate client id failed", "error", err)
+		safeLogError(ws.loggerOrDefault(), "generate client id failed", "error", err)
 		_ = wsConn.Close()
 		return
 	}
-	clientUUID, err := s.newClientUUID()
+	clientUUID, err := ws.newClientUUID()
 	if err != nil {
-		safeLogError(s.loggerOrDefault(), "generate client uuid failed", "error", err)
+		safeLogError(ws.loggerOrDefault(), "generate client uuid failed", "error", err)
 		_ = wsConn.Close()
 		return
 	}
 
 	// 初始化websocket客户端
-	client = NewWebSocketClient(clientID, clientUUID, req.URL.Path, CLIENT_TYPE_UNKONE, wsConn, s)
-	client.WSServer = s
+	client = NewWebSocketClient(clientID, clientUUID, req.URL.Path, CLIENT_TYPE_UNKONE, wsConn, ws)
+	client.WSServer = ws
 
 	// 解析入站 traceparent（缺失/非法/不支持版本静默忽略，不影响升级）；在暴露给 OnConnect/注册前写入。
 	client.setInboundTraceparent(req.Header.Get("Traceparent"))
@@ -1723,16 +1730,16 @@ func (s *Server) upgradeHTTP(w http.ResponseWriter, r *http.Request, setRequest 
 	client.setIdentityLocation(addr, realAddr, req.URL.Path)
 
 	// 触发连接事件（可配置超时，panic/错误路径会正确释放配额与在途计数）
-	if s.OnConnect != nil {
-		if err := s.invokeOnConnect(req, client); err != nil {
+	if ws.OnConnect != nil {
+		if err := ws.invokeOnConnect(req, client); err != nil {
 			args := []any{"error", err}
-			safeLogError(s.loggerOrDefault(), "on connect failed", appendClientTraceLogArgs(args, client)...)
+			safeLogError(ws.loggerOrDefault(), "on connect failed", appendClientTraceLogArgs(args, client)...)
 			_ = client.closeInternal(false)
 			return
 		}
 	}
 	// OnConnect 成功返回后再设置绝对认证截止时间，避免合法慢 OnConnect 侵蚀认证预算。
-	authDeadline := s.heartbeatNow().wall.Add(s.authTimeoutDuration())
+	authDeadline := ws.heartbeatNow().wall.Add(ws.authTimeoutDuration())
 	client.setAuthDeadline(authDeadline)
 	if client.isAuth() {
 		client.refreshReadDeadline(wsConn)
@@ -1741,7 +1748,7 @@ func (s *Server) upgradeHTTP(w http.ResponseWriter, r *http.Request, setRequest 
 	}
 
 	// 加锁检查并注册客户端；注册成功后消费配额，再在锁外启动读取协程。
-	if !s.tryRegisterClientCredential(client, reservation) {
+	if !ws.tryRegisterClientCredential(client, reservation) {
 		_ = client.closeInternal(false)
 		return
 	}
@@ -1761,77 +1768,77 @@ func closeUpgradeConnection(client *Client, wsConn *websocket.Conn) {
 }
 
 // tryRegisterClient 兼容入口：无显式预留凭证时自动复用兼容队列/直接注册。
-func (s *Server) tryRegisterClient(client *Client) bool {
-	return s.tryRegisterClientReserved(client, internalregistry.Reservation{}, false)
+func (ws *Server) tryRegisterClient(client *Client) bool {
+	return ws.tryRegisterClientReserved(client, internalregistry.Reservation{}, false)
 }
 
 // tryRegisterClientCredential 使用 Upgrade 预留凭证在 ServerMutex 事务内完成注册。
-func (s *Server) tryRegisterClientCredential(client *Client, res internalregistry.Reservation) bool {
-	return s.tryRegisterClientReserved(client, res, true)
+func (ws *Server) tryRegisterClientCredential(client *Client, res internalregistry.Reservation) bool {
+	return ws.tryRegisterClientReserved(client, res, true)
 }
 
 // tryRegisterClientReserved 在 ServerMutex 保护下完成状态/上限检查、registry 注册与 live Map 同步。
-func (s *Server) tryRegisterClientReserved(client *Client, res internalregistry.Reservation, hasReservation bool) bool {
-	lock := s.serverLock()
+func (ws *Server) tryRegisterClientReserved(client *Client, res internalregistry.Reservation, hasReservation bool) bool {
+	lock := ws.serverLock()
 	lock.Lock()
 	defer lock.Unlock()
-	state := s.stateValue()
-	if s.clients == nil || state == serverStateStopping || state == serverStateStopped {
+	state := ws.stateValue()
+	if ws.clients == nil || state == serverStateStopping || state == serverStateStopped {
 		return false
 	}
 	if client == nil || client.isClosedStatus(client.getStatus()) {
 		return false
 	}
-	cfg := s.configSnapshot()
-	reg := s.ensureRegistryLocked(cfg)
-	s.syncRegistryCapacityLocked(reg, cfg)
-	pending := s.pendingConnectionsLocked()
-	if cfg != nil && cfg.MaxConnections > 0 && s.clients.Len()+pending > cfg.MaxConnections {
+	cfg := ws.configSnapshot()
+	reg := ws.ensureRegistryLocked(cfg)
+	ws.syncRegistryCapacityLocked(reg, cfg)
+	pending := ws.pendingConnectionsLocked()
+	if cfg != nil && cfg.MaxConnections > 0 && ws.clients.Len()+pending > cfg.MaxConnections {
 		return false
 	}
 	legacyPopped := false
 	if !hasReservation {
-		if n := len(s.connReservations); n > 0 {
-			res = s.connReservations[n-1]
-			s.connReservations = s.connReservations[:n-1]
+		if n := len(ws.connReservations); n > 0 {
+			res = ws.connReservations[n-1]
+			ws.connReservations = ws.connReservations[:n-1]
 			hasReservation = true
 			legacyPopped = true
 		}
 	}
-	nowInfo := s.heartbeatNow()
+	nowInfo := ws.heartbeatNow()
 	var resPtr *internalregistry.Reservation
 	if hasReservation {
 		resPtr = &res
 	}
-	token, err := s.registerRegistryEntryLocked(client, resPtr, nowInfo)
+	token, err := ws.registerRegistryEntryLocked(client, resPtr, nowInfo)
 	if err != nil {
 		if legacyPopped {
-			s.connReservations = append(s.connReservations, res)
+			ws.connReservations = append(ws.connReservations, res)
 		}
 		return false
 	}
-	if !s.clients.Insert(client.ID, client) {
+	if !ws.clients.Insert(client.ID, client) {
 		_, _ = reg.CompareAndDelete(client.ID, clientOwnerTag(client))
 		if legacyPopped {
 			if newRes, reserveErr := reg.Reserve(); reserveErr == nil {
-				s.connReservations = append(s.connReservations, newRes)
+				ws.connReservations = append(ws.connReservations, newRes)
 			}
 		}
-		s.pendingConns = reg.Pending()
-		s.syncRegistryProjectionLocked(reg)
+		ws.pendingConns = reg.Pending()
+		ws.syncRegistryProjectionLocked(reg)
 		return false
 	}
 	// 注册成功后同步客户端 token 投影、心跳索引与 pending 计数（读取协程由 Upgrade 锁外启动）。
 	client.connState.SetRegistrationToken(token)
-	s.addClientToIndexLocked(client, token, nowInfo.wall, nowInfo.rel)
-	s.pendingConns = reg.Pending()
-	s.syncRegistryProjectionLocked(reg)
+	ws.addClientToIndexLocked(client, token, nowInfo.wall, nowInfo.rel)
+	ws.pendingConns = reg.Pending()
+	ws.syncRegistryProjectionLocked(reg)
 	return true
 }
 
-// SetData 设置Map中存储的数据
-func (s *Server) SetData(key any, value any) {
-	if s == nil || s.data == nil || key == nil {
+// SetData 设置Map中存储的数据。
+func (ws *Server) SetData(key any, value any) {
+	if ws == nil || ws.data == nil || key == nil {
 		return
 	}
 	strKey, ok := key.(string)
@@ -1839,12 +1846,12 @@ func (s *Server) SetData(key any, value any) {
 		return
 	}
 
-	s.data.Set(strKey, value)
+	ws.data.Set(strKey, value)
 }
 
-// GetData 获取Map中存储的数据
-func (s *Server) GetData(key any) any {
-	if s == nil || s.data == nil || key == nil {
+// GetData 获取Map中存储的数据。
+func (ws *Server) GetData(key any) any {
+	if ws == nil || ws.data == nil || key == nil {
 		return nil
 	}
 	strKey, ok := key.(string)
@@ -1852,7 +1859,7 @@ func (s *Server) GetData(key any) any {
 		return nil
 	}
 
-	data, _ := s.data.Get(strKey)
+	data, _ := ws.data.Get(strKey)
 	return data
 }
 
@@ -1878,7 +1885,7 @@ func (ws *Server) reportErrorWithGID(err error, gid uint64) {
 	safeLogError(ws.loggerOrDefault(), "server error", "error", err)
 }
 
-// Addr 返回实际监听地址
+// Addr 返回实际监听地址。
 func (ws *Server) Addr() string {
 	if ws == nil {
 		return ""
@@ -1888,7 +1895,7 @@ func (ws *Server) Addr() string {
 	return ws.addr
 }
 
-// Start 开始监听并启动心跳
+// Start 开始监听并启动心跳。
 func (ws *Server) Start(ctx context.Context) error {
 	if ws == nil {
 		return NewError(ErrorCategoryServer, ErrorCodeInvalidArgument, "server is nil", nil)
@@ -1998,7 +2005,7 @@ func (ws *Server) Start(ctx context.Context) error {
 	return nil
 }
 
-// Heartbeat 心跳监听
+// Heartbeat 心跳监听。
 func (ws *Server) Heartbeat() error {
 	if ws == nil {
 		return NewError(ErrorCategoryServer, ErrorCodeInvalidArgument, "server is nil", nil)
@@ -2007,7 +2014,7 @@ func (ws *Server) Heartbeat() error {
 	return nil
 }
 
-// heartbeat 心跳检测循环
+// heartbeat 心跳检测循环。
 func (ws *Server) heartbeat(ctx context.Context) {
 	if ctx == nil {
 		ctx = ws.BaseContex
@@ -2117,7 +2124,7 @@ func (ws *Server) cleanupClosedClients() {
 	}
 }
 
-// 停止运行
+// 停止运行。
 func waitGroupWithContext(ctx context.Context, wg *sync.WaitGroup) error {
 	if wg == nil {
 		return nil
@@ -2165,7 +2172,7 @@ func adaptiveStopClientConcurrency(procs int) int {
 	return concurrency
 }
 
-// snapshotClients 获取当前客户端快照
+// snapshotClients 获取当前客户端快照。
 func (ws *Server) snapshotClients() []*Client {
 	if ws.clients == nil {
 		return nil
@@ -3179,12 +3186,12 @@ func (ws *Server) Stop(ctx context.Context) error {
 	return resultErr
 }
 
-// GetClientWithId 根据客户端ID获取客户端
-func (ws *Server) GetClientWithId(clientId int64) *Client {
+// GetClientWithId 根据客户端ID获取客户端。
+func (ws *Server) GetClientWithId(clientID int64) *Client { //nolint:revive // 保持公开方法名 GetClientWithId 兼容
 	if ws == nil || ws.clients == nil {
 		return nil
 	}
-	if client, isHave := ws.clients.Get(clientId); isHave {
+	if client, isHave := ws.clients.Get(clientID); isHave {
 		return client
 	}
 
@@ -3193,19 +3200,19 @@ func (ws *Server) GetClientWithId(clientId int64) *Client {
 
 // LookupClient 根据客户端ID获取客户端；不存在时返回包装 ErrClientNotFound 的错误。
 // 旧 GetClientWithId 保持返回 nil 的兼容契约。
-func (ws *Server) LookupClient(clientId int64) (*Client, error) {
+func (ws *Server) LookupClient(clientID int64) (*Client, error) {
 	if ws == nil || ws.clients == nil {
 		return nil, NewError(ErrorCategoryClient, ErrorCodeNotFound, "client not found", ErrClientNotFound)
 	}
-	client, isHave := ws.clients.Get(clientId)
+	client, isHave := ws.clients.Get(clientID)
 	if !isHave || client == nil {
 		return nil, NewError(ErrorCategoryClient, ErrorCodeNotFound, "client not found", ErrClientNotFound)
 	}
 	return client, nil
 }
 
-// GetClientStatus 获取客户端状态
-func (ws *Server) GetClientStatus(clientId int64) string {
+// GetClientStatus 获取客户端状态。
+func (ws *Server) GetClientStatus(clientID int64) string {
 	if ws == nil || ws.clients == nil {
 		return "NO_CONN"
 	}
@@ -3215,7 +3222,7 @@ func (ws *Server) GetClientStatus(clientId int64) string {
 	// 最后需要将读锁释放掉
 	defer wedLock.RUnlock()
 
-	client, isHave := ws.clients.Get(clientId)
+	client, isHave := ws.clients.Get(clientID)
 	if !isHave || client == nil {
 		return "NO_CONN"
 	}
@@ -3235,7 +3242,7 @@ func (ws *Server) GetClientStatus(clientId int64) string {
 	}
 }
 
-// Kind 通信协议
+// Kind 通信协议。
 func (ws *Server) Kind() Kind {
 	return KindWebsocket
 }
@@ -3297,7 +3304,7 @@ func poolOptionsFromConfig(cfg *WSConfig, logger *slog.Logger) pool.Options {
 
 // finishInit 完成 ID 生成器、启动选项与配置快照初始化；任务池不在构造时创建，
 // 由 GetTask/SubmitTask/RunTask 在首次需要时基于最终配置快照惰性创建。
-func (ws *Server) finishInit(start ServerOption, serverID int64, poolOpts pool.Options) (*Server, error) {
+func (ws *Server) finishInit(start ServerOption, serverID int64, _ pool.Options) (*Server, error) {
 	work, err := ws.newSnowflake(serverID)
 	if err != nil {
 		// 雪花数生成是必须的
@@ -3343,7 +3350,7 @@ func (ws *Server) finishInit(start ServerOption, serverID int64, poolOpts pool.O
 	return ws, nil
 }
 
-// NewServer 创建服务（不启动监听，需调用 Start）
+// NewServer 创建服务（不启动监听，需调用 Start）。
 func NewServer(ctx context.Context, config *WSConfig, logger *slog.Logger, start ServerOption, connect OnConnectHandle) (*Server, error) {
 	if config == nil {
 		return nil, NewError(ErrorCategoryConfig, ConfigErrorCodeNil, "config is nil", ErrConfigInvalid)
@@ -3379,7 +3386,7 @@ func NewServer(ctx context.Context, config *WSConfig, logger *slog.Logger, start
 		serverMutex:     new(sync.RWMutex),          // 服务器读写锁
 		spaces:          NewMap[string, *Space](),   // 客户端空间
 		EnableHeartbeat: normalized.EnableHeartbeat, // 是否启用心跳
-		OnClosed: func(c *Client) error {
+		OnClosed: func(_ *Client) error {
 			return nil
 		}, // 关闭
 		stopCh:                 make(chan struct{}),
@@ -3389,7 +3396,7 @@ func NewServer(ctx context.Context, config *WSConfig, logger *slog.Logger, start
 		cfg:                    normalized,
 		MaxConcurrentOnConnect: normalized.MaxConcurrentOnConnect,
 	}
-	wss.OnAuth = func(c *Client, authData *[]byte) error {
+	wss.OnAuth = func(c *Client, _ *[]byte) error {
 		if c == nil {
 			return newClientErrorWithCause(CLIENT_ERROR_SEND_MESSAGE, "client is nil", ErrClientClosed)
 		}
@@ -3488,134 +3495,262 @@ func (ws *Server) GlobalQueuedBytes() int64 {
 
 // ServerStats 暴露服务器连接/队列/OnConnect 与 OnAuth 超时残留/关闭进度等轻量运行指标。
 type ServerStats struct {
-	State                               int32
-	Clients                             int
-	PendingConnections                  int
-	Spaces                              int
-	GlobalQueuedBytes                   int64
-	OnConnectActive                     int
-	OnConnectResidual                   int64
-	OnConnectTimeouts                   uint64
-	CallbackActive                      int
-	CallbackResidual                    int
-	CallbackTimeouts                    uint64
-	CallbackAcquired                    uint64
-	CallbackRejected                    uint64
-	AuthResidual                        int64
-	AuthTimeouts                        uint64
-	ClosingClients                      int
-	Stopping                            bool
-	HeartbeatScans                      uint64
-	HeartbeatTimeouts                   uint64
-	HeartbeatScanNanos                  int64
-	HeartbeatCloseDispatch              uint64
-	StopCloseDurationNanos              int64
-	StopDurationNanos                   int64
-	StopRemainingClients                int
-	BudgetAnomalies                     uint64
-	ForceSettledEntries                 uint64
-	StopAttempts                        uint64
-	StopLastErrorStage                  string
-	StopHeartbeatNanos                  int64
-	StopInFlightNanos                   int64
-	StopHTTPShutdownNanos               int64
-	StopWaitGroupNanos                  int64
-	StopReleaseTaskNanos                int64
-	StopClearSpacesNanos                int64
-	ClosingClientsRunning               int
-	ClosingClientsQueued                int
-	BudgetMode                          string
-	SharedFramesActive                  int
-	SharedFrameBytes                    int64
-	FrameBudgetReserves                 uint64
-	FrameBudgetReleases                 uint64
-	HeartbeatScanMode                   string
-	HeartbeatScanShards                 int
-	HeartbeatIndexTracked               int
-	HeartbeatIndexCompat                int
-	HeartbeatIndexBuckets               int
-	HeartbeatIndexDue                   uint64
-	HeartbeatIndexRearms                uint64
-	HeartbeatIndexRebuilds              uint64
-	HeartbeatIndexFallbacks             uint64
-	HeartbeatIndexStale                 uint64
-	HeartbeatShadowChecks               uint64
-	HeartbeatShadowMismatches           uint64
-	HeartbeatIndexBlocked               bool
-	HeartbeatShadowQualified            bool
-	StopNotifyMode                      string
-	StopNotifyWorkers                   int
-	StopNotifyQueueDepth                int
-	StopNotifyQueueFull                 uint64
-	StopNotifyDropped                   uint64
-	StopNotifyPanics                    uint64
-	StopCallbacksPending                int
-	StopCallbackWaitTimeout             uint64
-	SpaceBroadcastQueueDepth            int
-	SpaceBroadcastQueueBytes            int64
-	SpaceBroadcastActiveSpaces          int
-	SpaceBroadcastActiveTasks           int
-	SpaceBroadcastEnqueued              uint64
-	SpaceBroadcastRejected              uint64
-	SpaceBroadcastQueueFull             uint64
-	SpaceBroadcastCanceled              uint64
-	SpaceBroadcastCompleted             uint64
-	SpaceBroadcastFailed                uint64
-	SpaceBroadcastDeleted               uint64
-	SpaceBroadcastAuthActive            int
-	SpaceBroadcastAuthResidual          int
-	SpaceBroadcastAuthTimeouts          uint64
+	// State 服务器生命周期状态值。
+	State int32
+	// Clients 当前已注册客户端数。
+	Clients int
+	// PendingConnections 正在握手/升级中尚未注册的连接数。
+	PendingConnections int
+	// Spaces 当前已注册空间数。
+	Spaces int
+	// GlobalQueuedBytes 当前全局排队字节占用。
+	GlobalQueuedBytes int64
+	// OnConnectActive 正在执行的 OnConnect 回调数。
+	OnConnectActive int
+	// OnConnectResidual OnConnect 超时后仍未退出的残留回调数。
+	OnConnectResidual int64
+	// OnConnectTimeouts OnConnect 回调超时次数。
+	OnConnectTimeouts uint64
+	// CallbackActive 回调控制器当前活跃回调数。
+	CallbackActive int
+	// CallbackResidual 回调控制器超时后残留回调数。
+	CallbackResidual int
+	// CallbackTimeouts 回调控制器超时次数。
+	CallbackTimeouts uint64
+	// CallbackAcquired 回调控制器累计获取并发槽次数。
+	CallbackAcquired uint64
+	// CallbackRejected 回调控制器因并发满拒绝次数。
+	CallbackRejected uint64
+	// AuthResidual OnAuth 超时后仍残留的回调数。
+	AuthResidual int64
+	// AuthTimeouts OnAuth 回调超时次数。
+	AuthTimeouts uint64
+	// ClosingClients 正在关闭流程中的客户端数。
+	ClosingClients int
+	// Stopping 是否处于停止中。
+	Stopping bool
+	// HeartbeatScans 心跳扫描次数。
+	HeartbeatScans uint64
+	// HeartbeatTimeouts 心跳超时关闭次数。
+	HeartbeatTimeouts uint64
+	// HeartbeatScanNanos 心跳扫描总耗时（纳秒）。
+	HeartbeatScanNanos int64
+	// HeartbeatCloseDispatch 心跳超时派发关闭次数。
+	HeartbeatCloseDispatch uint64
+	// StopCloseDurationNanos Stop 关闭客户端阶段耗时（纳秒）。
+	StopCloseDurationNanos int64
+	// StopDurationNanos Stop 总耗时（纳秒）。
+	StopDurationNanos int64
+	// StopRemainingClients Stop 结束时仍未关闭的客户端数。
+	StopRemainingClients int
+	// BudgetAnomalies 预算计数异常次数。
+	BudgetAnomalies uint64
+	// ForceSettledEntries 强制结算的队列条目数。
+	ForceSettledEntries uint64
+	// StopAttempts Stop 尝试次数。
+	StopAttempts uint64
+	// StopLastErrorStage 最近失败 attempt 的阶段名。
+	StopLastErrorStage string
+	// StopHeartbeatNanos Stop 心跳阶段耗时（纳秒）。
+	StopHeartbeatNanos int64
+	// StopInFlightNanos Stop 等待在途请求阶段耗时（纳秒）。
+	StopInFlightNanos int64
+	// StopHTTPShutdownNanos Stop 关闭 HTTP 服务阶段耗时（纳秒）。
+	StopHTTPShutdownNanos int64
+	// StopWaitGroupNanos Stop 等待后台任务阶段耗时（纳秒）。
+	StopWaitGroupNanos int64
+	// StopReleaseTaskNanos Stop 释放任务池阶段耗时（纳秒）。
+	StopReleaseTaskNanos int64
+	// StopClearSpacesNanos Stop 清理空间阶段耗时（纳秒）。
+	StopClearSpacesNanos int64
+	// ClosingClientsRunning 正在执行关闭流程的客户端数。
+	ClosingClientsRunning int
+	// ClosingClientsQueued 排队等待关闭的客户端数。
+	ClosingClientsQueued int
+	// BudgetMode 全局预算计费模式（"logical" 或 "single_charge"）。
+	BudgetMode string
+	// SharedFramesActive 当前活跃的共享广播帧数。
+	SharedFramesActive int
+	// SharedFrameBytes 当前共享广播帧占用字节数。
+	SharedFrameBytes int64
+	// FrameBudgetReserves 共享帧预算预留次数。
+	FrameBudgetReserves uint64
+	// FrameBudgetReleases 共享帧预算释放次数。
+	FrameBudgetReleases uint64
+	// HeartbeatScanMode 生效的心跳扫描模式。
+	HeartbeatScanMode string
+	// HeartbeatScanShards 生效的心跳索引分片数。
+	HeartbeatScanShards int
+	// HeartbeatIndexTracked 心跳索引跟踪的客户端数。
+	HeartbeatIndexTracked int
+	// HeartbeatIndexCompat 兼容心跳表中的客户端数。
+	HeartbeatIndexCompat int
+	// HeartbeatIndexBuckets 心跳索引分桶数。
+	HeartbeatIndexBuckets int
+	// HeartbeatIndexDue 心跳索引到期扫描次数。
+	HeartbeatIndexDue uint64
+	// HeartbeatIndexRearms 心跳索引重新挂载次数。
+	HeartbeatIndexRearms uint64
+	// HeartbeatIndexRebuilds 心跳索引重建次数。
+	HeartbeatIndexRebuilds uint64
+	// HeartbeatIndexFallbacks 心跳索引回退全量扫描次数。
+	HeartbeatIndexFallbacks uint64
+	// HeartbeatIndexStale 心跳索引过期条目数。
+	HeartbeatIndexStale uint64
+	// HeartbeatShadowChecks 心跳 shadow 模式比对次数。
+	HeartbeatShadowChecks uint64
+	// HeartbeatShadowMismatches 心跳 shadow 模式不一致次数。
+	HeartbeatShadowMismatches uint64
+	// HeartbeatIndexBlocked 心跳索引是否被阻塞/降级。
+	HeartbeatIndexBlocked bool
+	// HeartbeatShadowQualified shadow 模式是否满足晋升条件。
+	HeartbeatShadowQualified bool
+	// StopNotifyMode 停止通知模式（sync/async）。
+	StopNotifyMode string
+	// StopNotifyWorkers 停止通知 worker 数。
+	StopNotifyWorkers int
+	// StopNotifyQueueDepth 异步终端通知队列当前深度。
+	StopNotifyQueueDepth int
+	// StopNotifyQueueFull 终端通知队列满次数。
+	StopNotifyQueueFull uint64
+	// StopNotifyDropped 终端通知丢弃次数。
+	StopNotifyDropped uint64
+	// StopNotifyPanics 停止通知回调 panic 次数。
+	StopNotifyPanics uint64
+	// StopCallbacksPending 异步停止通知已占用的终端槽数。
+	StopCallbacksPending int
+	// StopCallbackWaitTimeout 等待终端回调超时次数。
+	StopCallbackWaitTimeout uint64
+	// SpaceBroadcastQueueDepth 异步空间广播活动任务数（队列深度）。
+	SpaceBroadcastQueueDepth int
+	// SpaceBroadcastQueueBytes 异步空间广播活动任务占用字节数。
+	SpaceBroadcastQueueBytes int64
+	// SpaceBroadcastActiveSpaces 异步空间广播活动空间 coordinator 数。
+	SpaceBroadcastActiveSpaces int
+	// SpaceBroadcastActiveTasks 异步空间广播活动任务数。
+	SpaceBroadcastActiveTasks int
+	// SpaceBroadcastEnqueued 异步空间广播累计入队任务数。
+	SpaceBroadcastEnqueued uint64
+	// SpaceBroadcastRejected 异步空间广播累计拒绝任务数。
+	SpaceBroadcastRejected uint64
+	// SpaceBroadcastQueueFull 异步空间广播因队列满拒绝次数。
+	SpaceBroadcastQueueFull uint64
+	// SpaceBroadcastCanceled 异步空间广播取消任务数。
+	SpaceBroadcastCanceled uint64
+	// SpaceBroadcastCompleted 异步空间广播完成任务数。
+	SpaceBroadcastCompleted uint64
+	// SpaceBroadcastFailed 异步空间广播失败任务数。
+	SpaceBroadcastFailed uint64
+	// SpaceBroadcastDeleted 异步空间广播因空间删除结束任务数。
+	SpaceBroadcastDeleted uint64
+	// SpaceBroadcastAuthActive 异步广播认证执行器活跃槽位数。
+	SpaceBroadcastAuthActive int
+	// SpaceBroadcastAuthResidual 异步广播超时后残留认证回调数。
+	SpaceBroadcastAuthResidual int
+	// SpaceBroadcastAuthTimeouts 异步广播认证回调超时次数。
+	SpaceBroadcastAuthTimeouts uint64
+	// SpaceBroadcastAuthCapacityExhausted 异步广播认证槽位耗尽次数。
 	SpaceBroadcastAuthCapacityExhausted uint64
-	SpaceBroadcastAuthRejected          uint64
-	SpaceBroadcastQueueWaitNanos        uint64
-	SpaceBroadcastQueueWaitMaxNanos     int64
-	SpaceBroadcastSnapshotNanos         uint64
-	SpaceBroadcastSnapshotMaxNanos      int64
-	SpaceBroadcastFanoutNanos           uint64
-	SpaceBroadcastFanoutMaxNanos        int64
-	SpaceBroadcastWorkerQueueDepth      int
-	SpaceBroadcastBatches               uint64
-	SpaceBroadcastWorkerDrains          uint64
-	SpaceBroadcastWorkerDrainedJobs     uint64
-	SpaceBroadcastBatchSize             int
-	SpaceBroadcastSyncCalls             uint64
-	SpaceBroadcastSyncNanos             uint64
-	SpaceBroadcastSyncMaxNanos          int64
-	SpaceBroadcastSyncSnapshotNanos     uint64
-	SpaceBroadcastSyncSnapshotMaxNanos  int64
-	SpaceBroadcastSyncFanoutNanos       uint64
-	SpaceBroadcastSyncFanoutMaxNanos    int64
-	SpaceManagerMode                    string
-	SpaceManagerShadowChecks            uint64
-	SpaceManagerShadowMismatches        uint64
-	WriterPoolMode                      string
-	WriterPoolEnabled                   bool
-	WriterPoolWorkers                   int
-	WriterPoolBusyWorkers               int
-	WriterPoolPendingClients            int
-	WriterPoolActiveClients             int
-	WriterPoolOverflowWorkers           int
-	WriterPoolWakes                     uint64
-	WriterPoolCoalescedWakes            uint64
-	WriterPoolWrites                    uint64
-	WriterPoolWriteNanos                uint64
-	WriterPoolWriteMaxNanos             int64
-	WriterPoolWriteP50Nanos             int64
-	WriterPoolWriteP95Nanos             int64
-	WriterPoolWriteP99Nanos             int64
-	WriterPoolWaitNanos                 uint64
-	WriterPoolWaitMaxNanos              int64
-	WriterPoolWaitP50Nanos              int64
-	WriterPoolWaitP95Nanos              int64
-	WriterPoolWaitP99Nanos              int64
-	WriterPoolWriteErrors               uint64
-	WriterPoolWriteCloseErrors          uint64
-	WriterPoolWriteTimeouts             uint64
-	WriterPoolPanics                    uint64
-	WriterPoolDrainTimeouts             uint64
-	WriterPoolForceClosed               uint64
-	WriterPoolBatchRequeues             uint64
-	WriterPoolSlowWriters               uint64
+	// SpaceBroadcastAuthRejected 异步广播认证拒绝次数。
+	SpaceBroadcastAuthRejected uint64
+	// SpaceBroadcastQueueWaitNanos 异步广播任务队列等待总耗时（纳秒）。
+	SpaceBroadcastQueueWaitNanos uint64
+	// SpaceBroadcastQueueWaitMaxNanos 异步广播任务队列等待最大耗时（纳秒）。
+	SpaceBroadcastQueueWaitMaxNanos int64
+	// SpaceBroadcastSnapshotNanos 异步广播收件人快照总耗时（纳秒）。
+	SpaceBroadcastSnapshotNanos uint64
+	// SpaceBroadcastSnapshotMaxNanos 异步广播收件人快照最大耗时（纳秒）。
+	SpaceBroadcastSnapshotMaxNanos int64
+	// SpaceBroadcastFanoutNanos 异步广播分发总耗时（纳秒）。
+	SpaceBroadcastFanoutNanos uint64
+	// SpaceBroadcastFanoutMaxNanos 异步广播分发最大耗时（纳秒）。
+	SpaceBroadcastFanoutMaxNanos int64
+	// SpaceBroadcastWorkerQueueDepth 异步广播 worker 本地队列深度。
+	SpaceBroadcastWorkerQueueDepth int
+	// SpaceBroadcastBatches 异步广播累计处理批次数。
+	SpaceBroadcastBatches uint64
+	// SpaceBroadcastWorkerDrains 异步广播 worker 排空次数。
+	SpaceBroadcastWorkerDrains uint64
+	// SpaceBroadcastWorkerDrainedJobs 异步广播 worker 排空处理任务数。
+	SpaceBroadcastWorkerDrainedJobs uint64
+	// SpaceBroadcastBatchSize 异步广播 worker 批量大小。
+	SpaceBroadcastBatchSize int
+	// SpaceBroadcastSyncCalls 同步空间广播调用次数。
+	SpaceBroadcastSyncCalls uint64
+	// SpaceBroadcastSyncNanos 同步空间广播总耗时（纳秒）。
+	SpaceBroadcastSyncNanos uint64
+	// SpaceBroadcastSyncMaxNanos 同步空间广播最大耗时（纳秒）。
+	SpaceBroadcastSyncMaxNanos int64
+	// SpaceBroadcastSyncSnapshotNanos 同步空间广播快照总耗时（纳秒）。
+	SpaceBroadcastSyncSnapshotNanos uint64
+	// SpaceBroadcastSyncSnapshotMaxNanos 同步空间广播快照最大耗时（纳秒）。
+	SpaceBroadcastSyncSnapshotMaxNanos int64
+	// SpaceBroadcastSyncFanoutNanos 同步空间广播分发总耗时（纳秒）。
+	SpaceBroadcastSyncFanoutNanos uint64
+	// SpaceBroadcastSyncFanoutMaxNanos 同步空间广播分发最大耗时（纳秒）。
+	SpaceBroadcastSyncFanoutMaxNanos int64
+	// SpaceManagerMode 空间管理器模式字符串。
+	SpaceManagerMode string
+	// SpaceManagerShadowChecks 空间管理器 shadow 模式比对次数。
+	SpaceManagerShadowChecks uint64
+	// SpaceManagerShadowMismatches 空间管理器 shadow 模式不一致次数。
+	SpaceManagerShadowMismatches uint64
+	// WriterPoolMode writer 池运行模式（"pool" 或空）。
+	WriterPoolMode string
+	// WriterPoolEnabled 是否启用 writer 池。
+	WriterPoolEnabled bool
+	// WriterPoolWorkers writer 池固定 worker 数。
+	WriterPoolWorkers int
+	// WriterPoolBusyWorkers 当前忙碌的 worker 数。
+	WriterPoolBusyWorkers int
+	// WriterPoolPendingClients 等待写入的客户端数。
+	WriterPoolPendingClients int
+	// WriterPoolActiveClients 正在被 worker 处理的客户端数。
+	WriterPoolActiveClients int
+	// WriterPoolOverflowWorkers 当前溢出 worker 数。
+	WriterPoolOverflowWorkers int
+	// WriterPoolWakes worker 唤醒总次数。
+	WriterPoolWakes uint64
+	// WriterPoolCoalescedWakes 被合并的唤醒次数。
+	WriterPoolCoalescedWakes uint64
+	// WriterPoolWrites 写入总次数。
+	WriterPoolWrites uint64
+	// WriterPoolWriteNanos 写入总耗时（纳秒）。
+	WriterPoolWriteNanos uint64
+	// WriterPoolWriteMaxNanos 单次写入最大耗时（纳秒）。
+	WriterPoolWriteMaxNanos int64
+	// WriterPoolWriteP50Nanos 写入耗时 P50（纳秒）。
+	WriterPoolWriteP50Nanos int64
+	// WriterPoolWriteP95Nanos 写入耗时 P95（纳秒）。
+	WriterPoolWriteP95Nanos int64
+	// WriterPoolWriteP99Nanos 写入耗时 P99（纳秒）。
+	WriterPoolWriteP99Nanos int64
+	// WriterPoolWaitNanos 等待调度总耗时（纳秒）。
+	WriterPoolWaitNanos uint64
+	// WriterPoolWaitMaxNanos 单次等待调度最大耗时（纳秒）。
+	WriterPoolWaitMaxNanos int64
+	// WriterPoolWaitP50Nanos 等待调度耗时 P50（纳秒）。
+	WriterPoolWaitP50Nanos int64
+	// WriterPoolWaitP95Nanos 等待调度耗时 P95（纳秒）。
+	WriterPoolWaitP95Nanos int64
+	// WriterPoolWaitP99Nanos 等待调度耗时 P99（纳秒）。
+	WriterPoolWaitP99Nanos int64
+	// WriterPoolWriteErrors writer 池写入错误数。
+	WriterPoolWriteErrors uint64
+	// WriterPoolWriteCloseErrors 写入时连接关闭错误数。
+	WriterPoolWriteCloseErrors uint64
+	// WriterPoolWriteTimeouts writer 池写超时次数。
+	WriterPoolWriteTimeouts uint64
+	// WriterPoolPanics writer 池捕获 panic 次数。
+	WriterPoolPanics uint64
+	// WriterPoolDrainTimeouts 排空超时次数。
+	WriterPoolDrainTimeouts uint64
+	// WriterPoolForceClosed 强制关闭的连接数。
+	WriterPoolForceClosed uint64
+	// WriterPoolBatchRequeues 批次重新入队次数。
+	WriterPoolBatchRequeues uint64
+	// WriterPoolSlowWriters 慢写客户端数。
+	WriterPoolSlowWriters uint64
 }
 
 // Stats 返回服务器运行指标快照；nil 安全。
@@ -3780,7 +3915,7 @@ func (ws *Server) Stats() ServerStats {
 	return stats
 }
 
-// GetSpace 获取客户端加入的空间
+// GetSpace 获取客户端加入的空间。
 func (ws *Server) GetSpace(spaceName string) *Space {
 	if ws == nil {
 		return nil
@@ -3816,8 +3951,8 @@ func (ws *Server) LookupSpace(spaceName string) (*Space, error) {
 	return space, nil
 }
 
-// GetAllSpaceName 获取所有客户端名称
-func (ws *Server) GetAllSpaceName(spaceName string) []string {
+// GetAllSpaceName 获取所有客户端名称。
+func (ws *Server) GetAllSpaceName(_ string) []string {
 	names := make([]string, 0)
 	if ws == nil {
 		return names
@@ -3828,7 +3963,7 @@ func (ws *Server) GetAllSpaceName(spaceName string) []string {
 		ws.spacesMu.RUnlock()
 		return names
 	}
-	spaces.Range(func(spaceName string, space *Space) bool {
+	spaces.Range(func(spaceName string, _ *Space) bool {
 		names = append(names, spaceName)
 		return true
 	})
@@ -3837,8 +3972,8 @@ func (ws *Server) GetAllSpaceName(spaceName string) []string {
 	return names
 }
 
-// GetSpaceClientsId 获取所有加入空间的客户端ID
-func (ws *Server) GetSpaceClientsId(spaceName string) []int64 {
+// GetSpaceClientsId 获取所有加入空间的客户端ID。
+func (ws *Server) GetSpaceClientsId(spaceName string) []int64 { //nolint:revive // 保持公开方法名 GetSpaceClientsId 兼容
 	if ws == nil {
 		return make([]int64, 0)
 	}
@@ -3993,7 +4128,7 @@ func (ws *Server) DeleteSpace(spaceName string) error {
 	return nil
 }
 
-// ExitSpace 退出空间
+// ExitSpace 退出空间。
 func (ws *Server) ExitSpace(spaceName string, id int64) error {
 	adapter, err := ws.exitSpace(spaceName, id)
 	if err == nil && adapter != nil {

@@ -146,7 +146,7 @@ func TestServerAuthTimeoutIntegration(t *testing.T) {
 	connectedCh := make(chan *ws.Client, 1)
 	closedCh := make(chan int64, 4)
 	srv, err := ws.NewServer(context.Background(), conf, testLogger(), func(s *ws.Server) {
-		s.OnAuth = func(c *ws.Client, data *[]byte) error {
+		s.OnAuth = func(c *ws.Client, _ *[]byte) error {
 			c.SetAuth(true)
 			return nil
 		}
@@ -207,7 +207,7 @@ func TestServerSlowConsumerIsolationIntegration(t *testing.T) {
 	errorCh := make(chan ws.EventError, 8)
 	closedCh := make(chan int64, 4)
 	srv, err := ws.NewServer(context.Background(), conf, testLogger(), func(s *ws.Server) {
-		s.OnAuth = func(c *ws.Client, data *[]byte) error {
+		s.OnAuth = func(c *ws.Client, _ *[]byte) error {
 			c.SetAuth(true)
 			authCh <- c
 			return nil

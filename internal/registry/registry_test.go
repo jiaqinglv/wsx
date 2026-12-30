@@ -8,11 +8,11 @@ import (
 	"testing"
 )
 
-func mustNew(t *testing.T, max int) *Registry {
+func mustNew(t *testing.T, maxEntries int) *Registry {
 	t.Helper()
-	r, err := New(max)
+	r, err := New(maxEntries)
 	if err != nil {
-		t.Fatalf("New(%d) error = %v", max, err)
+		t.Fatalf("New(%d) error = %v", maxEntries, err)
 	}
 	return r
 }

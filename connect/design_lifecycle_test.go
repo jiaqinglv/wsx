@@ -56,7 +56,7 @@ func TestDesignDialContextAndDialerInjection(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
 		defer cancel()
 		dialer := &websocket.Dialer{
-			NetDialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			NetDialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 				<-ctx.Done()
 				return nil, ctx.Err()
 			},
@@ -714,7 +714,7 @@ func TestDesignServerCloseHelpersAndLogger(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	s := &WebSocketClientServer{}
-	if waitErr, _ := s.closeTrackedClients(ctx); !errors.Is(waitErr, context.Canceled) {
+	if _, waitErr := s.closeTrackedClients(ctx); !errors.Is(waitErr, context.Canceled) {
 		t.Fatalf("closeTrackedClients canceled = %v", waitErr)
 	}
 

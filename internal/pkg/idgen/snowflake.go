@@ -65,6 +65,7 @@ func NewSnowflake(opts SnowflakeOptions) (*Snowflake, error) {
 	return newSnowflakeWithClock(opts, func() int64 { return time.Now().UnixMilli() })
 }
 
+// newSnowflakeWithClock 以指定毫秒时钟创建并校验 Snowflake 生成器。
 func newSnowflakeWithClock(opts SnowflakeOptions, nowMillis func() int64) (*Snowflake, error) {
 	if opts.Node < 0 || opts.Node > nodeMax {
 		return nil, errors.New("snowflake: node must be in [0, 1023]")

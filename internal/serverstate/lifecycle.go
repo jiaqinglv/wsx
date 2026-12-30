@@ -75,6 +75,7 @@ func (l *Lifecycle) BindState(st *int32) *Lifecycle {
 	return l
 }
 
+// loadState 读取绑定或内部原子状态值。
 func (l *Lifecycle) loadState() int32 {
 	if p := l.bound.Load(); p != nil {
 		return atomic.LoadInt32(p)
@@ -82,11 +83,12 @@ func (l *Lifecycle) loadState() int32 {
 	return l.state.Load()
 }
 
-func (l *Lifecycle) casState(old, new int32) bool {
+// casState 对绑定或内部原子状态执行 CAS。
+func (l *Lifecycle) casState(old, newState int32) bool {
 	if p := l.bound.Load(); p != nil {
-		return atomic.CompareAndSwapInt32(p, old, new)
+		return atomic.CompareAndSwapInt32(p, old, newState)
 	}
-	return l.state.CompareAndSwap(old, new)
+	return l.state.CompareAndSwap(old, newState)
 }
 
 // Load 原子读取当前 State。

@@ -1,3 +1,4 @@
+// Command space 演示空间加入、广播与成员管理。
 package main
 
 import (
@@ -18,12 +19,14 @@ const chatMessageType ws.ClientMessageType = 100
 
 var exitFunc = os.Exit
 
+// spaceHandlers 实现空间示例的回调处理。
 type spaceHandlers struct {
 	logger   *slog.Logger
 	room     *ws.Space
 	roomName string // 创建时快照，避免并发读写空间名称
 }
 
+// onAuth 接受认证请求。
 func (h *spaceHandlers) onAuth(c *ws.Client, authData *[]byte) error {
 	if authData == nil {
 		return errors.New("empty auth data")
@@ -46,6 +49,7 @@ func (h *spaceHandlers) onAuth(c *ws.Client, authData *[]byte) error {
 	return nil
 }
 
+// onBinary 处理二进制消息。
 func (h *spaceHandlers) onBinary(messageType uint32, client *ws.Client, message *[]byte) error {
 	if messageType != uint32(chatMessageType) || message == nil {
 		return nil
@@ -60,21 +64,25 @@ func (h *spaceHandlers) onBinary(messageType uint32, client *ws.Client, message 
 	return nil
 }
 
+// onText 处理文本事件消息。
 func (h *spaceHandlers) onText(client *ws.Client, eventName string, _ *[]byte) error {
 	h.logger.Info("收到文本消息", "event_name", eventName, "client_id", client.ID)
 	return nil
 }
 
+// onClosed 记录客户端关闭。
 func (h *spaceHandlers) onClosed(c *ws.Client) error {
 	h.logger.Info("客户端断开连接", "client_id", c.ID)
 	return nil
 }
 
+// onConnect 记录新连接。
 func (h *spaceHandlers) onConnect(_ *http.Request, c *ws.Client) error {
 	h.logger.Info("新客户端连接", "client_id", c.ID, "remote_addr", c.RemoteAddr)
 	return nil
 }
 
+// spaceDeps 汇总空间示例的可注入依赖。
 type spaceDeps struct {
 	newSpace    func() (*ws.Space, error)
 	newServer   func(context.Context, *ws.WSConfig, *slog.Logger, ws.ServerOption, ws.OnConnectHandle) (*ws.Server, error)
@@ -82,6 +90,7 @@ type spaceDeps struct {
 	stopTimeout time.Duration
 }
 
+// defaultSpaceDeps 返回默认依赖集合。
 func defaultSpaceDeps() spaceDeps {
 	return spaceDeps{
 		newSpace: func() (*ws.Space, error) {
@@ -97,6 +106,7 @@ func defaultSpaceDeps() spaceDeps {
 	}
 }
 
+// main 启动空间示例。
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
@@ -105,10 +115,12 @@ func main() {
 	}
 }
 
+// run 按默认依赖运行示例。
 func run(ctx context.Context, args []string) int {
 	return runWithDeps(ctx, args, defaultSpaceDeps())
 }
 
+// runWithDeps 以指定依赖运行示例。
 func runWithDeps(ctx context.Context, args []string, deps spaceDeps) int {
 	fs := flag.NewFlagSet("space", flag.ContinueOnError)
 	addr := fs.String("addr", "127.0.0.1:8081", "监听地址")

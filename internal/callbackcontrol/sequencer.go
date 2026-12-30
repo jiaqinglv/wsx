@@ -21,6 +21,7 @@ type Sequencer struct {
 	inline seqNode
 }
 
+// seqNode 是入站回调顺序链中的节点，通过 ready channel 串行唤醒后继。
 type seqNode struct {
 	ready chan struct{}
 	prev  *seqNode
@@ -66,6 +67,7 @@ func (s *Sequencer) DoWithGID(ctx context.Context, timeout time.Duration, fn fun
 	return s.do(ctx, timeout, fn, nil)
 }
 
+// do 在顺序链中排队并在前序完成后执行回调。
 func (s *Sequencer) do(ctx context.Context, timeout time.Duration, fnGID func(uint64), fn func()) error {
 	if s == nil || s.ctrl == nil || s.ctrl.gate == nil {
 		return ErrClosed
@@ -125,6 +127,7 @@ func (s *Sequencer) do(ctx context.Context, timeout time.Duration, fnGID func(ui
 	return s.ctrl.doImpl(ctx, s.closedCh, timeout, nil, fn, releaseHook{seq: s, node: node})
 }
 
+// isClosed 报告 Sequencer 是否已关闭。
 func (s *Sequencer) isClosed() bool {
 	s.mu.Lock()
 	closed := s.closed
@@ -132,6 +135,7 @@ func (s *Sequencer) isClosed() bool {
 	return closed || s.ctrl.gate.IsClosed()
 }
 
+// stopped 报告 Sequencer 是否已停止接纳新节点。
 func (s *Sequencer) stopped() bool {
 	s.mu.Lock()
 	closed := s.closed
@@ -139,6 +143,7 @@ func (s *Sequencer) stopped() bool {
 	return closed || s.ctrl.gate.IsClosed()
 }
 
+// enqueue 在当前顺序链尾追加节点并返回新节点。
 func (s *Sequencer) enqueue() (*seqNode, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -161,6 +166,7 @@ func (s *Sequencer) enqueue() (*seqNode, error) {
 	return n, nil
 }
 
+// releaseNode 释放节点并唤醒后继节点。
 func (s *Sequencer) releaseNode(n *seqNode) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

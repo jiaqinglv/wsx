@@ -29,7 +29,7 @@ func TestCoverageWalkSpaceMembers(t *testing.T) {
 		t.Fatalf("WalkSpaceMembers full = %d,%v seen=%v", version, ok, seen)
 	}
 	called := 0
-	version, ok = m.WalkSpaceMembers("s", func(id int64, token uint64) bool {
+	version, ok = m.WalkSpaceMembers("s", func(_ int64, _ uint64) bool {
 		called++
 		return false
 	})

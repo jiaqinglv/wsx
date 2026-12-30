@@ -39,9 +39,9 @@ func TestRateLimitWindowOpenBoundaries(t *testing.T) {
 		t.Fatal("past-window timestamps should open")
 	}
 	// int64 差值溢出场景不得误判为窗口内。
-	max := int64(^uint64(0) >> 1)
-	min := -max - 1
-	if !rateLimitWindowOpen(max, min, time.Second) {
+	maxVal := int64(^uint64(0) >> 1)
+	minVal := -maxVal - 1
+	if !rateLimitWindowOpen(maxVal, minVal, time.Second) {
 		t.Fatal("int64 range diff should open window without overflow")
 	}
 }

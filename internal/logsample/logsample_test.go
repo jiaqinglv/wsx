@@ -89,8 +89,8 @@ func (c *steppedClock) Set(t time.Time) {
 }
 
 func TestDefaultsAndNormalization(t *testing.T) {
-	cap := &captureHandler{}
-	h := New(cap, Config{}).(*handler)
+	capture := &captureHandler{}
+	h := New(capture, Config{}).(*handler)
 	if h.cfg.first != defaultFirst {
 		t.Fatalf("first = %d, want %d", h.cfg.first, defaultFirst)
 	}
@@ -111,7 +111,7 @@ func TestDefaultsAndNormalization(t *testing.T) {
 	}
 
 	fake := clock.NewFake(time.Unix(10, 0))
-	h2 := New(cap, Config{
+	h2 := New(capture, Config{
 		First:      -3,
 		Thereafter: -2,
 		Period:     -5 * time.Second,
@@ -127,7 +127,7 @@ func TestDefaultsAndNormalization(t *testing.T) {
 	}
 
 	hook := func(slog.Record) bool { return true }
-	h3 := New(cap, Config{
+	h3 := New(capture, Config{
 		First:      2,
 		Thereafter: 3,
 		Period:     5 * time.Second,
@@ -143,22 +143,22 @@ func TestDefaultsAndNormalization(t *testing.T) {
 		t.Fatal("alwaysKeep hook not preserved")
 	}
 
-	h4 := New(cap, Config{First: 2, Thereafter: math.MaxInt}).(*handler)
+	h4 := New(capture, Config{First: 2, Thereafter: math.MaxInt}).(*handler)
 	if h4.cfg.thereafter != math.MaxInt-2 {
 		t.Fatalf("overflow clamp thereafter = %d, want %d", h4.cfg.thereafter, math.MaxInt-2)
 	}
-	h5 := New(cap, Config{First: math.MaxInt, Thereafter: 5}).(*handler)
+	h5 := New(capture, Config{First: math.MaxInt, Thereafter: 5}).(*handler)
 	if h5.cfg.thereafter != 0 {
 		t.Fatalf("saturated first thereafter = %d, want 0", h5.cfg.thereafter)
 	}
 }
 
 func TestLevelFilteringAndErrorsAlwaysKept(t *testing.T) {
-	cap := &captureHandler{enabled: func(level slog.Level) bool {
+	capture := &captureHandler{enabled: func(level slog.Level) bool {
 		return level >= slog.LevelInfo
 	}}
 	fake := clock.NewFake(time.Unix(100, 0))
-	h := New(cap, Config{First: 1, Thereafter: 0, Period: time.Second, Clock: fake})
+	h := New(capture, Config{First: 1, Thereafter: 0, Period: time.Second, Clock: fake})
 	ctx := context.Background()
 
 	if h.Enabled(ctx, slog.LevelDebug) {
@@ -170,8 +170,8 @@ func TestLevelFilteringAndErrorsAlwaysKept(t *testing.T) {
 	if err := h.Handle(ctx, rec(slog.LevelDebug, "debug")); err != nil {
 		t.Fatalf("Handle(debug) error = %v", err)
 	}
-	if cap.count() != 0 {
-		t.Fatalf("disabled record forwarded, count = %d", cap.count())
+	if capture.count() != 0 {
+		t.Fatalf("disabled record forwarded, count = %d", capture.count())
 	}
 	if got := len(h.(*handler).state.entries); got != 0 {
 		t.Fatalf("disabled record created sampling state, entries = %d", got)
@@ -182,8 +182,8 @@ func TestLevelFilteringAndErrorsAlwaysKept(t *testing.T) {
 			t.Fatalf("Handle(error) error = %v", err)
 		}
 	}
-	if cap.count() != 5 {
-		t.Fatalf("errors forwarded = %d, want 5", cap.count())
+	if capture.count() != 5 {
+		t.Fatalf("errors forwarded = %d, want 5", capture.count())
 	}
 	if got := len(h.(*handler).state.entries); got != 0 {
 		t.Fatalf("errors created sampling state, entries = %d", got)
@@ -191,8 +191,8 @@ func TestLevelFilteringAndErrorsAlwaysKept(t *testing.T) {
 	if err := h.Handle(ctx, rec(slog.LevelError+1, "crit")); err != nil {
 		t.Fatalf("Handle(crit) error = %v", err)
 	}
-	if cap.count() != 6 {
-		t.Fatalf("crit forwarded count = %d, want 6", cap.count())
+	if capture.count() != 6 {
+		t.Fatalf("crit forwarded count = %d, want 6", capture.count())
 	}
 
 	for i := 0; i < 3; i++ {
@@ -200,16 +200,16 @@ func TestLevelFilteringAndErrorsAlwaysKept(t *testing.T) {
 			t.Fatalf("Handle(info) error = %v", err)
 		}
 	}
-	if cap.count() != 7 {
-		t.Fatalf("sampled count = %d, want 7", cap.count())
+	if capture.count() != 7 {
+		t.Fatalf("sampled count = %d, want 7", capture.count())
 	}
 }
 
 func TestFirstThereafterAndWindowReset(t *testing.T) {
-	cap := &captureHandler{}
+	capture := &captureHandler{}
 	start := time.Unix(1000, 0)
 	fake := clock.NewFake(start)
-	h := New(cap, Config{First: 2, Thereafter: 3, Period: 10 * time.Second, Clock: fake})
+	h := New(capture, Config{First: 2, Thereafter: 3, Period: 10 * time.Second, Clock: fake})
 	ctx := context.Background()
 
 	for i := 0; i < 10; i++ {
@@ -217,8 +217,8 @@ func TestFirstThereafterAndWindowReset(t *testing.T) {
 			t.Fatalf("Handle error = %v", err)
 		}
 	}
-	if cap.count() != 5 {
-		t.Fatalf("first window forwarded = %d, want 5", cap.count())
+	if capture.count() != 5 {
+		t.Fatalf("first window forwarded = %d, want 5", capture.count())
 	}
 
 	if err := h.Handle(ctx, rec(slog.LevelInfo, "other")); err != nil {
@@ -229,27 +229,27 @@ func TestFirstThereafterAndWindowReset(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if cap.count() != 11 {
-		t.Fatalf("distinct keys forwarded = %d, want 11", cap.count())
+	if capture.count() != 11 {
+		t.Fatalf("distinct keys forwarded = %d, want 11", capture.count())
 	}
 
 	fake.Advance(9 * time.Second)
 	if err := h.Handle(ctx, rec(slog.LevelInfo, "noisy")); err != nil {
 		t.Fatal(err)
 	}
-	if cap.count() != 11 {
-		t.Fatalf("record before window boundary forwarded, count = %d", cap.count())
+	if capture.count() != 11 {
+		t.Fatalf("record before window boundary forwarded, count = %d", capture.count())
 	}
 
 	fake.Advance(time.Second)
-	cap.reset()
+	capture.reset()
 	for i := 0; i < 10; i++ {
 		if err := h.Handle(ctx, rec(slog.LevelInfo, "noisy")); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if cap.count() != 5 {
-		t.Fatalf("reset window forwarded = %d, want 5", cap.count())
+	if capture.count() != 5 {
+		t.Fatalf("reset window forwarded = %d, want 5", capture.count())
 	}
 	st := h.(*handler).state.entries[recordKey{level: slog.LevelInfo, message: "noisy"}]
 	if !st.windowStart.Equal(fake.Now()) || st.count != 5 {
@@ -258,7 +258,7 @@ func TestFirstThereafterAndWindowReset(t *testing.T) {
 }
 
 func TestAlwaysKeepHook(t *testing.T) {
-	cap := &captureHandler{}
+	capture := &captureHandler{}
 	fake := clock.NewFake(time.Unix(200, 0))
 	hook := func(r slog.Record) bool {
 		if r.Message == "close" {
@@ -274,7 +274,7 @@ func TestAlwaysKeepHook(t *testing.T) {
 		})
 		return keep
 	}
-	h := New(cap, Config{
+	h := New(capture, Config{
 		First:      1,
 		Thereafter: 0,
 		Period:     10 * time.Second,
@@ -297,8 +297,8 @@ func TestAlwaysKeepHook(t *testing.T) {
 	if err := h.Handle(ctx, rec(slog.LevelInfo, "terminal event", slog.Bool("terminal", true))); err != nil {
 		t.Fatal(err)
 	}
-	if cap.count() != 5 {
-		t.Fatalf("forwarded = %d, want 5", cap.count())
+	if capture.count() != 5 {
+		t.Fatalf("forwarded = %d, want 5", capture.count())
 	}
 	entries := h.(*handler).state.entries
 	if len(entries) != 1 {
@@ -356,8 +356,8 @@ func TestNilNextFallsBackToDefault(t *testing.T) {
 	old := slog.Default()
 	defer slog.SetDefault(old)
 
-	cap := &captureHandler{}
-	slog.SetDefault(slog.New(cap))
+	capture := &captureHandler{}
+	slog.SetDefault(slog.New(capture))
 	fake := clock.NewFake(time.Unix(300, 0))
 	h := New(nil, Config{First: 1, Thereafter: 0, Period: time.Second, Clock: fake})
 	ctx := context.Background()
@@ -373,15 +373,15 @@ func TestNilNextFallsBackToDefault(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if cap.count() != 2 {
-		t.Fatalf("fallback forwarded = %d, want 2", cap.count())
+	if capture.count() != 2 {
+		t.Fatalf("fallback forwarded = %d, want 2", capture.count())
 	}
 	derived := h.WithAttrs([]slog.Attr{slog.String("a", "b")}).WithGroup("g")
 	if err := derived.Handle(ctx, rec(slog.LevelError, "derived")); err != nil {
 		t.Fatal(err)
 	}
-	if len(cap.attrs) != 1 || len(cap.groups) != 1 {
-		t.Fatalf("fallback WithAttrs/WithGroup not delegated: attrs=%d groups=%d", len(cap.attrs), len(cap.groups))
+	if len(capture.attrs) != 1 || len(capture.groups) != 1 {
+		t.Fatalf("fallback WithAttrs/WithGroup not delegated: attrs=%d groups=%d", len(capture.attrs), len(capture.groups))
 	}
 }
 
@@ -389,9 +389,9 @@ func TestWithAttrsAndWithGroup(t *testing.T) {
 	ctx := context.Background()
 
 	t.Run("state sharing", func(t *testing.T) {
-		cap := &captureHandler{}
+		capture := &captureHandler{}
 		fake := clock.NewFake(time.Unix(400, 0))
-		h := New(cap, Config{First: 1, Thereafter: 0, Period: time.Second, Clock: fake})
+		h := New(capture, Config{First: 1, Thereafter: 0, Period: time.Second, Clock: fake})
 		derived := h.WithAttrs([]slog.Attr{slog.String("k", "v")})
 		grouped := h.WithGroup("grp")
 
@@ -406,14 +406,14 @@ func TestWithAttrsAndWithGroup(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if cap.count() != 1 {
-			t.Fatalf("shared quota forwarded = %d, want 1", cap.count())
+		if capture.count() != 1 {
+			t.Fatalf("shared quota forwarded = %d, want 1", capture.count())
 		}
-		if len(cap.attrs) != 1 || cap.attrs[0].Key != "k" {
-			t.Fatalf("attrs not delegated: %+v", cap.attrs)
+		if len(capture.attrs) != 1 || capture.attrs[0].Key != "k" {
+			t.Fatalf("attrs not delegated: %+v", capture.attrs)
 		}
-		if len(cap.groups) != 1 || cap.groups[0] != "grp" {
-			t.Fatalf("groups not delegated: %+v", cap.groups)
+		if len(capture.groups) != 1 || capture.groups[0] != "grp" {
+			t.Fatalf("groups not delegated: %+v", capture.groups)
 		}
 	})
 
@@ -489,9 +489,9 @@ func TestWithAttrsAndWithGroup(t *testing.T) {
 
 func TestClockRollbackZeroAndNegative(t *testing.T) {
 	ctx := context.Background()
-	cap := &captureHandler{}
+	capture := &captureHandler{}
 	sc := &steppedClock{}
-	h := New(cap, Config{First: 1, Thereafter: 0, Period: 10 * time.Second, Clock: sc})
+	h := New(capture, Config{First: 1, Thereafter: 0, Period: 10 * time.Second, Clock: sc})
 
 	if err := h.Handle(ctx, rec(slog.LevelInfo, "k")); err != nil {
 		t.Fatal(err)
@@ -499,16 +499,16 @@ func TestClockRollbackZeroAndNegative(t *testing.T) {
 	if err := h.Handle(ctx, rec(slog.LevelInfo, "k")); err != nil {
 		t.Fatal(err)
 	}
-	if cap.count() != 1 {
-		t.Fatalf("zero-time count = %d, want 1", cap.count())
+	if capture.count() != 1 {
+		t.Fatalf("zero-time count = %d, want 1", capture.count())
 	}
 
 	sc.Set(time.Time{}.Add(-time.Second))
 	if err := h.Handle(ctx, rec(slog.LevelInfo, "k")); err != nil {
 		t.Fatal(err)
 	}
-	if cap.count() != 2 {
-		t.Fatalf("rollback count = %d, want 2", cap.count())
+	if capture.count() != 2 {
+		t.Fatalf("rollback count = %d, want 2", capture.count())
 	}
 	st := h.(*handler).state.entries[recordKey{level: slog.LevelInfo, message: "k"}]
 	if !st.windowStart.Equal(sc.Now()) {
@@ -522,25 +522,25 @@ func TestClockRollbackZeroAndNegative(t *testing.T) {
 	if err := h.Handle(ctx, rec(slog.LevelInfo, "neg")); err != nil {
 		t.Fatal(err)
 	}
-	if cap.count() != 3 {
-		t.Fatalf("negative time count = %d, want 3", cap.count())
+	if capture.count() != 3 {
+		t.Fatalf("negative time count = %d, want 3", capture.count())
 	}
 	sc.Set(time.Unix(-90, 0))
 	if err := h.Handle(ctx, rec(slog.LevelInfo, "neg")); err != nil {
 		t.Fatal(err)
 	}
-	if cap.count() != 4 {
-		t.Fatalf("negative time reset count = %d, want 4", cap.count())
+	if capture.count() != 4 {
+		t.Fatalf("negative time reset count = %d, want 4", capture.count())
 	}
 }
 
 func TestOutOfOrderTimestampJitterDoesNotResetQuota(t *testing.T) {
 	ctx := context.Background()
-	cap := &captureHandler{}
+	capture := &captureHandler{}
 	sc := &steppedClock{}
 	base := time.Unix(1000, 0)
 	sc.Set(base)
-	h := New(cap, Config{First: 2, Thereafter: 1, Period: time.Hour, Clock: sc})
+	h := New(capture, Config{First: 2, Thereafter: 1, Period: time.Hour, Clock: sc})
 	key := recordKey{level: slog.LevelInfo, message: "noise"}
 
 	for i := 0; i < 3; i++ {
@@ -548,8 +548,8 @@ func TestOutOfOrderTimestampJitterDoesNotResetQuota(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if cap.count() != 3 {
-		t.Fatalf("initial count = %d, want 3", cap.count())
+	if capture.count() != 3 {
+		t.Fatalf("initial count = %d, want 3", capture.count())
 	}
 
 	// A concurrent caller can observe a timestamp sampled just before a newer
@@ -561,8 +561,8 @@ func TestOutOfOrderTimestampJitterDoesNotResetQuota(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if cap.count() != 3 {
-		t.Fatalf("jitter reopened quota: count = %d, want 3", cap.count())
+	if capture.count() != 3 {
+		t.Fatalf("jitter reopened quota: count = %d, want 3", capture.count())
 	}
 	st := h.(*handler).state.entries[key]
 	if !st.windowStart.Equal(base) {
@@ -577,8 +577,8 @@ func TestOutOfOrderTimestampJitterDoesNotResetQuota(t *testing.T) {
 	if err := h.Handle(ctx, rec(slog.LevelInfo, "noise")); err != nil {
 		t.Fatal(err)
 	}
-	if cap.count() != 4 {
-		t.Fatalf("genuine rollback count = %d, want 4", cap.count())
+	if capture.count() != 4 {
+		t.Fatalf("genuine rollback count = %d, want 4", capture.count())
 	}
 }
 
@@ -586,10 +586,10 @@ func TestMapCleanupAndBounds(t *testing.T) {
 	ctx := context.Background()
 
 	t.Run("oldest eviction", func(t *testing.T) {
-		cap := &captureHandler{}
+		capture := &captureHandler{}
 		start := time.Unix(700, 0)
 		fake := clock.NewFake(start)
-		h := New(cap, Config{
+		h := New(capture, Config{
 			First:   1,
 			Period:  10 * time.Second,
 			Clock:   fake,
@@ -638,9 +638,9 @@ func TestMapCleanupAndBounds(t *testing.T) {
 	})
 
 	t.Run("expired sweep before eviction", func(t *testing.T) {
-		cap := &captureHandler{}
+		capture := &captureHandler{}
 		fake := clock.NewFake(time.Unix(800, 0))
-		h := New(cap, Config{First: 1, Period: 10 * time.Second, Clock: fake, MaxKeys: 2}).(*handler)
+		h := New(capture, Config{First: 1, Period: 10 * time.Second, Clock: fake, MaxKeys: 2}).(*handler)
 
 		if err := h.Handle(ctx, rec(slog.LevelInfo, "A")); err != nil {
 			t.Fatal(err)
@@ -665,9 +665,9 @@ func TestMapCleanupAndBounds(t *testing.T) {
 	})
 
 	t.Run("all expired", func(t *testing.T) {
-		cap := &captureHandler{}
+		capture := &captureHandler{}
 		fake := clock.NewFake(time.Unix(900, 0))
-		h := New(cap, Config{First: 1, Period: 10 * time.Second, Clock: fake, MaxKeys: 1}).(*handler)
+		h := New(capture, Config{First: 1, Period: 10 * time.Second, Clock: fake, MaxKeys: 1}).(*handler)
 
 		if err := h.Handle(ctx, rec(slog.LevelInfo, "A")); err != nil {
 			t.Fatal(err)
@@ -698,9 +698,9 @@ func TestMapCleanupAndBounds(t *testing.T) {
 
 func TestHandleErrorAndDropSemantics(t *testing.T) {
 	sentinel := errors.New("next failed")
-	cap := &captureHandler{err: sentinel}
+	capture := &captureHandler{err: sentinel}
 	fake := clock.NewFake(time.Unix(1100, 0))
-	h := New(cap, Config{First: 1, Thereafter: 0, Period: time.Second, Clock: fake})
+	h := New(capture, Config{First: 1, Thereafter: 0, Period: time.Second, Clock: fake})
 	ctx := context.Background()
 
 	if err := h.Handle(ctx, rec(slog.LevelInfo, "ok")); !errors.Is(err, sentinel) {
@@ -712,15 +712,15 @@ func TestHandleErrorAndDropSemantics(t *testing.T) {
 	if err := h.Handle(ctx, rec(slog.LevelError, "err")); !errors.Is(err, sentinel) {
 		t.Fatalf("error-level error = %v, want sentinel", err)
 	}
-	if cap.count() != 2 {
-		t.Fatalf("next calls = %d, want 2", cap.count())
+	if capture.count() != 2 {
+		t.Fatalf("next calls = %d, want 2", capture.count())
 	}
 }
 
 func TestConcurrentHandleAndDerivation(t *testing.T) {
-	cap := &captureHandler{}
+	capture := &captureHandler{}
 	fake := clock.NewFake(time.Unix(1200, 0))
-	base := New(cap, Config{
+	base := New(capture, Config{
 		First:      2,
 		Thereafter: 1,
 		Period:     5 * time.Millisecond,
@@ -764,7 +764,7 @@ func TestConcurrentHandleAndDerivation(t *testing.T) {
 	}()
 	wg.Wait()
 
-	if base.(*handler).next != cap {
+	if base.(*handler).next != capture {
 		t.Fatal("unexpected wrapped handler")
 	}
 	if got := len(base.(*handler).state.entries); got > 16 {
@@ -773,8 +773,8 @@ func TestConcurrentHandleAndDerivation(t *testing.T) {
 }
 
 func TestNewLoggerDisabledReturnsOriginal(t *testing.T) {
-	cap := &captureHandler{}
-	next := slog.New(cap)
+	capture := &captureHandler{}
+	next := slog.New(capture)
 	if got := NewLogger(next, Config{Enabled: false, First: 1, Period: time.Second}); got != next {
 		t.Fatal("disabled NewLogger must return the original logger pointer")
 	}
@@ -784,9 +784,9 @@ func TestNewLoggerDisabledReturnsOriginal(t *testing.T) {
 }
 
 func TestNewLoggerEnabledSamplingAndKeep(t *testing.T) {
-	cap := &captureHandler{}
+	capture := &captureHandler{}
 	fake := clock.NewFake(time.Unix(1300, 0))
-	next := slog.New(cap)
+	next := slog.New(capture)
 	lg := NewLogger(next, Config{
 		Enabled:    true,
 		First:      1,
@@ -817,8 +817,8 @@ func TestNewLoggerEnabledSamplingAndKeep(t *testing.T) {
 	// 1 noisy sampled + 3 errors + 3 keep + 3 keep-after-other + 3 critical +
 	// 1 false-keep + 1 string-keep + 1 other-attr + 1 keep-derived = 17.
 	// Derived "noisy" shares the same level+message key and is dropped.
-	if cap.count() != 17 {
-		t.Fatalf("forwarded = %d, want 17", cap.count())
+	if capture.count() != 17 {
+		t.Fatalf("forwarded = %d, want 17", capture.count())
 	}
 	entries := lg.Handler().(*handler).state.entries
 	if len(entries) == 0 {
@@ -833,8 +833,8 @@ func TestNewLoggerEnabledNilNextUsesDefault(t *testing.T) {
 	old := slog.Default()
 	defer slog.SetDefault(old)
 
-	cap := &captureHandler{}
-	slog.SetDefault(slog.New(cap))
+	capture := &captureHandler{}
+	slog.SetDefault(slog.New(capture))
 	fake := clock.NewFake(time.Unix(1400, 0))
 	lg := NewLogger(nil, Config{Enabled: true, First: 1, Period: time.Second, Clock: fake})
 	if lg == nil {
@@ -845,15 +845,15 @@ func TestNewLoggerEnabledNilNextUsesDefault(t *testing.T) {
 	}
 	lg.Error("err")
 	lg.Info("keep", KeepAttr())
-	if cap.count() != 3 {
-		t.Fatalf("default fallback forwarded = %d, want 3", cap.count())
+	if capture.count() != 3 {
+		t.Fatalf("default fallback forwarded = %d, want 3", capture.count())
 	}
 }
 
 func TestNewLoggerConcurrentAndKeep(t *testing.T) {
-	cap := &captureHandler{}
+	capture := &captureHandler{}
 	fake := clock.NewFake(time.Unix(1500, 0))
-	lg := NewLogger(slog.New(cap), Config{
+	lg := NewLogger(slog.New(capture), Config{
 		Enabled:    true,
 		First:      2,
 		Thereafter: 1,
@@ -892,8 +892,8 @@ func TestNewLoggerConcurrentAndKeep(t *testing.T) {
 
 	// Every worker emits 100 errors, 100 reserved-keep records and 100
 	// AlwaysKeep records, all of which must be forwarded.
-	if cap.count() < workers*300 {
-		t.Fatalf("critical records dropped: forwarded = %d, want >= %d", cap.count(), workers*300)
+	if capture.count() < workers*300 {
+		t.Fatalf("critical records dropped: forwarded = %d, want >= %d", capture.count(), workers*300)
 	}
 	h, ok := lg.Handler().(*handler)
 	if !ok {

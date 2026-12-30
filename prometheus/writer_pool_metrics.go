@@ -46,6 +46,7 @@ var writerPoolMetrics = []metric{
 	{name: "ws_server_space_manager_shadow_mismatches_total", help: "Total space manager shadow mismatches.", kind: counter, value: uint64Value(func(s ws.ServerStats) uint64 { return s.SpaceManagerShadowMismatches })},
 }
 
+// appendWriterPoolMetrics 将 WriterPool 指标以 Prometheus 文本格式追加到 buf。
 func appendWriterPoolMetrics(buf *bytes.Buffer, stats ws.ServerStats) {
 	for _, m := range writerPoolMetrics {
 		buf.WriteString("# HELP ")

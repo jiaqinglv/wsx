@@ -39,9 +39,12 @@ var (
 // TraceContext 是解析后的 W3C traceparent v00 上下文。
 // Flags 按规范视为不透明字节，保留任意值供调用方解释。
 type TraceContext struct {
-	TraceID  [16]byte
+	// TraceID 16 字节 trace-id。
+	TraceID [16]byte
+	// ParentID 8 字节 parent-id。
 	ParentID [8]byte
-	Flags    byte
+	// Flags 追踪标志字节（按规范不透明保留）。
+	Flags byte
 }
 
 // Parse 严格解析并校验 W3C traceparent v00 头。

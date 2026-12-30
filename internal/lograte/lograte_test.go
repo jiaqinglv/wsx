@@ -104,25 +104,25 @@ func TestAllowWindowBoundariesAndSaturation(t *testing.T) {
 	}
 
 	// int64 subtraction overflow must not look like an elapsed window.
-	max := int64(^uint64(0) >> 1)
-	min := -max - 1
-	last.Store(min)
-	if !AllowWindow(&last, time.Unix(0, max), window) {
+	maxVal := int64(^uint64(0) >> 1)
+	minVal := -maxVal - 1
+	last.Store(minVal)
+	if !AllowWindow(&last, time.Unix(0, maxVal), window) {
 		t.Fatal("int64 range difference should open window without overflow")
 	}
-	if got := last.Load(); got != max {
-		t.Fatalf("saturated last = %d, want %d", got, max)
+	if got := last.Load(); got != maxVal {
+		t.Fatalf("saturated last = %d, want %d", got, maxVal)
 	}
 	// At the maximum representable timestamp no positive window can elapse.
-	if AllowWindow(&last, time.Unix(0, max), window) {
+	if AllowWindow(&last, time.Unix(0, maxVal), window) {
 		t.Fatal("same saturated timestamp should stay suppressed")
 	}
 	// A rollback from saturated state reopens.
-	if !AllowWindow(&last, time.Unix(0, min), window) {
+	if !AllowWindow(&last, time.Unix(0, minVal), window) {
 		t.Fatal("rollback from saturated timestamp should open")
 	}
-	if got := last.Load(); got != min {
-		t.Fatalf("last after saturated rollback = %d, want %d", got, min)
+	if got := last.Load(); got != minVal {
+		t.Fatalf("last after saturated rollback = %d, want %d", got, minVal)
 	}
 }
 

@@ -317,7 +317,7 @@ func TestPhase1Router(t *testing.T) {
 			defer wg.Done()
 			for j := 0; j < 100; j++ {
 				key := uint32((worker*100 + j) % 16)
-				r.Use(key, func(c *Client, message *[]byte) error { return nil })
+				r.Use(key, func(_ *Client, _ *[]byte) error { return nil })
 				_ = r.Emit(key, nil, nil)
 			}
 		}(i)

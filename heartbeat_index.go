@@ -154,8 +154,10 @@ const (
 	minHeartbeatCalibInterval = internalheartbeat.MinCalibInterval
 )
 
+// heartbeatFingerprint 是心跳配置指纹的包内别名。
 type heartbeatFingerprint = internalheartbeat.Fingerprint
 
+// heartbeatRuntimeConfig 是归一化后的心跳运行配置快照。
 type heartbeatRuntimeConfig struct {
 	mode        string
 	fp          heartbeatFingerprint
@@ -207,6 +209,7 @@ func (c heartbeatRuntimeConfig) authTimeoutDuration() time.Duration {
 // 共享精确心跳谓词
 // ---------------------------------------------------------------------------
 
+// heartbeatEvalResult 是单个客户端心跳评估结果。
 type heartbeatEvalResult struct {
 	status      ClientStatus
 	isAuth      bool
@@ -344,6 +347,7 @@ func safeAddInt64(a, b int64) (int64, bool) { return internalheartbeat.SafeAddIn
 // 分桶时间轮索引结构
 // ---------------------------------------------------------------------------
 
+// heartbeatEntryKind 标识心跳索引条目处于兼容表还是分桶索引。
 type heartbeatEntryKind uint8
 
 const (
@@ -352,6 +356,7 @@ const (
 	heartbeatEntryAuth
 )
 
+// heartbeatEntry 是心跳索引中的单个客户端条目。
 type heartbeatEntry struct {
 	id          int64
 	token       uint64
@@ -364,6 +369,7 @@ type heartbeatEntry struct {
 	next        *heartbeatEntry
 }
 
+// heartbeatBucket 是时间轮索引的到期分桶链表。
 type heartbeatBucket struct {
 	key       int64
 	head      *heartbeatEntry
@@ -372,6 +378,7 @@ type heartbeatBucket struct {
 	heapIndex int
 }
 
+// heartbeatBucketHeap 是按到期时间排序的分桶最小堆。
 type heartbeatBucketHeap []*heartbeatBucket
 
 // 返回桶堆元素数量（实现 heap.Interface）。
@@ -405,6 +412,7 @@ func (h *heartbeatBucketHeap) Pop() any {
 	return b
 }
 
+// heartbeatShard 是心跳索引的单个分片。
 type heartbeatShard struct {
 	mu       sync.Mutex
 	entries  map[int64]*heartbeatEntry
@@ -414,6 +422,7 @@ type heartbeatShard struct {
 	bucketsN int64
 }
 
+// heartbeatIndex 是由分片锁保护的时间轮心跳索引。
 type heartbeatIndex struct {
 	shards     []*heartbeatShard
 	shardCount int
@@ -423,6 +432,7 @@ type heartbeatIndex struct {
 	buckets    atomic.Int64
 }
 
+// heartbeatCompatEntry 是 legacy/兼容心跳表中的条目。
 type heartbeatCompatEntry struct {
 	client *Client
 	token  uint64
@@ -465,7 +475,7 @@ func (idx *heartbeatIndex) shardIndex(id int64) int {
 }
 
 // 根据客户端认证状态返回索引条目类别（心跳/认证）。
-func heartbeatEntryKindFor(c *Client, isAuth bool) heartbeatEntryKind {
+func heartbeatEntryKindFor(_ *Client, isAuth bool) heartbeatEntryKind {
 	if !isAuth {
 		return heartbeatEntryAuth
 	}
@@ -893,7 +903,7 @@ func (idx *heartbeatIndex) gatherDueEntriesReadOnly(shard *heartbeatShard, cutof
 }
 
 // putEntryIfOwned 在 ServerMutex + heartbeatIndexMu 读锁下校验 owner/token 后重新插入索引条目。
-func (s *Server) putEntryIfOwned(entry *heartbeatEntry, expected *Client, checkAuthEpoch bool, nowInfo heartbeatNowInfo, countRearm bool) bool {
+func (s *Server) putEntryIfOwned(entry *heartbeatEntry, expected *Client, checkAuthEpoch bool, _ heartbeatNowInfo, countRearm bool) bool {
 	if s == nil || entry == nil || expected == nil {
 		return false
 	}
@@ -961,6 +971,7 @@ func (s *Server) putEntryIfOwned(entry *heartbeatEntry, expected *Client, checkA
 	return true
 }
 
+// shadowObsWindowState 是心跳 shadow 观测窗口的状态容器。
 type shadowObsWindowState struct {
 	started          bool
 	paused           bool
@@ -970,6 +981,7 @@ type shadowObsWindowState struct {
 	baseShadowChecks uint64
 }
 
+// heartbeatRearmRequest 是心跳重新挂载索引的请求参数。
 type heartbeatRearmRequest struct {
 	client *Client
 	epoch  uint64
@@ -1100,6 +1112,7 @@ func (s *Server) rearmClientAfterAuthChangeLocked(c *Client, epoch uint64) {
 	s.heartbeatIndexRearms.Add(1)
 }
 
+// legacyScanResult 是全量心跳扫描得到的关闭/清理目标集合。
 type legacyScanResult struct {
 	closeTargets   []heartbeatTarget
 	cleanupTargets []heartbeatTarget
@@ -1675,6 +1688,7 @@ func (s *Server) runHeartbeatScan(cfg *WSConfig) {
 	}
 }
 
+// compatSnapshot 是兼容心跳表的只读条目快照。
 type compatSnapshot struct {
 	id     int64
 	client *Client

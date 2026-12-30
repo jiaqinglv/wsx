@@ -109,6 +109,7 @@ type poolDeps struct {
 	submit  func(*ants.Pool, func()) error
 }
 
+// defaultPoolDeps 返回使用 ants 默认实现的依赖集合。
 func defaultPoolDeps() poolDeps {
 	return poolDeps{
 		newAnts: ants.NewPool,
@@ -138,6 +139,7 @@ type admitWaiter struct {
 	next  *admitWaiter
 }
 
+// newAdmitWaiter 创建并初始化准入等待者。
 func newAdmitWaiter() *admitWaiter {
 	return &admitWaiter{ch: make(chan struct{})}
 }
@@ -150,6 +152,7 @@ type retryWaiter struct {
 	next  *retryWaiter
 }
 
+// newRetryWaiter 创建并初始化过载重试等待者。
 func newRetryWaiter() *retryWaiter {
 	return &retryWaiter{ch: make(chan struct{})}
 }
@@ -162,12 +165,14 @@ type taskWrapper struct {
 	fn   func()
 }
 
+// newTaskWrapper 创建并绑定复用任务包装器的执行函数。
 func newTaskWrapper(p *Pool) *taskWrapper {
 	w := &taskWrapper{p: p}
 	w.fn = w.run
 	return w
 }
 
+// run 执行包装任务并在结束时归还槽位与包装器。
 func (w *taskWrapper) run() {
 	task := w.task
 	w.task = nil
@@ -177,13 +182,14 @@ func (w *taskWrapper) run() {
 	// 日志 panic 由 logPanic 独立恢复，不影响已完成的释放。
 	defer func() {
 		if r := recover(); r != nil {
-			logPanic(p.logger, context.Background(), "worker pool panic recovered", r, debug.Stack())
+			logPanic(context.Background(), p.logger, "worker pool panic recovered", r, debug.Stack())
 		}
 	}()
 	defer w.finish()
 	task()
 }
 
+// finish 归还任务槽位并把包装器放回对象池。
 func (w *taskWrapper) finish() {
 	w.p.releaseSlot()
 	w.p.putTaskWrapper(w)
@@ -203,6 +209,7 @@ type taskGuard struct {
 	active atomic.Bool
 }
 
+// activeFor 报告令牌是否属于指定池且任务仍活跃。
 func (g *taskGuard) activeFor(p *Pool) bool {
 	return g != nil && g.pool == p && g.id != 0 && g.active.Load()
 }
@@ -235,7 +242,8 @@ func (c *guardedContext) Value(key any) any {
 	return c.Context.Value(key)
 }
 
-func logPanic(logger *slog.Logger, ctx context.Context, msg string, r any, stack []byte) {
+// logPanic 记录恢复的 panic 与堆栈并隔离 logger panic。
+func logPanic(ctx context.Context, logger *slog.Logger, msg string, r any, stack []byte) {
 	defer func() { _ = recover() }()
 	logger.ErrorContext(ctx, msg, slog.Any("panic", r), slog.String("stack", string(stack)))
 }
@@ -259,6 +267,7 @@ func contextError(ctx context.Context, done <-chan struct{}) error {
 
 // Stats 是池的瞬时与累计指标快照。
 type Stats struct {
+	// Cap 池容量上限；无界时为 -1。
 	Cap            int    `json:"cap"`
 	Active         int    `json:"active"`          // 已获得准入名额（含执行与重试中）的任务数
 	Waiting        int    `json:"waiting"`         // 等待准入名额的调用方数量
@@ -366,6 +375,7 @@ func New(opts Options) (*Pool, error) {
 	return newWithDeps(opts, defaultPoolDeps())
 }
 
+// newWithDeps 按选项与依赖创建 Pool 并初始化准入等待队列。
 func newWithDeps(opts Options, deps poolDeps) (*Pool, error) {
 	size := opts.Size
 	switch {
@@ -386,7 +396,7 @@ func newWithDeps(opts Options, deps poolDeps) (*Pool, error) {
 		// 准入成功后阻塞在不可取消的 ants.Submit。
 		ants.WithNonblocking(true),
 		ants.WithPanicHandler(func(v any) {
-			logPanic(logger, context.Background(), "worker pool panic recovered", v, debug.Stack())
+			logPanic(context.Background(), logger, "worker pool panic recovered", v, debug.Stack())
 		}),
 	}
 	if opts.Expiry > 0 {
@@ -447,6 +457,7 @@ func (p *Pool) SubmitGuarded(ctx context.Context, task func(context.Context)) er
 	}, p.opts.Nonblocking)
 }
 
+// newTaskGuard 为池创建唯一令牌的守卫对象。
 func (p *Pool) newTaskGuard() *taskGuard {
 	return &taskGuard{pool: p, id: p.taskGuardSeq.Add(1)}
 }
@@ -493,6 +504,7 @@ func (p *Pool) RunGuarded(ctx context.Context, task func(context.Context) error)
 	}
 }
 
+// submit 获取准入后提交任务到 ants 池。
 func (p *Pool) submit(ctx context.Context, task func(), nonblocking bool) error {
 	if err := p.acquire(ctx, nonblocking); err != nil {
 		return err
@@ -564,10 +576,12 @@ func (p *Pool) submit(ctx context.Context, task func(), nonblocking bool) error 
 	}
 }
 
+// generation 返回当前状态通知代次。
 func (p *Pool) generation() uint64 {
 	return p.notifyGen.Load()
 }
 
+// getTaskWrapper 从对象池获取可复用任务包装器。
 func (p *Pool) getTaskWrapper() *taskWrapper {
 	if v := p.taskWrappers.Get(); v != nil {
 		return v.(*taskWrapper)
@@ -575,6 +589,7 @@ func (p *Pool) getTaskWrapper() *taskWrapper {
 	return newTaskWrapper(p)
 }
 
+// putTaskWrapper 清空任务引用后归还包装器对象池。
 func (p *Pool) putTaskWrapper(w *taskWrapper) {
 	w.task = nil
 	p.taskWrappers.Put(w)
@@ -603,6 +618,7 @@ func updateMaxUint64(dst *atomic.Uint64, v uint64) {
 	}
 }
 
+// recordAdmitWait 在开启扩展指标时记录准入等待终态与耗时。
 func (p *Pool) recordAdmitWait(start time.Time, outcome waitOutcome) {
 	elapsed := p.clk.Since(start)
 	if elapsed < 0 {
@@ -622,6 +638,7 @@ func (p *Pool) recordAdmitWait(start time.Time, outcome waitOutcome) {
 	}
 }
 
+// recordRetryWait 在开启扩展指标时记录重试等待终态与耗时。
 func (p *Pool) recordRetryWait(start time.Time, outcome waitOutcome) {
 	elapsed := p.clk.Since(start)
 	if elapsed < 0 {
@@ -801,6 +818,7 @@ func (p *Pool) dequeueRetryLocked(w *retryWaiter) {
 	p.signalStateLocked()
 }
 
+// acquire 在容量/阻塞策略下获取准入名额，必要时排队等待。
 func (p *Pool) acquire(ctx context.Context, nonblocking bool) (retErr error) {
 	done := ctx.Done()
 	p.lock()
@@ -959,6 +977,7 @@ func (p *Pool) removeAdmitLocked(w *admitWaiter) {
 	p.signalStateLocked()
 }
 
+// dispatchAdmissionLocked 在锁内按容量唤醒排队等待者。
 func (p *Pool) dispatchAdmissionLocked() bool {
 	woken := false
 	for !p.closed && p.admitHead != nil && (p.pool.Cap() < 0 || p.active < p.pool.Cap()) {
@@ -973,6 +992,7 @@ func (p *Pool) dispatchAdmissionLocked() bool {
 	return woken
 }
 
+// wakeRetryOneLocked 在锁内唤醒一个过载重试等待者。
 func (p *Pool) wakeRetryOneLocked() bool {
 	if p.retryHead == nil {
 		return false
@@ -985,6 +1005,7 @@ func (p *Pool) wakeRetryOneLocked() bool {
 	return true
 }
 
+// activeDecreasedLocked 在锁内处理活跃数下降后的重试/准入唤醒。
 func (p *Pool) activeDecreasedLocked() bool {
 	p.notifyGen.Add(1)
 	woken := p.dispatchAdmissionLocked()
@@ -999,6 +1020,7 @@ func (p *Pool) activeDecreasedLocked() bool {
 	return woken
 }
 
+// releaseSlot 在锁内归还一个活跃槽位并触发后续唤醒。
 func (p *Pool) releaseSlot() {
 	p.lock()
 	p.active--
@@ -1017,6 +1039,7 @@ func (p *Pool) broadcastStateLocked() {
 	p.signalStateLocked()
 }
 
+// signalStateLocked 在锁内通知状态观察者（关闭并重建通知 channel）。
 func (p *Pool) signalStateLocked() {
 	if p.stateWatch != nil {
 		close(p.stateWatch)
@@ -1024,11 +1047,12 @@ func (p *Pool) signalStateLocked() {
 	}
 }
 
+// runTask 执行 guarded 任务、捕获 panic 并返回任务错误。
 func (p *Pool) runTask(ctx context.Context, task func(context.Context) error) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			err = fmt.Errorf("%w: %v", ErrTaskPanicked, r)
-			logPanic(p.logger, ctx, "worker pool panic recovered", r, debug.Stack())
+			logPanic(ctx, p.logger, "worker pool panic recovered", r, debug.Stack())
 		}
 	}()
 	return task(ctx)
@@ -1103,6 +1127,7 @@ func (p *Pool) Stats() Stats {
 	return s
 }
 
+// tune 在允许条件下调整动态池容量。
 func (p *Pool) tune(size int) {
 	p.lock()
 	if p.closed || size <= 0 || p.pool.Cap() < 0 || p.opts.PreAlloc || p.pool.Cap() == size {
@@ -1177,6 +1202,7 @@ func (p *Pool) TuneContext(ctx context.Context, size int) error {
 	return nil
 }
 
+// isClosed 在锁内读取池关闭状态。
 func (p *Pool) isClosed() bool {
 	p.lock()
 	closed := p.closed

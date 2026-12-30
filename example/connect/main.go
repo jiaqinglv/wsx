@@ -1,3 +1,4 @@
+// Command connect 演示独立客户端连接与事件回调。
 package main
 
 import (
@@ -18,10 +19,12 @@ const customBinaryType ws.ClientMessageType = 100
 
 var exitFunc = os.Exit
 
+// connectHandlers 实现 connect 示例的回调处理。
 type connectHandlers struct {
 	logger *slog.Logger
 }
 
+// onNews 处理 news 事件。
 func (h *connectHandlers) onNews(data *[]byte) error {
 	if data == nil {
 		h.logger.Info("收到 news 事件")
@@ -31,15 +34,18 @@ func (h *connectHandlers) onNews(data *[]byte) error {
 	return nil
 }
 
+// onBinary 处理二进制消息。
 func (h *connectHandlers) onBinary(messageType uint32, c *connect.ClientConnect, _ *[]byte) error {
 	h.logger.Info("收到二进制消息", "message_type", messageType, "client_id", c.GetID())
 	return nil
 }
 
+// onError 记录客户端错误事件。
 func (h *connectHandlers) onError(event ws.EventError, err error) {
 	h.logger.Error("客户端错误", "event", event, "error", err)
 }
 
+// connectDeps 汇总 connect 示例的可注入依赖。
 type connectDeps struct {
 	marshal  func(any) ([]byte, error)
 	dial     func(context.Context, *connect.ClientConfig) (*connect.ClientConnect, error)
@@ -49,6 +55,7 @@ type connectDeps struct {
 	sendText func(*connect.ClientConnect, *[]byte) error
 }
 
+// defaultConnectDeps 返回默认依赖集合。
 func defaultConnectDeps() connectDeps {
 	return connectDeps{
 		marshal: json.Marshal,
@@ -64,6 +71,7 @@ func defaultConnectDeps() connectDeps {
 	}
 }
 
+// main 启动 connect 示例。
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
@@ -72,10 +80,12 @@ func main() {
 	}
 }
 
+// run 按默认依赖运行示例。
 func run(ctx context.Context, args []string) int {
 	return runWithDeps(ctx, args, defaultConnectDeps())
 }
 
+// runWithDeps 以指定依赖运行示例。
 func runWithDeps(ctx context.Context, args []string, deps connectDeps) int {
 	fs := flag.NewFlagSet("connect", flag.ContinueOnError)
 	url := fs.String("url", "ws://127.0.0.1:8080/", "WebSocket 服务地址")

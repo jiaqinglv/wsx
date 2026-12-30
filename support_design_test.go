@@ -84,7 +84,7 @@ func TestSupportRouterNewAndNilHandler(t *testing.T) {
 	if err := r.Emit(1, nil, nil); !errors.Is(err, ErrEventNotFound) {
 		t.Fatalf("empty router Emit err = %v, want ErrEventNotFound", err)
 	}
-	r.Use(1, func(c *Client, message *[]byte) error { return nil })
+	r.Use(1, func(_ *Client, _ *[]byte) error { return nil })
 	if err := r.Emit(1, nil, nil); err != nil {
 		t.Fatalf("registered handler Emit: %v", err)
 	}

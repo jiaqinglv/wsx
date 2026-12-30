@@ -368,21 +368,21 @@ func TestAsyncCloseHelperBranches(t *testing.T) {
 	t.Run("asyncForceCloseGrace branches", func(t *testing.T) {
 		c := &ClientConnect{}
 		qZero := &sendQueue{}
-		if got := c.asyncForceCloseGrace(qZero, nil); got != defaultAsyncForceCloseGrace {
+		if got := c.asyncForceCloseGrace(nil, qZero); got != defaultAsyncForceCloseGrace {
 			t.Fatalf("zero timeout grace=%v", got)
 		}
 		qLarge := &sendQueue{closeDrainTimeout: time.Second}
-		if got := c.asyncForceCloseGrace(qLarge, context.Background()); got != defaultAsyncForceCloseGrace {
+		if got := c.asyncForceCloseGrace(context.Background(), qLarge); got != defaultAsyncForceCloseGrace {
 			t.Fatalf("large timeout grace=%v", got)
 		}
 		qSmall := &sendQueue{closeDrainTimeout: time.Millisecond}
-		if got := c.asyncForceCloseGrace(qSmall, nil); got != minAsyncForceCloseGrace {
+		if got := c.asyncForceCloseGrace(nil, qSmall); got != minAsyncForceCloseGrace {
 			t.Fatalf("small timeout grace=%v", got)
 		}
 		qMid := &sendQueue{closeDrainTimeout: 100 * time.Millisecond}
 		ctx, cancel := context.WithTimeout(context.Background(), 40*time.Millisecond)
 		defer cancel()
-		if got := c.asyncForceCloseGrace(qMid, ctx); got <= 0 || got >= 100*time.Millisecond {
+		if got := c.asyncForceCloseGrace(ctx, qMid); got <= 0 || got >= 100*time.Millisecond {
 			t.Fatalf("deadline-capped grace=%v", got)
 		}
 	})

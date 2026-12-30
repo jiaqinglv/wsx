@@ -69,7 +69,7 @@ func TestInvokeAuthUsesInstanceClockTimer(t *testing.T) {
 	srv := newHBIndexServer(t, "legacy", 0, 1000, 5, 10, fake)
 	started := make(chan struct{})
 	gate := make(chan struct{})
-	srv.OnAuth = func(c *Client, _ *[]byte) error {
+	srv.OnAuth = func(_ *Client, _ *[]byte) error {
 		close(started)
 		<-gate
 		return nil

@@ -23,26 +23,26 @@ func FuzzNewClientMessageWithLimit(f *testing.F) {
 	f.Add([]byte{0xff, 0xff, 0xff, 0xff, 1, 2, 3}, int64(-1))
 	f.Add([]byte{0, 0, 0, 2, 1}, int64(9223372036854775807))
 
-	f.Fuzz(func(t *testing.T, data []byte, max int64) {
-		if _, err := NewClientMessageWithLimit(nil, max); !errors.Is(err, ErrInvalidMessage) {
+	f.Fuzz(func(t *testing.T, data []byte, maxSize int64) {
+		if _, err := NewClientMessageWithLimit(nil, maxSize); !errors.Is(err, ErrInvalidMessage) {
 			t.Fatalf("nil input error = %v, want ErrInvalidMessage", err)
 		}
 		empty := []byte{}
-		if _, err := NewClientMessageWithLimit(&empty, max); !errors.Is(err, ErrInvalidMessage) {
+		if _, err := NewClientMessageWithLimit(&empty, maxSize); !errors.Is(err, ErrInvalidMessage) {
 			t.Fatalf("empty input error = %v, want ErrInvalidMessage", err)
 		}
 
 		frame := append([]byte(nil), data...)
-		msg, err := NewClientMessageWithLimit(&frame, max)
+		msg, err := NewClientMessageWithLimit(&frame, maxSize)
 		if len(frame) < 4 {
 			if !errors.Is(err, ErrInvalidMessage) {
 				t.Fatalf("short input error = %v, want ErrInvalidMessage", err)
 			}
 			return
 		}
-		if max < 0 || (max > 0 && max < 4) {
+		if maxSize < 0 || (maxSize > 0 && maxSize < 4) {
 			if !errors.Is(err, ErrInvalidMessage) {
-				t.Fatalf("invalid max=%d error = %v, want ErrInvalidMessage", max, err)
+				t.Fatalf("invalid max=%d error = %v, want ErrInvalidMessage", maxSize, err)
 			}
 			return
 		}
@@ -54,7 +54,7 @@ func FuzzNewClientMessageWithLimit(f *testing.F) {
 			}
 			return
 		}
-		if max > 0 && int64(len(frame)) > max {
+		if maxSize > 0 && int64(len(frame)) > maxSize {
 			if !errors.Is(err, ErrMessageTooLarge) {
 				t.Fatalf("over-limit error = %v, want ErrMessageTooLarge", err)
 			}
@@ -166,13 +166,13 @@ func FuzzResolveRemoteAddr(f *testing.F) {
 			req.Header.Set("X-Forwarded-For", xff)
 		}
 		cfg := &WSConfig{TrustProxy: true, TrustedProxies: []string{"127.0.0.0/8", "10.0.0.0/8"}}
-		eff, real := resolveRemoteAddr(req, cfg)
-		if wantReal := canonicalRemoteAddr(remoteAddr); real != wantReal {
-			t.Fatalf("real addr = %q, want canonical %q (input %q)", real, wantReal, remoteAddr)
+		eff, realAddr := resolveRemoteAddr(req, cfg)
+		if wantReal := canonicalRemoteAddr(remoteAddr); realAddr != wantReal {
+			t.Fatalf("real addr = %q, want canonical %q (input %q)", realAddr, wantReal, remoteAddr)
 		}
 		// 真实对端地址允许包含任意字符；effective 要么等于真实地址，
 		// 要么是经 XFF 解析出的合法 IP 字符串。
-		if eff != real {
+		if eff != realAddr {
 			addr, err := netip.ParseAddr(eff)
 			if err != nil || !addr.IsValid() {
 				t.Fatalf("resolved effective addr %q is not a valid IP", eff)

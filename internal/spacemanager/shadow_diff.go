@@ -57,19 +57,32 @@ const (
 // DiffEntry 是一条确定性、可读的状态差异记录。
 // Kind 决定实际使用的字段；其余字段为零值。
 type DiffEntry struct {
-	Kind         DiffKind
-	Namespace    string
-	SpaceKey     string
-	ClientID     int64
-	Child        string
+	// Kind 差异类别，决定其余字段的有效性。
+	Kind DiffKind
+	// Namespace 差异所在命名空间。
+	Namespace string
+	// SpaceKey 空间键。
+	SpaceKey string
+	// ClientID 客户端 ID。
+	ClientID int64
+	// Child 子空间键。
+	Child string
+	// OldNamespace expected 侧命名空间。
 	OldNamespace string
+	// NewNamespace actual 侧命名空间。
 	NewNamespace string
-	OldParent    string
-	NewParent    string
-	OldToken     uint64
-	NewToken     uint64
-	OldVersion   uint64
-	NewVersion   uint64
+	// OldParent expected 侧父空间。
+	OldParent string
+	// NewParent actual 侧父空间。
+	NewParent string
+	// OldToken expected 侧成员令牌。
+	OldToken uint64
+	// NewToken actual 侧成员令牌。
+	NewToken uint64
+	// OldVersion expected 侧版本号。
+	OldVersion uint64
+	// NewVersion actual 侧版本号。
+	NewVersion uint64
 }
 
 // String 返回单条差异的可读文本表示。
@@ -124,6 +137,7 @@ func (e DiffEntry) String() string {
 
 // DiffResult 是确定性、可读的状态差异集合；空 Entries 表示相等。
 type DiffResult struct {
+	// Entries 确定性排序的差异条目；为空表示两侧相等。
 	Entries []DiffEntry
 }
 
@@ -200,6 +214,7 @@ func CompareStates(expected, actual StateSnapshot) DiffResult {
 	return DiffResult{Entries: entries}
 }
 
+// spacesCanonical 判断空间快照是否已按 SpaceKey 严格有序无重复。
 func spacesCanonical(in []SpaceSnapshot) bool {
 	for i := range in {
 		if i > 0 && in[i-1].SpaceKey >= in[i].SpaceKey {
@@ -215,6 +230,7 @@ func spacesCanonical(in []SpaceSnapshot) bool {
 	return true
 }
 
+// lessSpaceSnapshot 定义空间快照的确定性排序比较。
 func lessSpaceSnapshot(a, b SpaceSnapshot) bool {
 	if a.SpaceKey != b.SpaceKey {
 		return a.SpaceKey < b.SpaceKey
@@ -236,6 +252,7 @@ func lessSpaceSnapshot(a, b SpaceSnapshot) bool {
 	return false
 }
 
+// normalizeSpaces 规范化空间快照并产出重复/顺序差异记录。
 func normalizeSpaces(in []SpaceSnapshot, ns string) ([]SpaceSnapshot, []DiffEntry) {
 	if spacesCanonical(in) {
 		return in, nil
@@ -294,6 +311,7 @@ func normalizeSpaces(in []SpaceSnapshot, ns string) ([]SpaceSnapshot, []DiffEntr
 	return unique, diffs
 }
 
+// compareCanonicalSpaces 比较两个已规范化空间集合的增删与版本差异。
 func compareCanonicalSpaces(expected, actual []SpaceSnapshot, ns string) []DiffEntry {
 	var diffs []DiffEntry
 	i, j := 0, 0
@@ -330,6 +348,7 @@ func compareCanonicalSpaces(expected, actual []SpaceSnapshot, ns string) []DiffE
 	return diffs
 }
 
+// compareMembers 比较同一空间成员集合的增删、令牌与版本差异。
 func compareMembers(spaceKey string, expected, actual []Member, ns string) []DiffEntry {
 	var diffs []DiffEntry
 	i, j := 0, 0
@@ -366,6 +385,7 @@ func compareMembers(spaceKey string, expected, actual []Member, ns string) []Dif
 	return diffs
 }
 
+// reverseCanonical 判断客户端反向空间视图是否规范有序。
 func reverseCanonical(in []ClientMemberships) bool {
 	for i := range in {
 		if i > 0 && in[i-1].ClientID >= in[i].ClientID {
@@ -381,12 +401,14 @@ func reverseCanonical(in []ClientMemberships) bool {
 	return true
 }
 
+// reversePair 是客户端反向空间关系的扁平化排序项。
 type reversePair struct {
 	clientID int64
 	spaceKey string
 	token    uint64
 }
 
+// normalizeReverse 规范化反向视图并产出重复/顺序差异记录。
 func normalizeReverse(in []ClientMemberships, ns string) ([]ClientMemberships, []DiffEntry) {
 	if reverseCanonical(in) {
 		return in, nil
@@ -440,6 +462,7 @@ func normalizeReverse(in []ClientMemberships, ns string) ([]ClientMemberships, [
 	return out, diffs
 }
 
+// compareCanonicalReverse 比较两个已规范化反向视图的差异。
 func compareCanonicalReverse(expected, actual []ClientMemberships, ns string) []DiffEntry {
 	var diffs []DiffEntry
 	i, j := 0, 0
@@ -475,6 +498,7 @@ func compareCanonicalReverse(expected, actual []ClientMemberships, ns string) []
 	return diffs
 }
 
+// compareClientMemberships 比较单个客户端的空间关系增删与令牌差异。
 func compareClientMemberships(clientID int64, expected, actual []SpaceMembership, ns string) []DiffEntry {
 	var diffs []DiffEntry
 	i, j := 0, 0
@@ -511,6 +535,7 @@ func compareClientMemberships(clientID int64, expected, actual []SpaceMembership
 	return diffs
 }
 
+// parentsCanonical 判断父链列表是否按 Child 严格有序无重复。
 func parentsCanonical(in []ParentLink) bool {
 	for i := 1; i < len(in); i++ {
 		if in[i-1].Child >= in[i].Child {
@@ -520,6 +545,7 @@ func parentsCanonical(in []ParentLink) bool {
 	return true
 }
 
+// normalizeParents 规范化父链列表并产出重复/顺序差异记录。
 func normalizeParents(in []ParentLink, ns string) ([]ParentLink, []DiffEntry) {
 	if parentsCanonical(in) {
 		return in, nil
@@ -550,6 +576,7 @@ func normalizeParents(in []ParentLink, ns string) ([]ParentLink, []DiffEntry) {
 	return unique, diffs
 }
 
+// compareCanonicalParents 比较两个已规范化父链集合的差异。
 func compareCanonicalParents(expected, actual []ParentLink, ns string) []DiffEntry {
 	var diffs []DiffEntry
 	i, j := 0, 0
@@ -585,6 +612,7 @@ func compareCanonicalParents(expected, actual []ParentLink, ns string) []DiffEnt
 	return diffs
 }
 
+// tombstonesCanonical 判断墓碑列表是否按 SpaceKey 严格有序无重复。
 func tombstonesCanonical(in []Tombstone) bool {
 	for i := 1; i < len(in); i++ {
 		if in[i-1].SpaceKey >= in[i].SpaceKey {
@@ -594,6 +622,7 @@ func tombstonesCanonical(in []Tombstone) bool {
 	return true
 }
 
+// normalizeTombstones 规范化墓碑列表并产出重复/顺序差异记录。
 func normalizeTombstones(in []Tombstone, ns string) ([]Tombstone, []DiffEntry) {
 	if tombstonesCanonical(in) {
 		return in, nil
@@ -624,6 +653,7 @@ func normalizeTombstones(in []Tombstone, ns string) ([]Tombstone, []DiffEntry) {
 	return unique, diffs
 }
 
+// compareCanonicalTombstones 比较两个已规范化墓碑集合的版本差异。
 func compareCanonicalTombstones(expected, actual []Tombstone, ns string) []DiffEntry {
 	var diffs []DiffEntry
 	i, j := 0, 0
