@@ -400,11 +400,10 @@ func certFileMatchesCertificate(certPEM []byte, cert *tls.Certificate) bool {
 }
 
 // serverCertificate 在 TLS 握手时为每个新连接读取当前原子证书槽。
+// 证书槽以 atomic.Pointer 发布，读取无需 tlsReloadMu；写路径仍由该锁串行化。
 // 已有连接握手完成后不复用该回调，因此热更新不会中断既有连接。
 func (ws *Server) serverCertificate(*tls.ClientHelloInfo) (*tls.Certificate, error) {
-	ws.tlsReloadMu.Lock()
 	cert := ws.tlsCertSlot.Load()
-	ws.tlsReloadMu.Unlock()
 	if cert != nil {
 		return cert, nil
 	}

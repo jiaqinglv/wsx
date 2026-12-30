@@ -251,6 +251,22 @@ func (p *connectProtocol) decodeInbound(frame []byte, maxSize int64) (ws.ClientM
 	}
 	if p.mode == connectProtocolModeAuto {
 		st := p.state.Load()
+		// 锁定 v2 后直接解码，避免每帧重复 DetectCodec；仅在解码失败时回退检测，
+		// 保持短帧/版本混用/非法帧的错误优先级与既有语义一致。
+		if st.locked && st.version == protocol.CodecVersionV2 {
+			typ, payload, err := decodeConnectFrameWithCodec(st.codec, frame, maxSize, false)
+			if err == nil {
+				return typ, payload, false, nil
+			}
+			detected, derr := protocol.DetectCodec(frame)
+			if derr != nil {
+				return 0, nil, true, derr
+			}
+			if detected.Version() != st.version {
+				return 0, nil, true, connectProtocolVersionMismatch(st.version, detected.Version())
+			}
+			return 0, nil, true, err
+		}
 		detected, err := protocol.DetectCodec(frame)
 		if err != nil {
 			return 0, nil, true, err

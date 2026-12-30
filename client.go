@@ -1586,11 +1586,12 @@ func (c *Client) writeRawSync(conn *websocket.Conn, messageType int, data []byte
 
 // enqueueQueuedLocked 在已持有 Client.rwMutex.RLock 的锁域内预留队列预算并非阻塞入队；
 // 不执行任何会再次获取客户端锁、网络写入或用户回调的操作。
-// 返回错误时调用方必须先释放锁，再按 releaseMsg（非 nil 时）归还预算并调用 recordDroppedWithError。
-func (c *Client) enqueueQueuedLocked(messageType int, data []byte, lease *clientstate.PayloadLease) (releaseMsg *outboundMessage, err error) {
+// 返回错误时调用方必须先释放锁；release 为 true 时必须先按 releaseMsg 归还预算，
+// 再调用 recordDroppedWithError。返回结构值避免取址导致 outboundMessage 逃逸到堆。
+func (c *Client) enqueueQueuedLocked(messageType int, data []byte, lease *clientstate.PayloadLease) (releaseMsg outboundMessage, release bool, err error) {
 	size := int64(len(data))
 	if !c.reserveQueuedBytes(size) {
-		return nil, ErrQueuedBytesExceeded
+		return outboundMessage{}, false, ErrQueuedBytesExceeded
 	}
 	globalCharged := false
 	var globalServer *Server
@@ -1599,7 +1600,7 @@ func (c *Client) enqueueQueuedLocked(messageType int, data []byte, lease *client
 			charged, ok := owner.reserveGlobalQueuedBytesCharged(size)
 			if !ok {
 				c.releaseLocalQueuedBytes(size)
-				return nil, ErrQueuedBytesExceeded
+				return outboundMessage{}, false, ErrQueuedBytesExceeded
 			}
 			if charged {
 				globalCharged = true
@@ -1631,14 +1632,14 @@ func (c *Client) enqueueQueuedLocked(messageType int, data []byte, lease *client
 		lease:         lease,
 	}
 	if c.poolWriterUnavailable() {
-		return &msg, ErrClientClosed
+		return msg, true, ErrClientClosed
 	}
 	if c.tryEnqueueSend(msg) {
 		c.resetDropState()
 		c.notePoolEnqueue()
-		return nil, nil
+		return outboundMessage{}, false, nil
 	}
-	return &msg, ErrSendQueueFull
+	return msg, true, ErrSendQueueFull
 }
 
 // tryEnqueueSend 通过发送队列单一 owner 非阻塞入队；仅测试故障注入 hook 非 nil 时替代队列调用。
@@ -1691,17 +1692,17 @@ func (c *Client) enqueueWithGuard(messageType int, data []byte, copyData bool, g
 		c.rwMutex.RUnlock()
 		return c.writeRawSync(conn, messageType, data)
 	}
-	releaseMsg, err := c.enqueueQueuedLocked(messageType, data, nil)
+	releaseMsg, release, err := c.enqueueQueuedLocked(messageType, data, nil)
 	if spaceMu != nil {
 		spaceMu.RUnlock()
 	}
 	c.rwMutex.RUnlock()
-	if err == nil || releaseMsg != nil {
+	if err == nil || release {
 		faultpoint.Trigger(faultpoint.PointBudgetReserve)
 	}
 	if err != nil {
-		if releaseMsg != nil {
-			c.releaseMessageBudget(*releaseMsg)
+		if release {
+			c.releaseMessageBudget(releaseMsg)
 		}
 		c.recordDroppedWithError(err)
 		return err
@@ -1837,18 +1838,18 @@ func (c *Client) sendPreparedForSpaceFinalWithLease(space *Space, token uint64, 
 	if lease != nil {
 		lease.Enqueue()
 	}
-	releaseMsg, err := c.enqueueQueuedLocked(messageType, data, lease)
+	releaseMsg, release, err := c.enqueueQueuedLocked(messageType, data, lease)
 	if err == nil && lease != nil {
 		// 入队成功即刻移交所有权，后续故障注入/触发 panic 不得再中止已入队租约。
 		leaseHandedOff = true
 	}
 	unlock()
-	if err == nil || releaseMsg != nil {
+	if err == nil || release {
 		faultpoint.Trigger(faultpoint.PointBudgetReserve)
 	}
 	if err != nil {
-		if releaseMsg != nil {
-			c.releaseMessageBudget(*releaseMsg)
+		if release {
+			c.releaseMessageBudget(releaseMsg)
 		}
 		c.recordDroppedWithError(err)
 		return err
@@ -2392,14 +2393,14 @@ func (c *Client) sendOwned(messageType int, data []byte, onRelease func()) error
 		return c.writeRawSyncOwned(conn, messageType, data, lease)
 	}
 	lease.Enqueue()
-	releaseMsg, err := c.enqueueQueuedLocked(messageType, data, lease)
+	releaseMsg, release, err := c.enqueueQueuedLocked(messageType, data, lease)
 	c.rwMutex.RUnlock()
-	if err == nil || releaseMsg != nil {
+	if err == nil || release {
 		faultpoint.Trigger(faultpoint.PointBudgetReserve)
 	}
 	if err != nil {
-		if releaseMsg != nil {
-			c.releaseMessageBudget(*releaseMsg)
+		if release {
+			c.releaseMessageBudget(releaseMsg)
 		}
 		abortMessageLease(lease)
 		c.recordDroppedWithError(err)

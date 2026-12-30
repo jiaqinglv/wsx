@@ -201,6 +201,19 @@ func TestCoverageProtocolAutoDecodeAndCommit(t *testing.T) {
 	if _, _, protoErr, err := locked.decodeInbound(v2Frame, 1); !protoErr || !errors.Is(err, ws.ErrMessageTooLarge) {
 		t.Fatalf("auto locked decode max err=%v protoErr=%v", err, protoErr)
 	}
+	lockedV2 := connectProtocolForConfig("auto", false)
+	lockedV2.lockAutoInbound(protocol.CodecV2{})
+	if typ, payload, protoErr, err := lockedV2.decodeInbound(v2Frame, 0); err != nil || protoErr || typ != 100 || string(payload) != "v2" {
+		t.Fatalf("locked v2 fast path typ=%v payload=%q protoErr=%v err=%v", typ, payload, protoErr, err)
+	}
+	if _, _, protoErr, err := lockedV2.decodeInbound([]byte{0x57}, 0); !protoErr || err == nil {
+		t.Fatalf("locked v2 short frame protoErr=%v err=%v", protoErr, err)
+	}
+	lockedV1 := connectProtocolForConfig("auto", false)
+	lockedV1.lockAutoInbound(protocol.CodecV1{})
+	if _, _, protoErr, err := lockedV1.decodeInbound([]byte{0, 0, 0, 1}, 1); !protoErr || !errors.Is(err, ws.ErrMessageTooLarge) {
+		t.Fatalf("locked v1 decode error protoErr=%v err=%v", protoErr, err)
+	}
 }
 
 func TestCoverageEffectiveTLSClientConfigDefaultDialerNil(t *testing.T) {
