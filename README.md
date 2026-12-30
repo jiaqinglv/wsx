@@ -43,7 +43,7 @@
   - [安全配置 10k 连接爬坡自动验证记录（2026-12-27）](docs/performance/security_scale_ramp_validation_2026-12-27.md)
   - [v2 发布前本地可落地评估与签核清单（2026-12-27）](docs/design/post_v2_release_readiness_2026-12-27.md)
   - [性能架构审查报告（2026-12-30，只读静态审查，14 项）](docs/performance/performance_architecture_review_2026-12-30.md)
-  - [性能架构问题整改方案（PRF-1~PRF-6，仅规划未实施）](docs/performance/performance_architecture_fix_plan_2026-12-30.md)
+  - [性能架构问题整改方案（PRF-1~PRF-6，含首批 PRF-4a/4b 实施进展）](docs/performance/performance_architecture_fix_plan_2026-12-30.md)
 
 ## 安装
 

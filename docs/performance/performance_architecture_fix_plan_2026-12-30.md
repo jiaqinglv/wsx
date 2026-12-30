@@ -1,6 +1,6 @@
 # 性能架构问题整改方案（PRF-1 ~ PRF-6，含 PRF-4a/4b、PRF-6a/6b/6c）
 
-> **方案状态（2026-12-30，代码基线 `f097286` / `v2.2.1`；对应报告尚未提交）**：本方案仅规划修改，**不直接修改代码/配置/测试**，所有批次均未实施；属仓库内评审草案，**非正式性能验收或独立评审签核**。默认值/公开 API/协议/停止关闭语义变更必须另行评审；性能数值与验收口径保持与既有 SLO 文档一致，不以本方案新增对外 SLA 承诺。
+> **方案状态（2026-12-30，代码基线 `f097286` / `v2.2.1`）**：本方案为规划主体；**2026-12-30 已实施首批低风险子集（PRF-4a/4b 部分，见第 8 节），其余批次仍未实施**。属仓库内评审草案，**非正式性能验收或独立评审签核**。默认值/公开 API/协议/停止关闭语义变更必须另行评审；性能数值与验收口径保持与既有 SLO 文档一致，不以本方案新增对外 SLA 承诺。
 
 - 对应问题清单：[`design_issues_report_round6.md`](../design/design_issues_report_round6.md)（架构背景）与 [`performance_architecture_review_2026-12-30.md`](performance_architecture_review_2026-12-30.md)（性能问题 PF-01 ~ PF-14）
 - 代码基线：`f097286`（tag `v2.2.1`）；当前本地 main 文档提交 `3477fc0`（未推送）；本方案与性能报告均在当前工作树未提交
@@ -201,10 +201,10 @@
 | PF-06 默认配置/开关治理 | PRF-1、PRF-2 | `internal/config`、profile、docs | 决策表/诊断/profile 契约 | 待评审 |
 | PF-07 异步认证/队列 | PRF-5 | `space_async_auth.go`、`space_async.go` | 拒绝率/认证延迟/O(1) 出队 | 待实施（opt-in） |
 | PF-08 Writer 池隔离/调度 | PRF-5 | `writer_pool.go` | 慢消费者矩阵/Tier A/B/清理 | 待实施（opt-in） |
-| PF-09 分配/拷贝/缓冲 | PRF-4a | `client.go`、`space.go`、`protocol`、`clientstate` | alloc/op、B/op、RSS/GC、golden/fuzz | 待实施 |
-| PF-10 协议/事件/日志热路径 | PRF-4a | `protocol_codec.go`、`internal/protocol`、`logsample` | 微基准/事件延迟、fuzz；无收益可关闭 | 待实测 |
+| PF-09 分配/拷贝/缓冲 | PRF-4a | `client.go`、`space.go`、`protocol`、`clientstate` | alloc/op、B/op、RSS/GC、golden/fuzz | 部分实施（入队去逃逸） |
+| PF-10 协议/事件/日志热路径 | PRF-4a | `protocol_codec.go`、`internal/protocol`、`logsample` | 微基准/事件延迟、fuzz；无收益可关闭 | 部分实施（auto 锁定快路径）；其余待实测 |
 | PF-11 connect 协程/重连/clientServer | PRF-6a | `connect/*` | goroutine/RSS/重连风暴/Stop | 待实施 |
-| PF-12 回调/关闭/TLS/配置 | PRF-4b | `callback_control.go`、`stop_notify.go`、`tls_server.go`、`config` | race/faultinject/锁等待/握手延迟 | 待实施 |
+| PF-12 回调/关闭/TLS/配置 | PRF-4b | `callback_control.go`、`stop_notify.go`、`tls_server.go`、`config` | race/faultinject/锁等待/握手延迟 | 部分实施（TLS 原子读）；其余待实施 |
 | PF-13 验证门禁/默认路径脱节 | PRF-1 | `.github/workflows`、loadtest、docs | 双基线与门禁可复现/预算 | 待实施 |
 | PF-14 阈值/观测/loadtest/导出 | PRF-1、PRF-6b/6c | `slo_decision`、`scripts/loadtest`、`prometheus` | 口径统一/导出/签核模板 | 待实施/待签核 |
 
@@ -212,3 +212,20 @@
 
 - 本方案为静态审查与既有证据交叉核对形成的整改草案；所有批次均需在实施前补充 PRF-1 基线/实测数据并经过评审；不改变既有 SLO 数值承诺与对外签核边界。
 - 相关架构背景与功能正确性问题见 [`design_issues_report_round6.md`](../design/design_issues_report_round6.md)；性能问题清单见 [`performance_architecture_review_2026-12-30.md`](performance_architecture_review_2026-12-30.md)。
+
+
+## 8. 实施进展（2026-12-30，首批 PRF-4a/4b 低风险子集）
+
+**已完成（本地提交前验证通过；不改变默认配置、公开 API、协议 wire 与锁图基线）**：
+
+1. **PF-10 auto 锁定快路径**（PRF-4a）：根包 `protocol_codec.go` 与 `connect/protocol.go` 在 auto 已锁定 v2 后直接解码，仅在解码失败时回退 `DetectCodec`，保持短帧/版本混用/非法帧错误优先级；connect 增加覆盖成功/短帧/锁定 v1 解码错误测试。
+2. **PF-09 入队去逃逸**（PRF-4a）：`enqueueQueuedLocked` 改为返回值 + `release` 标志，调用方按值归还预算，消除 `&msg` 导致 `outboundMessage` 逃逸；既有预算/队列/关闭/租约语义与测试保持不变。
+3. **PF-12 TLS 证书槽原子读**（PRF-4b）：`serverCertificate` 直接 `atomic.Pointer.Load()` 读取证书槽，移除每次 TLS 握手 `tlsReloadMu.Lock()`；证书写路径仍由该锁串行化。
+
+**验证结果**：
+
+- `go test -count=1 ./...`、`go test -race -count=1 -timeout=5m -shuffle=on ./...`、`go test -tags ws_faultinject -race -count=1 -timeout=12m ./...` 全部通过。
+- 根包/connect 覆盖率 100%；`go vet ./...`、`gofmt`、lockgraph `-check`（80 节点 / 42 边 / 143 未解析，基线未变化）、`releasecheck` 通过。
+- 本地微基准（单次 100ms，仅指示）：`BenchmarkSpaceSendAllLogicalEnqueue100` 从基线约 39,219 ns/op、101 allocs/op 降至约 32,651 ns/op、1 allocs/op（噪声/机器差异存在，非正式 benchmark 证据）。
+
+**未实施**：PRF-1 双基线/CI 门禁、PRF-2 默认化决策、PF-01/02/03/05、PF-09 其余项、PF-12 其余项、PRF-5、PRF-6；均需按本方案基线与评审后推进。
