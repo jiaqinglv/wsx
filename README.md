@@ -30,6 +30,7 @@
   - [第四轮设计问题审查报告](docs/design/design_issues_report_round4.md)
   - [第五轮设计问题审查报告](docs/design/design_issues_report_round5.md)
   - [第五轮设计问题修改方案（F1–F9）](docs/design/design_issues_fix_plan_round5.md)
+  - [第六轮架构设计审查报告](docs/design/design_issues_report_round6.md)
 - 性能优化：
   - [性能优化分析](docs/performance/performance_optimization_analysis.md)
   - [高风险遗留项安全方案](docs/performance/performance_optimization_safety_plan.md)
