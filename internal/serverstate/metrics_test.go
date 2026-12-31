@@ -3,6 +3,7 @@ package serverstate
 import (
 	"math"
 	"sync"
+	"sync/atomic"
 	"testing"
 )
 
@@ -42,6 +43,12 @@ func TestMetricsGlobalBudget(t *testing.T) {
 		t.Fatalf("disabled reserve changed state: %+v", got)
 	}
 
+	if charged, reserved := m.ReserveGlobalQueuedBytes(11, 10); charged || reserved {
+		t.Fatalf("size>limit reserve = %v/%v, want false/false", charged, reserved)
+	}
+	if got := m.Snapshot(); got.GlobalQueuedBytes != 0 || got.BudgetAnomalies != 0 {
+		t.Fatalf("size>limit reserve changed state: %+v", got)
+	}
 	if charged, reserved := m.ReserveGlobalQueuedBytes(4, 10); !charged || !reserved {
 		t.Fatalf("reserve(4,10) = %v/%v, want true/true", charged, reserved)
 	}
@@ -307,5 +314,64 @@ func TestMetricsConcurrentBudgetSharedAndMonotonic(t *testing.T) {
 	}
 	if snap.StopAttempts != wantCount || snap.ForceSettledEntries != wantCount {
 		t.Fatalf("stop attempts/force settled = %d/%d, want %d", snap.StopAttempts, snap.ForceSettledEntries, wantCount)
+	}
+}
+
+func TestMetricsGlobalBudgetExactMaxLimitAndConcurrentBound(t *testing.T) {
+	var m Metrics
+	if charged, reserved := m.ReserveGlobalQueuedBytes(math.MaxInt64, math.MaxInt64); !charged || !reserved {
+		t.Fatalf("reserve exact MaxInt64 limit = %v/%v, want true/true", charged, reserved)
+	}
+	if got := m.GlobalQueuedBytes(); got != math.MaxInt64 {
+		t.Fatalf("queued after exact MaxInt64 reserve = %d", got)
+	}
+	if charged, reserved := m.ReserveGlobalQueuedBytes(1, math.MaxInt64); charged || reserved {
+		t.Fatalf("reserve over MaxInt64 limit = %v/%v, want false/false", charged, reserved)
+	}
+	if !m.ReleaseGlobalChargedBytes(math.MaxInt64) {
+		t.Fatal("release MaxInt64 should succeed")
+	}
+	if snap := m.Snapshot(); snap.GlobalQueuedBytes != 0 || snap.BudgetAnomalies != 0 {
+		t.Fatalf("after MaxInt64 roundtrip = %+v", snap)
+	}
+
+	// 并发预留同一上限：成功量之和不超过 limit，拒绝不改变计数/异常。
+	var bounded Metrics
+	const (
+		limit      = int64(64)
+		size       = int64(8)
+		goroutines = 32
+	)
+	var wg sync.WaitGroup
+	var successes atomic.Int64
+	wg.Add(goroutines)
+	for i := 0; i < goroutines; i++ {
+		go func() {
+			defer wg.Done()
+			charged, reserved := bounded.ReserveGlobalQueuedBytes(size, limit)
+			if charged != reserved {
+				t.Errorf("reserve result mismatch: %v/%v", charged, reserved)
+				return
+			}
+			if charged {
+				successes.Add(1)
+			}
+		}()
+	}
+	wg.Wait()
+	successCount := successes.Load()
+	if successCount == 0 || successCount > limit/size {
+		t.Fatalf("concurrent successes = %d, want 1..%d", successCount, limit/size)
+	}
+	snap := bounded.Snapshot()
+	if snap.GlobalQueuedBytes != successCount*size || snap.GlobalQueuedBytes > limit ||
+		snap.BudgetAnomalies != 0 {
+		t.Fatalf("bounded reserve snapshot = %+v successes=%d", snap, successCount)
+	}
+	if !bounded.ReleaseGlobalChargedBytes(successCount * size) {
+		t.Fatal("release bounded total should succeed")
+	}
+	if snap := bounded.Snapshot(); snap.GlobalQueuedBytes != 0 || snap.BudgetAnomalies != 0 {
+		t.Fatalf("bounded final snapshot = %+v", snap)
 	}
 }

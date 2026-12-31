@@ -5,8 +5,10 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
+	"unicode/utf8"
 )
 
 // AppendJSON 将 v 按 encoding/json.Marshal 语义追加到 dst 并返回扩展后的切片。
@@ -164,18 +166,65 @@ func appendJSONValue(dst []byte, v any, depth int) ([]byte, error) {
 	}
 }
 
-// appendJSONString 对纯安全 ASCII 字符串直接写入 JSON 引号内，其余字符回退
-// 标准库以完整保留 HTML/控制字符/UTF-8 替换等转义语义。
+const jsonHex = "0123456789abcdef"
+
+// appendJSONString 按 encoding/json.Marshal 语义（开启 HTML 安全转义）单遍写入
+// JSON 字符串，避免常见转义/非 ASCII 字符串回退 json.Marshal 的临时分配。
+// 仅遇到非法 UTF-8 时回退标准库，完整保留当前工具链的替换输出语义。
 func appendJSONString(dst []byte, s string) []byte {
-	for i := 0; i < len(s); i++ {
-		b := s[i]
-		if b < 0x20 || b >= 0x7f || b == '"' || b == '\\' || b == '<' || b == '>' || b == '&' {
-			raw, _ := json.Marshal(s)
-			return append(dst, raw...)
-		}
-	}
+	start := len(dst)
+	dst = slices.Grow(dst, len(s)+2)
 	dst = append(dst, '"')
-	dst = append(dst, s...)
+	mark := 0
+	for i := 0; i < len(s); {
+		b := s[i]
+		if b < utf8.RuneSelf {
+			if b >= 0x20 && b != '"' && b != '\\' && b != '<' && b != '>' && b != '&' {
+				i++
+				continue
+			}
+			dst = append(dst, s[mark:i]...)
+			switch b {
+			case '"', '\\':
+				dst = append(dst, '\\', b)
+			case '\b':
+				dst = append(dst, '\\', 'b')
+			case '\f':
+				dst = append(dst, '\\', 'f')
+			case '\n':
+				dst = append(dst, '\\', 'n')
+			case '\r':
+				dst = append(dst, '\\', 'r')
+			case '\t':
+				dst = append(dst, '\\', 't')
+			case '<':
+				dst = append(dst, `\u003c`...)
+			case '>':
+				dst = append(dst, `\u003e`...)
+			case '&':
+				dst = append(dst, `\u0026`...)
+			default:
+				dst = append(dst, '\\', 'u', '0', '0', jsonHex[b>>4], jsonHex[b&0xF])
+			}
+			i++
+			mark = i
+			continue
+		}
+		c, size := utf8.DecodeRuneInString(s[i:])
+		if c == utf8.RuneError && size == 1 {
+			raw, _ := json.Marshal(s)
+			return append(dst[:start], raw...)
+		}
+		if c == '\u2028' || c == '\u2029' {
+			dst = append(dst, s[mark:i]...)
+			dst = append(dst, '\\', 'u', '2', '0', '2', jsonHex[c&0xF])
+			i += size
+			mark = i
+			continue
+		}
+		i += size
+	}
+	dst = append(dst, s[mark:]...)
 	return append(dst, '"')
 }
 

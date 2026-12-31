@@ -57,28 +57,40 @@ func encodeHeartbeatFrame(codec protocol.Codec) []byte {
 	return frame
 }
 
+// newLockedProtocolState 构造锁定版本的不可变协议状态（codec/心跳帧只读，可在连接间共享）。
+func newLockedProtocolState(codec protocol.Codec, version protocol.CodecVersion) *connectProtocolState {
+	return &connectProtocolState{
+		codec:     codec,
+		version:   version,
+		locked:    true,
+		heartbeat: encodeHeartbeatFrame(codec),
+	}
+}
+
+// 固定版本锁定状态不含连接可变状态，重连/多连接共享以避免每会话重复编码心跳帧。
+var (
+	connectV1ProtocolState = newLockedProtocolState(protocol.Codec(protocol.CodecV1{}), protocol.CodecVersionV1)
+	connectV2ProtocolState = newLockedProtocolState(protocol.Codec(protocol.CodecV2{}), protocol.CodecVersionV2)
+)
+
+// lockedProtocolStateForCodec 返回与检测到的 codec 版本对应的共享锁定状态（仅 v1/v2）。
+func lockedProtocolStateForCodec(codec protocol.Codec) *connectProtocolState {
+	if codec.Version() == protocol.CodecVersionV1 {
+		return connectV1ProtocolState
+	}
+	return connectV2ProtocolState
+}
+
 // newConnectProtocol 按版本配置创建协议状态机并初始化常用版本状态。
 func newConnectProtocol(version string, mapLegacy bool) *connectProtocol {
 	p := &connectProtocol{mode: normalizeConnectProtocolMode(version), mapLegacy: mapLegacy}
 	switch p.mode {
 	case connectProtocolModeV2:
-		codec := protocol.Codec(protocol.CodecV2{})
-		p.state.Store(&connectProtocolState{
-			codec:     codec,
-			version:   protocol.CodecVersionV2,
-			locked:    true,
-			heartbeat: encodeHeartbeatFrame(codec),
-		})
+		p.state.Store(connectV2ProtocolState)
 	case connectProtocolModeAuto:
 		p.state.Store(connectAutoUnlockedState)
 	default:
-		codec := protocol.Codec(protocol.CodecV1{})
-		p.state.Store(&connectProtocolState{
-			codec:     codec,
-			version:   protocol.CodecVersionV1,
-			locked:    true,
-			heartbeat: encodeHeartbeatFrame(codec),
-		})
+		p.state.Store(connectV1ProtocolState)
 	}
 	return p
 }
@@ -113,13 +125,7 @@ func (p *connectProtocol) lockedState() *connectProtocolState {
 	cur := p.state.Load()
 	if !cur.locked {
 		// auto 出站先发先锁默认 v2，与 v2 默认客户端/服务端口径一致。
-		codec := protocol.Codec(protocol.CodecV2{})
-		cur = &connectProtocolState{
-			codec:     codec,
-			version:   protocol.CodecVersionV2,
-			locked:    true,
-			heartbeat: encodeHeartbeatFrame(codec),
-		}
+		cur = connectV2ProtocolState
 		p.state.Store(cur)
 	}
 	st = cur
@@ -233,12 +239,7 @@ func (p *connectProtocol) lockAutoInbound(detected protocol.Codec) {
 	if p.state.Load().locked {
 		return
 	}
-	p.state.Store(&connectProtocolState{
-		codec:     detected,
-		version:   detected.Version(),
-		locked:    true,
-		heartbeat: encodeHeartbeatFrame(detected),
-	})
+	p.state.Store(lockedProtocolStateForCodec(detected))
 }
 
 // decodeInbound 按连接协议状态解析入站二进制帧；protocolErr 标记协议级错误

@@ -60,9 +60,14 @@ func (m *Metrics) ReserveGlobalQueuedBytes(size, limit int64) (charged, reserved
 	if size <= 0 || limit <= 0 {
 		return false, true
 	}
+	if size > limit {
+		return false, false
+	}
+	// limit-size 在 size<=limit 时不会溢出；提到循环外避免每次 CAS 重试重复计算。
+	maxBefore := limit - size
 	for {
 		cur := m.globalQueued.Load()
-		if size > limit || cur > limit-size {
+		if cur > maxBefore {
 			return false, false
 		}
 		if m.globalQueued.CompareAndSwap(cur, cur+size) {

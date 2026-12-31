@@ -109,10 +109,9 @@ func (p *Pool) Acquire(size int) []byte {
 	}
 
 	p.mu.Lock()
-	defer p.mu.Unlock()
-
 	if size > p.cfg.MaxBufferBytes {
 		p.stats.Discard++
+		p.mu.Unlock()
 		return nil
 	}
 
@@ -132,10 +131,14 @@ func (p *Pool) Acquire(size int) []byte {
 		p.currentBytes -= cap(b)
 		p.stats.Acquire++
 		p.stats.Reuse++
+		p.mu.Unlock()
 		return b[:size]
 	}
 
 	p.stats.Acquire++
+	p.mu.Unlock()
+	// 新缓冲分配在锁外执行，避免大块分配拖长临界区、放大并发 Acquire 的锁争用；
+	// 统计已在锁内提交，语义与持锁分配一致。
 	return make([]byte, size)
 }
 

@@ -952,14 +952,14 @@ func (c *counters) recordBroadcastReceipt(seq uint64) {
 			if slot.CompareAndSwap(old, key|1) {
 				return
 			}
-			continue
-		}
-		cnt := old & 0xffffffff
-		if cnt == 0xffffffff {
-			return
-		}
-		if slot.CompareAndSwap(old, old+1) {
-			return
+		} else {
+			cnt := old & 0xffffffff
+			if cnt == 0xffffffff {
+				return
+			}
+			if slot.CompareAndSwap(old, old+1) {
+				return
+			}
 		}
 	}
 }

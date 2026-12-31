@@ -426,6 +426,124 @@ func TestOutboxQueueWaitNotifiesAndCloses(t *testing.T) {
 	}
 }
 
+func TestOutboxQueueLowWatermarkShrink(t *testing.T) {
+	// 覆盖回绕状态下低水位压缩（第一段来自缓冲末尾、第二段来自开头）。
+	q := NewOutboxQueue[int](64)
+	for i := 0; i < 64; i++ {
+		if !q.TryEnqueue(i) {
+			t.Fatalf("initial enqueue %d failed", i)
+		}
+	}
+	for i := 0; i < 10; i++ {
+		if v, ok := q.TryDequeue(); !ok || v != i {
+			t.Fatalf("initial dequeue = %d,%v, want %d,true", v, ok, i)
+		}
+	}
+	for i := 64; i < 74; i++ {
+		if !q.TryEnqueue(i) {
+			t.Fatalf("wrap enqueue %d failed", i)
+		}
+	}
+	if q.Len() != 64 || len(q.buf) != 64 {
+		t.Fatalf("full queue len=%d bufCap=%d, want 64/64", q.Len(), len(q.buf))
+	}
+	// 出队到 len/4=16，触发低水位压缩；此时环跨越缓冲区末尾。
+	for i := 10; i < 58; i++ {
+		if v, ok := q.TryDequeue(); !ok || v != i {
+			t.Fatalf("wrap dequeue = %d,%v, want %d,true", v, ok, i)
+		}
+	}
+	if q.Len() != 16 {
+		t.Fatalf("Len after low-watermark dequeue = %d, want 16", q.Len())
+	}
+	if len(q.buf) != 16 || q.head != 0 {
+		t.Fatalf("low-watermark shrink bufCap=%d head=%d, want 16/0", len(q.buf), q.head)
+	}
+	for i := 58; i < 74; i++ {
+		if v, ok := q.TryDequeue(); !ok || v != i {
+			t.Fatalf("post-shrink dequeue = %d,%v, want %d,true", v, ok, i)
+		}
+	}
+
+	// 小剩余元素压缩到 outboxMinRingCap（不进入放大循环）。
+	small := NewOutboxQueue[int](17)
+	for i := 0; i < 17; i++ {
+		if !small.TryEnqueue(i) {
+			t.Fatalf("small enqueue %d failed", i)
+		}
+	}
+	for i := 0; i < 13; i++ {
+		if v, ok := small.TryDequeue(); !ok || v != i {
+			t.Fatalf("small dequeue = %d,%v, want %d,true", v, ok, i)
+		}
+	}
+	if small.Len() != 4 || len(small.buf) != outboxMinRingCap || small.head != 0 {
+		t.Fatalf("small shrink len=%d bufCap=%d head=%d, want 4/%d/0",
+			small.Len(), len(small.buf), small.head, outboxMinRingCap)
+	}
+	for i := 13; i < 17; i++ {
+		if v, ok := small.TryDequeue(); !ok || v != i {
+			t.Fatalf("small post-shrink dequeue = %d,%v, want %d,true", v, ok, i)
+		}
+	}
+	if small.grown || small.buf != nil {
+		t.Fatalf("emptied grown queue should release buf: grown=%v bufCap=%d", small.grown, len(small.buf))
+	}
+
+	// 环绕满环扩容：growth 复制需要拼接尾部与头部两段。
+	wrapGrow := NewOutboxQueue[int](32)
+	for i := 0; i < 8; i++ {
+		if !wrapGrow.TryEnqueue(i) {
+			t.Fatalf("wrap-grow enqueue %d failed", i)
+		}
+	}
+	for i := 0; i < 4; i++ {
+		if v, ok := wrapGrow.TryDequeue(); !ok || v != i {
+			t.Fatalf("wrap-grow dequeue = %d,%v, want %d,true", v, ok, i)
+		}
+	}
+	for i := 8; i < 17; i++ {
+		if !wrapGrow.TryEnqueue(i) {
+			t.Fatalf("wrap-grow enqueue %d failed", i)
+		}
+	}
+	if len(wrapGrow.buf) != 16 || wrapGrow.head != 0 {
+		t.Fatalf("wrap-grow bufCap=%d head=%d, want 16/0", len(wrapGrow.buf), wrapGrow.head)
+	}
+	for i := 4; i < 17; i++ {
+		if v, ok := wrapGrow.TryDequeue(); !ok || v != i {
+			t.Fatalf("wrap-grow post dequeue = %d,%v, want %d,true", v, ok, i)
+		}
+	}
+}
+
+func TestOutboxQueueConcurrentCapAndRecv(t *testing.T) {
+	q := NewOutboxQueue[int](4)
+	if !q.TryEnqueue(1) {
+		t.Fatal("enqueue failed")
+	}
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 100; i++ {
+			if q.Cap() != 4 || q.Len() < 0 {
+				t.Errorf("unexpected snapshot cap=%d len=%d", q.Cap(), q.Len())
+				return
+			}
+			runtime.Gosched()
+		}
+	}()
+	ch := q.Recv()
+	if v, ok := <-ch; !ok || v != 1 {
+		t.Fatalf("Recv = %d,%v, want 1,true", v, ok)
+	}
+	wg.Wait()
+	if q.Cap() != 4 {
+		t.Fatalf("Cap after migration = %d, want 4", q.Cap())
+	}
+}
+
 func TestOutboxQueueLazyIdleAllocation(t *testing.T) {
 	const (
 		queues   = 500

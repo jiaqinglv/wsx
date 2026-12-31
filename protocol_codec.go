@@ -130,13 +130,23 @@ func (p *connProtocol) encodeFrame(t ClientMessageType, payload []byte) ([]byte,
 // json.Marshal 临时 payload 与 EncodeFrame 的二次分配/拷贝；仅在 JSON 编码
 // 成功后锁定协议版本，保持原 SendData 的版本锁定与错误优先级语义。
 func (p *connProtocol) encodeJSONFrame(t ClientMessageType, data any) ([]byte, error) {
-	buf := make([]byte, protocol.MaxFrameHeaderSize, protocol.MaxFrameHeaderSize+32)
+	// 预留与目标协议匹配的帧头长度，避免 v1 封帧时把 payload 左移拷贝；
+	// auto 未锁定时仅按出站先发先锁默认 v2 预留，不提前修改锁定状态。
+	headerSize := protocol.MaxFrameHeaderSize
+	if p.mode == protocolModeV1 {
+		headerSize = protocol.FrameHeaderSize
+	} else if p.mode == protocolModeAuto {
+		if st := p.state.Load(); st.locked {
+			headerSize = st.codec.FrameHeaderSize()
+		}
+	}
+	buf := make([]byte, headerSize, headerSize+32)
 	buf, err := protocol.AppendJSON(buf, data)
 	if err != nil {
 		return nil, err
 	}
 	st := p.lockedState()
-	return protocol.SealFrame(buf, protocol.MaxFrameHeaderSize, st.codec, t)
+	return protocol.SealFrame(buf, headerSize, st.codec, t)
 }
 
 // protocolVersionMismatch 构造版本不匹配错误。

@@ -47,13 +47,16 @@ func callbackMaxConcurrency(cfg *WSConfig) int {
 // callbackController 惰性创建并返回共享 Controller；未启用时返回 nil 且不创建对象。
 // 已创建后通过 atomic.Pointer 无锁读取，仅首次初始化/关闭标记需要互斥。
 func (ws *Server) callbackController() *callbackcontrol.Controller {
-	if !ws.callbackControlEnabled() {
+	if ws == nil {
+		return nil
+	}
+	cfg := ws.configSnapshot()
+	if cfg == nil || !cfg.CallbackControlEnabled {
 		return nil
 	}
 	if ctrl := ws.callbackCtrl.Load(); ctrl != nil {
 		return ctrl
 	}
-	cfg := ws.configSnapshot()
 	ws.callbackControlMu.Lock()
 	defer ws.callbackControlMu.Unlock()
 	if ctrl := ws.callbackCtrl.Load(); ctrl != nil {
@@ -176,15 +179,21 @@ func (c *Client) callbackSequencer() *callbackcontrol.Sequencer {
 	if ctrl == nil {
 		return nil
 	}
+	if seq := c.callbackSeqPtr.Load(); seq != nil {
+		return seq
+	}
 	c.callbackControlMu.Lock()
 	defer c.callbackControlMu.Unlock()
-	if c.callbackSeq == nil {
+	seq := c.callbackSeqPtr.Load()
+	if seq == nil {
 		c.callbackSeq = callbackcontrol.NewSequencer(ctrl)
 		if c.callbackSeqClosed {
 			c.callbackSeq.Close()
 		}
+		c.callbackSeqPtr.Store(c.callbackSeq)
+		seq = c.callbackSeq
 	}
-	return c.callbackSeq
+	return seq
 }
 
 // closeCallbackSequencer 在连接关闭时关闭 Sequencer，拒绝后续/排队回调并中断准入等待。

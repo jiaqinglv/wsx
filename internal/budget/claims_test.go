@@ -2,6 +2,7 @@ package budget
 
 import (
 	"sync"
+	"sync/atomic"
 	"testing"
 )
 
@@ -109,4 +110,57 @@ func TestClaimsConcurrentRelease(t *testing.T) {
 		}(claim)
 	}
 	wg.Wait()
+}
+
+func TestClaimsZeroCapacityAcquire(t *testing.T) {
+	for _, maxEntries := range []int{-3, 0} {
+		c := NewClaims(maxEntries)
+		for i := 0; i < 2; i++ {
+			if idx, ok := c.Acquire(); ok || idx != 0 {
+				t.Fatalf("capacity %d Acquire #%d = %d,%v, want 0,false", maxEntries, i, idx, ok)
+			}
+		}
+		if c.Release(0) || c.Release(^uint64(0)) {
+			t.Fatalf("capacity %d Release should fail", maxEntries)
+		}
+	}
+}
+
+func TestClaimsConcurrentDuplicateRelease(t *testing.T) {
+	c := NewClaims(64)
+	claim, ok := c.Acquire()
+	if !ok || claim != 0 {
+		t.Fatalf("Acquire = %d,%v, want 0,true", claim, ok)
+	}
+	const workers = 32
+	var wg sync.WaitGroup
+	var successes atomic.Int64
+	start := make(chan struct{})
+	wg.Add(workers)
+	for i := 0; i < workers; i++ {
+		go func() {
+			defer wg.Done()
+			<-start
+			if c.Release(claim) {
+				successes.Add(1)
+			}
+		}()
+	}
+	close(start)
+	wg.Wait()
+	if got := successes.Load(); got != 1 {
+		t.Fatalf("concurrent duplicate Release successes = %d, want 1", got)
+	}
+	for i := 1; i < 64; i++ {
+		idx, ok := c.Acquire()
+		if !ok || idx != uint64(i) {
+			t.Fatalf("Acquire %d = %d,%v", i, idx, ok)
+		}
+		if !c.Release(idx) || c.Release(idx) {
+			t.Fatalf("Release(%d) semantics mismatch", idx)
+		}
+	}
+	if c.Release(claim) {
+		t.Fatal("duplicate release of original claim should fail")
+	}
 }

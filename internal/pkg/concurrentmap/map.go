@@ -372,18 +372,18 @@ func (m *Map[K, V]) Range(fn func(K, V) bool) {
 // 在全部持锁期间执行 convert 复制，再统一释放；convert 仅供包内纯 O(1) 转换使用，
 // 不得重入 Map 或获取其他锁。
 func SnapshotTransform[K comparable, V any, T any](m *Map[K, V], dst []T, convert func(K, V) T) []T {
+	// 清理调用方旧可见元素不涉及 Map 状态，放在取锁前完成以缩短持锁时间。
+	clear(dst)
 	if m == nil {
-		clear(dst)
 		return dst[:0]
 	}
 	if m.shards != nil {
+		dst = dst[:0]
 		m.withAllShardsRLocked(func() {
 			total := 0
 			for _, sh := range m.shards {
 				total += len(sh.m)
 			}
-			clear(dst)
-			dst = dst[:0]
 			if dst == nil || cap(dst) < total {
 				dst = make([]T, 0, total)
 			}
@@ -397,7 +397,6 @@ func SnapshotTransform[K comparable, V any, T any](m *Map[K, V], dst []T, conver
 	}
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	clear(dst)
 	dst = dst[:0]
 	if dst == nil || cap(dst) < len(m.m) {
 		dst = make([]T, 0, len(m.m))
@@ -413,9 +412,39 @@ func SnapshotTransform[K comparable, V any, T any](m *Map[K, V], dst []T, conver
 // 为清理旧引用，调用方下次复用时应原样传回上次返回的切片（不要截断或改变 len）；
 // 实现只清理 buf 当前可见 len 范围内的旧元素，不会对整个 cap 做 O(cap) 清理。
 func (m *Map[K, V]) SnapshotInto(buf []MapEntry[K, V]) []MapEntry[K, V] {
-	return SnapshotTransform(m, buf, func(k K, v V) MapEntry[K, V] {
-		return MapEntry[K, V]{Key: k, Value: v}
-	})
+	// 清理旧可见元素与 Map 状态无关，放在取锁前完成以减少持锁时间。
+	clear(buf)
+	if m == nil {
+		return buf[:0]
+	}
+	if m.shards != nil {
+		buf = buf[:0]
+		m.withAllShardsRLocked(func() {
+			total := 0
+			for _, sh := range m.shards {
+				total += len(sh.m)
+			}
+			if buf == nil || cap(buf) < total {
+				buf = make([]MapEntry[K, V], 0, total)
+			}
+			for _, sh := range m.shards {
+				for k, v := range sh.m {
+					buf = append(buf, MapEntry[K, V]{Key: k, Value: v})
+				}
+			}
+		})
+		return buf
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	buf = buf[:0]
+	if buf == nil || cap(buf) < len(m.m) {
+		buf = make([]MapEntry[K, V], 0, len(m.m))
+	}
+	for k, v := range m.m {
+		buf = append(buf, MapEntry[K, V]{Key: k, Value: v})
+	}
+	return buf
 }
 
 // RangeInto 使用调用方复用切片做一次性快照后遍历；fn 返回 false 时提前结束。

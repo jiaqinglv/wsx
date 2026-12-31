@@ -3,8 +3,9 @@
 package registry
 
 import (
+	"cmp"
 	"errors"
-	"sort"
+	"slices"
 	"sync"
 	"time"
 )
@@ -85,7 +86,7 @@ type Reservation struct {
 // 必须通过 New 创建。nil *Registry 的所有方法安全且不修改状态：
 // 查询类返回零值/false，修改类返回对应错误。
 type Registry struct {
-	mu sync.Mutex
+	mu sync.RWMutex
 
 	maxCapacity int
 	nextToken   uint64 // 已分配的自动 token 序号（低位）
@@ -248,7 +249,7 @@ func (r *Registry) registerLocked(id int64, token, owner uint64) (uint64, error)
 		}
 		resolved = auto
 	}
-	if r.tokenInUseLocked(resolved) {
+	if _, inUse := r.tokens[resolved]; inUse {
 		return 0, ErrTokenExhausted
 	}
 	r.entries[id] = Entry{ID: id, Token: resolved, RegisteredAt: time.Now(), Owner: owner}
@@ -317,7 +318,6 @@ func (r *Registry) Remove(id int64, expectedToken uint64) (bool, error) {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.ensureTokenIndexLocked()
 	e, ok := r.entries[id]
 	if !ok {
 		return false, ErrEntryNotFound
@@ -325,6 +325,7 @@ func (r *Registry) Remove(id int64, expectedToken uint64) (bool, error) {
 	if e.Token != expectedToken {
 		return false, ErrTokenMismatch
 	}
+	r.ensureTokenIndexLocked()
 	delete(r.entries, id)
 	if owner, exists := r.tokens[e.Token]; exists && owner == id {
 		delete(r.tokens, e.Token)
@@ -342,7 +343,6 @@ func (r *Registry) CompareAndDelete(id int64, expectedOwner uint64) (bool, error
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.ensureTokenIndexLocked()
 	e, ok := r.entries[id]
 	if !ok {
 		return false, ErrEntryNotFound
@@ -350,6 +350,7 @@ func (r *Registry) CompareAndDelete(id int64, expectedOwner uint64) (bool, error
 	if e.Owner != expectedOwner {
 		return false, ErrOwnerMismatch
 	}
+	r.ensureTokenIndexLocked()
 	delete(r.entries, id)
 	if owner, exists := r.tokens[e.Token]; exists && owner == id {
 		delete(r.tokens, e.Token)
@@ -400,8 +401,8 @@ func (r *Registry) AdmissionClosed() bool {
 	if r == nil {
 		return false
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	return r.closed
 }
 
@@ -410,8 +411,8 @@ func (r *Registry) Lookup(id int64) (Entry, bool) {
 	if r == nil || !validID(id) {
 		return Entry{}, false
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	e, ok := r.entries[id]
 	return e, ok
 }
@@ -421,8 +422,8 @@ func (r *Registry) Len() int {
 	if r == nil {
 		return 0
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	return len(r.entries)
 }
 
@@ -431,8 +432,8 @@ func (r *Registry) Pending() int {
 	if r == nil {
 		return 0
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	return len(r.reservations)
 }
 
@@ -441,8 +442,8 @@ func (r *Registry) Capacity() int {
 	if r == nil {
 		return 0
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	return r.maxCapacity
 }
 
@@ -470,8 +471,8 @@ func (r *Registry) Epoch() uint64 {
 	if r == nil {
 		return 0
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	return r.epoch
 }
 
@@ -480,18 +481,31 @@ func (r *Registry) Snapshot() []Entry {
 	if r == nil {
 		return []Entry{}
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.snapshotEntriesLocked()
+	r.mu.RLock()
+	out := r.copyEntriesLocked()
+	r.mu.RUnlock()
+	sortEntries(out)
+	return out
 }
 
-// snapshotEntriesLocked 在锁内生成条目排序快照。
-func (r *Registry) snapshotEntriesLocked() []Entry {
+// copyEntriesLocked 在锁内复制条目（未排序），排序留给锁外完成以减少持锁时间。
+func (r *Registry) copyEntriesLocked() []Entry {
 	out := make([]Entry, 0, len(r.entries))
 	for _, e := range r.entries {
 		out = append(out, e)
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out
+}
+
+// sortEntries 按 ID 升序排序条目快照。
+func sortEntries(out []Entry) {
+	slices.SortFunc(out, func(a, b Entry) int { return cmp.Compare(a.ID, b.ID) })
+}
+
+// snapshotEntriesLocked 在锁内生成条目排序快照（供需要确定性顺序的锁内重建使用）。
+func (r *Registry) snapshotEntriesLocked() []Entry {
+	out := r.copyEntriesLocked()
+	sortEntries(out)
 	return out
 }
 
@@ -501,17 +515,21 @@ func (r *Registry) SnapshotState() State {
 	if r == nil {
 		return State{Entries: []Entry{}, Pending: []Reservation{}}
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
+	r.mu.RLock()
+	epoch := r.epoch
+	closed := r.closed
+	entries := r.copyEntriesLocked()
 	pending := make([]Reservation, 0, len(r.reservations))
 	for seq := range r.reservations {
 		pending = append(pending, Reservation{Seq: seq})
 	}
-	sort.Slice(pending, func(i, j int) bool { return pending[i].Seq < pending[j].Seq })
+	r.mu.RUnlock()
+	sortEntries(entries)
+	slices.SortFunc(pending, func(a, b Reservation) int { return cmp.Compare(a.Seq, b.Seq) })
 	return State{
-		Epoch:           r.epoch,
-		AdmissionClosed: r.closed,
-		Entries:         r.snapshotEntriesLocked(),
+		Epoch:           epoch,
+		AdmissionClosed: closed,
+		Entries:         entries,
 		Pending:         pending,
 	}
 }
@@ -636,7 +654,7 @@ func (r *Registry) TokenSequence() uint64 {
 	if r == nil {
 		return 0
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	return r.nextToken
 }

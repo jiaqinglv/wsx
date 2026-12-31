@@ -710,23 +710,36 @@ func (s *Space) snapshotMembers() []spaceMember {
 // snapshotMembersInto 在 SpaceMutex 读锁内通过 Manager 原子成员/版本快照并解析客户端指针，
 // 将结果写入 dst（复用其容量）；返回切片由调用方独占。
 func (s *Space) snapshotMembersInto(dst []spaceMember) []spaceMember {
+	out, _ := s.snapshotMembersPolicyInto(dst)
+	return out
+}
+
+// snapshotMembersPolicyInto 在单次 SpaceMutex 读锁内同时完成成员快照与发送权限策略快照，
+// 避免广播热路径对同一空间锁重复加读锁；返回切片由调用方独占。
+func (s *Space) snapshotMembersPolicyInto(dst []spaceMember) ([]spaceMember, spaceSendPolicy) {
 	if s == nil {
 		clear(dst)
-		return dst[:0]
+		return dst[:0], spaceSendPolicy{}
 	}
 	mu := s.spaceLock()
 	mu.RLock()
 	defer mu.RUnlock()
 	if s.deleted || s.name == "" {
 		clear(dst)
-		return dst[:0]
+		return dst[:0], spaceSendPolicy{}
+	}
+	policy := spaceSendPolicy{
+		requireAuth: s.requireAuth,
+		recheck:     s.recheckAuthOnSend,
+		auth:        s.spaceAuth,
+		version:     s.policyVersion.Load(),
 	}
 	adapter := adapterForOwner(s.owner)
 	out, _ := adapter.snapshotMembersFor(s, s.name, dst)
 	if out == nil && len(out) == 0 {
-		return make([]spaceMember, 0)
+		return make([]spaceMember, 0), policy
 	}
-	return out
+	return out, policy
 }
 
 // snapshotClients 获取空间内客户端快照（过滤 nil 条目）。
@@ -1158,8 +1171,13 @@ func (s *Space) broadcastMemberState(c *Client, token uint64, version uint64) (c
 	auth = c.connState.IsAuth()
 	mu := s.spaceLock()
 	mu.RLock()
-	s.recordMemberVersionShadowLocked(version)
-	current = s.isCurrentMemberSpaceLocked(c, token)
+	if s.name != "" {
+		var mismatch bool
+		current, mismatch = adapterForOwner(s.owner).memberStateFor(s, s.name, c.ID, c, token, version, s.deleted)
+		if mismatch {
+			s.shadowMismatches.Add(1)
+		}
+	}
 	mu.RUnlock()
 	c.rwMutex.RUnlock()
 	return false, auth, current
@@ -1228,7 +1246,7 @@ func (s *Space) sendAll(id int64, excludeID bool, Type ClientMessageType, data a
 		snapStart = time.Now()
 	}
 	buf := s.borrowMemberBuf()
-	members := s.snapshotMembersInto(buf)
+	members, policy := s.snapshotMembersPolicyInto(buf)
 	defer func() { s.returnMemberBuf(members) }()
 	var snapshotDur time.Duration
 	if owner != nil {
@@ -1240,7 +1258,6 @@ func (s *Space) sendAll(id int64, excludeID bool, Type ClientMessageType, data a
 		}
 		return nil
 	}
-	policy := s.sendPolicy()
 	// 按成员连接锁定的协议版本分组编码，避免向不同版本成员共享不匹配物理帧。
 	var fanStart time.Time
 	if owner != nil {
@@ -1258,48 +1275,53 @@ func (s *Space) sendAll(id int64, excludeID bool, Type ClientMessageType, data a
 // 全 v2 成员原位封 v2 帧避免额外拷贝；混合成员先原位封 v1 帧再从其 payload 编码 v2 帧
 // （保持 v2 超限错误先于任何成员发送），两分组共享各自帧。
 func (s *Space) broadcastEncoded(members []spaceMember, excludeID bool, exclude int64, policy spaceSendPolicy, typ ClientMessageType, frameBuf []byte) []error {
-	hasV2 := false
+	v2Count := 0
 	for _, m := range members {
 		if m.client != nil && m.client.protocolState().outboundVersion() == protocol.CodecVersionV2 {
-			hasV2 = true
-			break
+			v2Count++
 		}
 	}
-	if !hasV2 {
+	if v2Count == 0 {
 		v1Frame, err := protocol.SealFrame(frameBuf, protocol.MaxFrameHeaderSize, protocol.CodecV1{}, typ)
 		if err != nil {
 			return []error{err}
 		}
 		return s.broadcastMembers(members, excludeID, exclude, policy, false, v1Frame)
 	}
-	v1Members := make([]spaceMember, 0, len(members))
-	v2Members := make([]spaceMember, 0, len(members))
-	for _, m := range members {
-		if m.client != nil && m.client.protocolState().outboundVersion() == protocol.CodecVersionV2 {
-			v2Members = append(v2Members, m)
-		} else {
-			v1Members = append(v1Members, m)
-		}
-	}
-	var errs broadcastErrors
-	if len(v1Members) > 0 {
-		v1Frame, err := protocol.SealFrame(frameBuf, protocol.MaxFrameHeaderSize, protocol.CodecV1{}, typ)
-		if err != nil {
-			return []error{err}
-		}
-		v2Frame, err := protocol.CodecV2{}.EncodeFrame(typ, v1Frame[protocol.FrameHeaderSize:])
-		if err != nil {
-			return []error{err}
-		}
-		s.broadcastMembersInto(&errs, v1Members, excludeID, exclude, policy, false, v1Frame, nil)
-		s.broadcastMembersInto(&errs, v2Members, excludeID, exclude, policy, false, v2Frame, nil)
-	} else {
+	if v2Count == len(members) {
+		// 全 v2 无需分组切片，直接原位封 v2 帧并广播。
 		v2Frame, err := protocol.SealFrame(frameBuf, protocol.MaxFrameHeaderSize, protocol.CodecV2{}, typ)
 		if err != nil {
 			return []error{err}
 		}
-		s.broadcastMembersInto(&errs, v2Members, excludeID, exclude, policy, false, v2Frame, nil)
+		return s.broadcastMembers(members, excludeID, exclude, policy, false, v2Frame)
 	}
+	// 混合协议成员：单次分配分组切片并按原相对顺序分为 v1 前缀与 v2 后缀。
+	ordered := make([]spaceMember, len(members))
+	v1Count := len(members) - v2Count
+	v1Idx, v2Idx := 0, v1Count
+	for _, m := range members {
+		if m.client != nil && m.client.protocolState().outboundVersion() == protocol.CodecVersionV2 {
+			ordered[v2Idx] = m
+			v2Idx++
+		} else {
+			ordered[v1Idx] = m
+			v1Idx++
+		}
+	}
+	v1Members := ordered[:v1Count]
+	v2Members := ordered[v1Count:]
+	var errs broadcastErrors
+	v1Frame, err := protocol.SealFrame(frameBuf, protocol.MaxFrameHeaderSize, protocol.CodecV1{}, typ)
+	if err != nil {
+		return []error{err}
+	}
+	v2Frame, err := protocol.CodecV2{}.EncodeFrame(typ, v1Frame[protocol.FrameHeaderSize:])
+	if err != nil {
+		return []error{err}
+	}
+	s.broadcastMembersInto(&errs, v1Members, excludeID, exclude, policy, false, v1Frame, nil)
+	s.broadcastMembersInto(&errs, v2Members, excludeID, exclude, policy, false, v2Frame, nil)
 	return errs.result(s.isDeleted())
 }
 
@@ -1474,7 +1496,7 @@ func (s *Space) SendAllBytes(id int64, data *[]byte) []error {
 		snapStart = time.Now()
 	}
 	buf := s.borrowMemberBuf()
-	members := s.snapshotMembersInto(buf)
+	members, policy := s.snapshotMembersPolicyInto(buf)
 	defer func() { s.returnMemberBuf(members) }()
 	var snapshotDur time.Duration
 	if owner != nil {
@@ -1486,7 +1508,6 @@ func (s *Space) SendAllBytes(id int64, data *[]byte) []error {
 		}
 		return nil
 	}
-	policy := s.sendPolicy()
 
 	// payload 仅复制一次，所有客户端共享只读副本（本地/全局排队预算仍按逻辑收件字节计费）
 	var dataCopy []byte
@@ -1522,7 +1543,7 @@ func (s *Space) SendAllText(id int64, data *[]byte) []error {
 		snapStart = time.Now()
 	}
 	buf := s.borrowMemberBuf()
-	members := s.snapshotMembersInto(buf)
+	members, policy := s.snapshotMembersPolicyInto(buf)
 	defer func() { s.returnMemberBuf(members) }()
 	var snapshotDur time.Duration
 	if owner != nil {
@@ -1534,7 +1555,6 @@ func (s *Space) SendAllText(id int64, data *[]byte) []error {
 		}
 		return nil
 	}
-	policy := s.sendPolicy()
 
 	// payload 仅复制一次，所有客户端共享只读副本（本地/全局排队预算仍按逻辑收件字节计费）
 	var dataCopy []byte
@@ -1602,12 +1622,12 @@ func (s *Space) unicastValidate(client *Client, token uint64, policy spaceSendPo
 		return false, newClientErrorWithCause(CLIENT_ERROR_SEND_MESSAGE, "client is close", ErrClientClosed)
 	}
 	client.rwMutex.RLock()
+	status := clientStatusFromConn(client.connState.Status())
+	auth := client.connState.IsAuth()
 	mu := s.spaceLock()
 	mu.RLock()
 	deleted := s.deleted
 	current := s.isCurrentMemberSpaceLocked(client, token)
-	status := clientStatusFromConn(client.connState.Status())
-	auth := client.connState.IsAuth()
 	mu.RUnlock()
 	client.rwMutex.RUnlock()
 	if deleted {
@@ -1724,7 +1744,7 @@ func (s *Space) sendAllOwned(id int64, excludeID bool, messageType int, data []b
 		snapStart = time.Now()
 	}
 	buf := s.borrowMemberBuf()
-	members := s.snapshotMembersInto(buf)
+	members, policy := s.snapshotMembersPolicyInto(buf)
 	defer func() { s.returnMemberBuf(members) }()
 	var snapshotDur time.Duration
 	if owner != nil {
@@ -1737,7 +1757,6 @@ func (s *Space) sendAllOwned(id int64, excludeID bool, messageType int, data []b
 		abortOwnedCallback(onRelease)
 		return nil
 	}
-	policy := s.sendPolicy()
 	var fanStart time.Time
 	if owner != nil {
 		fanStart = time.Now()

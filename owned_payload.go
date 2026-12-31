@@ -104,11 +104,9 @@ func callOwnedPayload(owner *sharedPayloadOwner, fn func(*clientstate.PayloadLea
 	return fn(lease)
 }
 
-// abortOwnedCallback 通过 PayloadLease 让独立 onRelease 回调恰好执行一次（panic 隔离）。
+// abortOwnedCallback 让独立 onRelease 回调恰好执行一次（panic 隔离）。
+// 该路径不进入队列/租约状态机，直接复用锁外 panic 隔离调用，避免 abort 错误路径
+// 上的多余租约分配与互斥锁操作。
 func abortOwnedCallback(onRelease func()) {
-	if onRelease == nil {
-		return
-	}
-	lease := clientstate.NewPayloadLease(onRelease)
-	abortMessageLease(lease)
+	invokeOwnedRelease(onRelease)
 }

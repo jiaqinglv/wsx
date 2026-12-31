@@ -45,6 +45,9 @@ type OutboxQueue[M any] struct {
 	buf  []M
 	head int
 	size int
+	// grown 记录缓冲是否曾增长到超过 outboxShrinkThreshold，供清空时释放已压缩的
+	// 大缓冲（即使低水位压缩后 len(buf) 已回落到小缓冲阈值内）。
+	grown bool
 	// notify 仅在 Wait 被调用后惰性创建；Close 时关闭以唤醒等待方。
 	notify chan struct{}
 	closed bool
@@ -87,6 +90,8 @@ func (q *OutboxQueue[M]) Cap() int {
 	if !q.Enabled() {
 		return 0
 	}
+	q.mu.Lock()
+	defer q.mu.Unlock()
 	if q.ch != nil {
 		return cap(q.ch)
 	}
@@ -209,9 +214,7 @@ func (q *OutboxQueue[M]) TryDequeue() (msg M, ok bool) {
 		return msg, false
 	}
 	msg = q.popLocked()
-	if q.size == 0 {
-		q.shrinkLocked()
-	}
+	q.shrinkLocked()
 	q.mu.Unlock()
 	return msg, true
 }
@@ -318,7 +321,11 @@ func (q *OutboxQueue[M]) pushLocked(msg M) {
 	if q.size == len(q.buf) {
 		q.growLocked()
 	}
-	q.buf[(q.head+q.size)%len(q.buf)] = msg
+	idx := q.head + q.size
+	if idx >= len(q.buf) {
+		idx -= len(q.buf)
+	}
+	q.buf[idx] = msg
 	q.size++
 }
 
@@ -332,11 +339,15 @@ func (q *OutboxQueue[M]) growLocked() {
 		return
 	}
 	nb := make([]M, newCap)
-	for i := 0; i < q.size; i++ {
-		nb[i] = q.buf[(q.head+i)%len(q.buf)]
+	n := copy(nb, q.buf[q.head:])
+	if n < q.size {
+		copy(nb[n:], q.buf[:q.size-n])
 	}
 	q.buf = nb
 	q.head = 0
+	if newCap > outboxShrinkThreshold {
+		q.grown = true
+	}
 }
 
 // popLocked 在持锁状态下弹出队头消息并推进头指针。
@@ -344,7 +355,10 @@ func (q *OutboxQueue[M]) popLocked() (msg M) {
 	msg = q.buf[q.head]
 	var zero M
 	q.buf[q.head] = zero
-	q.head = (q.head + 1) % len(q.buf)
+	q.head++
+	if q.head == len(q.buf) {
+		q.head = 0
+	}
 	q.size--
 	if q.size == 0 {
 		q.head = 0
@@ -352,13 +366,39 @@ func (q *OutboxQueue[M]) popLocked() (msg M) {
 	return msg
 }
 
-// shrinkLocked 在队列清空后释放曾经因突发积压增长出来的较大缓冲，避免慢消费者
-// 瞬态峰值永久抬高每个连接的常驻内存；小缓冲保留以免高频入队/出队反复分配。
+// shrinkLocked 在持锁状态下回收曾经因突发积压增长出来的较大缓冲，避免慢消费者
+// 瞬态峰值永久抬高每个连接的常驻内存：清空时释放，低水位（当前元素不足容量
+// 1/4）时压缩到仍能容纳现有元素的最小 2 的幂容量；小缓冲保留以免高频入队/出队
+// 反复分配。
 func (q *OutboxQueue[M]) shrinkLocked() {
-	if q.size != 0 || len(q.buf) <= outboxShrinkThreshold {
+	if q.size == 0 {
+		if q.grown || len(q.buf) > outboxShrinkThreshold {
+			q.buf = nil
+			q.head = 0
+			q.grown = false
+		}
 		return
 	}
-	q.buf = nil
+	if len(q.buf) <= outboxShrinkThreshold {
+		return
+	}
+	if q.size*4 > len(q.buf) {
+		return
+	}
+	newCap := outboxMinRingCap
+	for newCap < q.size {
+		newCap *= 2
+	}
+	nb := make([]M, newCap)
+	tail := q.buf[q.head:]
+	if len(tail) > q.size {
+		tail = tail[:q.size]
+	}
+	n := copy(nb, tail)
+	if n < q.size {
+		copy(nb[n:], q.buf[:q.size-n])
+	}
+	q.buf = nb
 	q.head = 0
 }
 

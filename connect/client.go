@@ -802,12 +802,10 @@ func (c *ClientConnect) writeMessage(messageType int, data []byte) error {
 	if conn == nil || c.isClosedStatus(status) {
 		return errConnectionClosed
 	}
+	// 每次写前刷新绝对截止时间，无需在成功后清空：下一次写会再次覆盖，
+	// 控制帧 WriteControl 使用独立 deadline，避免每帧额外一次 SetWriteDeadline。
 	_ = conn.SetWriteDeadline(time.Now().Add(c.writeTimeoutOrDefault()))
-	if err := conn.WriteMessage(messageType, data); err != nil {
-		return err
-	}
-	_ = conn.SetWriteDeadline(time.Time{})
-	return nil
+	return conn.WriteMessage(messageType, data)
 }
 
 // Ping Ping客户端-查看是否在线（控制帧不取 SendMutex）。

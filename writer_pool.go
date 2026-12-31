@@ -101,6 +101,7 @@ type writerPoolScheduler struct {
 	stopped  bool
 
 	wake       chan struct{}
+	overflowCh chan struct{}
 	stopCh     chan struct{}
 	stopDone   chan struct{}
 	stopWait   sync.Once
@@ -217,6 +218,7 @@ func newWriterPoolScheduler(workers int, opts ...int) *writerPoolScheduler {
 		shards:      shards,
 		shardMask:   uint64(shardCount - 1),
 		wake:        make(chan struct{}, capHint),
+		overflowCh:  make(chan struct{}, 1),
 		stopCh:      make(chan struct{}),
 		stopDone:    make(chan struct{}),
 		taskStart:   make([]atomic.Int64, workers),
@@ -259,26 +261,31 @@ func (s *writerPoolScheduler) submit(token writerPoolToken) bool {
 		sh.mu.Unlock()
 		return false
 	}
-	if existing, ok := sh.queued[token.client]; ok {
-		if token.epoch <= existing {
-			s.coalesced.Add(1)
-			sh.mu.Unlock()
-			return true
-		}
+	// 分片内只在 ready 从空变为非空时唤醒一个 worker；worker 每弹出一个 token 后
+	// 若发现分片仍有剩余 token 会补发唤醒，保证多 worker 并行且不丢唤醒。
+	needWake := sh.state.Load()&writerPoolShardReadyMask == 0
+	existing, ok := sh.queued[token.client]
+	if ok && token.epoch <= existing {
+		s.coalesced.Add(1)
+		sh.mu.Unlock()
+		return true
+	}
+	if ok {
 		// 更新为更新 epoch 的 token；旧 token 在弹出时按分片 queued map 判为陈旧跳过。
 		sh.queued[token.client] = token.epoch
 		s.coalesced.Add(1)
 		sh.ready = append(sh.ready, token)
 		sh.state.Add(writerPoolShardReadyInc)
-		sh.mu.Unlock()
-		s.signalWake()
-		return true
+	} else {
+		sh.queued[token.client] = token.epoch
+		sh.ready = append(sh.ready, token)
+		sh.state.Add(writerPoolShardReadyInc | writerPoolShardPendingInc)
 	}
-	sh.queued[token.client] = token.epoch
-	sh.ready = append(sh.ready, token)
-	sh.state.Add(writerPoolShardReadyInc | writerPoolShardPendingInc)
 	sh.mu.Unlock()
-	s.signalWake()
+	if needWake {
+		s.signalWake()
+	}
+	s.signalOverflowCheck()
 	return true
 }
 
@@ -286,6 +293,17 @@ func (s *writerPoolScheduler) submit(token writerPoolToken) bool {
 func (s *writerPoolScheduler) signalWake() {
 	select {
 	case s.wake <- struct{}{}:
+	default:
+	}
+}
+
+// signalOverflowCheck 非阻塞通知 watchdog 重新评估慢写溢出条件；未启用溢出时零开销。
+func (s *writerPoolScheduler) signalOverflowCheck() {
+	if s == nil || s.maxOverflow <= 0 {
+		return
+	}
+	select {
+	case s.overflowCh <- struct{}{}:
 	default:
 	}
 }
@@ -347,8 +365,12 @@ func (s *writerPoolScheduler) tryPopShards(start int) (writerPoolToken, bool) {
 		if sh.state.Load()&writerPoolShardReadyMask > 0 {
 			sh.mu.Lock()
 			token, ok := s.popShardLocked(sh)
+			remaining := sh.state.Load() & writerPoolShardReadyMask
 			sh.mu.Unlock()
 			if ok {
+				if remaining > 0 {
+					s.signalWake()
+				}
 				return token, true
 			}
 		}
@@ -410,7 +432,11 @@ func (s *writerPoolScheduler) nextTokenFor(start int, overflow bool) (writerPool
 func (s *writerPoolScheduler) workerLoop(index int, overflow bool) {
 	defer s.wg.Done()
 	if overflow {
-		defer s.overflowWorkers.Add(-1)
+		defer func() {
+			s.overflowWorkers.Add(-1)
+			// 溢出额度释放后立即通知 watchdog 重新评估，避免慢写积压时额度长期空置。
+			s.signalOverflowCheck()
+		}()
 	}
 	scope := &callbackScope{}
 	gid := scope.goroutineID()
@@ -447,6 +473,7 @@ func (s *writerPoolScheduler) runToken(index int, overflow bool, token writerPoo
 	if !overflow && index >= 0 && index < len(s.taskStart) {
 		s.taskStart[index].Store(time.Now().UnixNano())
 		s.baseBusy.Add(1)
+		s.signalOverflowCheck()
 		defer func() {
 			s.baseBusy.Add(-1)
 			if index < len(s.taskStart) {
@@ -459,43 +486,82 @@ func (s *writerPoolScheduler) runToken(index int, overflow bool, token writerPoo
 	c.runPoolWriter(gid)
 }
 
-// watchdog 以单个有界 ticker 检查慢写溢出条件，仅在启用溢出上限时随池启动。
+// watchdog 事件驱动地检查慢写溢出条件，仅在启用溢出上限时随池启动：
+// 仅在存在 pending、全部基础 worker 忙且最老任务接近/达到软时间片时设置一次性 timer；
+// 空闲或溢出已达上限时阻塞等待 enqueue/任务开始/溢出退出通知，不再固定 50ms 轮询。
 func (s *writerPoolScheduler) watchdog() {
 	defer s.wg.Done()
-	ticker := time.NewTicker(writerPoolWatchdogPeriod)
-	defer ticker.Stop()
+	var timer *time.Timer
+	var timerC <-chan time.Time
+	defer func() {
+		if timer != nil {
+			timer.Stop()
+		}
+	}()
 	for {
+		delay := s.maybeSpawnOverflow()
+		if delay > 0 {
+			if timer == nil {
+				timer = time.NewTimer(delay)
+			} else {
+				timer.Reset(delay)
+			}
+			timerC = timer.C
+		} else {
+			if timer != nil {
+				timer.Stop()
+			}
+			timerC = nil
+		}
 		select {
 		case <-s.stopCh:
 			return
-		case <-ticker.C:
+		case <-s.overflowCh:
+		case <-timerC:
 		}
-		s.maybeSpawnOverflow()
 	}
 }
 
-// maybeSpawnOverflow 在慢消费者积压时按上限补充溢出 worker。
-func (s *writerPoolScheduler) maybeSpawnOverflow() {
+// maybeSpawnOverflow 评估慢写溢出条件并在到达软时间片后按上限补充一个溢出 worker；
+// 返回下一次需要再次评估的等待时间（0 表示无需定时器，仅等待事件通知）。
+func (s *writerPoolScheduler) maybeSpawnOverflow() time.Duration {
 	if s == nil || s.maxOverflow <= 0 {
-		return
+		return 0
 	}
-	if s.pendingCount() <= 0 || s.baseBusy.Load() < int64(s.workers) {
-		return
-	}
-	now := time.Now().UnixNano()
-	soft := int64(writerPoolSoftSlice)
-	slow := false
-	for i := range s.taskStart {
-		start := s.taskStart[i].Load()
-		if start > 0 && now-start >= soft {
-			slow = true
-			break
-		}
-	}
-	if !slow {
-		return
+	delay, spawn := s.overflowCheck()
+	if !spawn {
+		return delay
 	}
 	s.spawnOverflowWorker()
+	// 保持原 watchdog 周期节拍逐个补位；额度已满则等待溢出退出通知。
+	if s.overflowWorkers.Load() < int64(s.maxOverflow) {
+		return writerPoolWatchdogPeriod
+	}
+	return 0
+}
+
+// overflowCheck 评估是否应立即补充溢出 worker，或返回距离最老基础任务达到软时间片的剩余等待。
+func (s *writerPoolScheduler) overflowCheck() (time.Duration, bool) {
+	if s.maxOverflow <= 0 || s.stopping.Load() || s.pendingCount() <= 0 || s.baseBusy.Load() < int64(s.workers) {
+		return 0, false
+	}
+	if s.overflowWorkers.Load() >= int64(s.maxOverflow) {
+		return 0, false
+	}
+	now := time.Now().UnixNano()
+	oldest := int64(0)
+	for i := range s.taskStart {
+		if start := s.taskStart[i].Load(); start > 0 && (oldest == 0 || start < oldest) {
+			oldest = start
+		}
+	}
+	if oldest == 0 {
+		return 0, false
+	}
+	if delay := oldest + int64(writerPoolSoftSlice) - now; delay > 0 {
+		return time.Duration(delay), false
+	}
+	return 0, true
 }
 
 // spawnOverflowWorker 在锁内预留溢出额度并登记 wg，避免与 stop 的 Wait 发生 Add/Wait 竞态。

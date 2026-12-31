@@ -63,12 +63,23 @@ func parseEventMessage(data []byte) (*EventMessage, error) {
 	if err := dec.Decode(event); err != nil {
 		return nil, fmt.Errorf("%w: parse event message: %v", ErrInvalidMessage, err)
 	}
-	var extra any
-	if err := dec.Decode(&extra); err != io.EOF {
-		if err == nil {
-			return nil, fmt.Errorf("%w: unexpected trailing JSON data", ErrInvalidMessage)
+	// 单次 Decode 后先校验尾部是否仅含 JSON 空白；仅当存在非空白尾随内容时
+	// 再执行一次 Decode 以完整保留原有尾随 JSON/语法错误分类与消息。
+	if off := dec.InputOffset(); off < int64(len(data)) {
+		trailing := data[off:]
+		i := 0
+		for i < len(trailing) && (trailing[i] == ' ' || trailing[i] == '\t' || trailing[i] == '\r' || trailing[i] == '\n') {
+			i++
 		}
-		return nil, fmt.Errorf("%w: parse event message trailing: %v", ErrInvalidMessage, err)
+		if i < len(trailing) {
+			var extra any
+			switch err := dec.Decode(&extra); {
+			case err == nil:
+				return nil, fmt.Errorf("%w: unexpected trailing JSON data", ErrInvalidMessage)
+			case err != io.EOF:
+				return nil, fmt.Errorf("%w: parse event message trailing: %v", ErrInvalidMessage, err)
+			}
+		}
 	}
 	if err := validateEventName(event.EventName); err != nil {
 		return nil, err

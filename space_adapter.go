@@ -936,8 +936,8 @@ func (a *spaceManagerAdapter) snapshotMembersFor(sp *Space, name string, dst []s
 	a.mu.RLock()
 	key := a.spaceKeyLocked(sp, name)
 	memberClients := a.memberClients[key]
-	clear(dst)
-	out := dst[:0]
+	old := dst
+	out := old[:0]
 	version, ok := a.manager.WalkSpaceMembers(key, func(clientID int64, token uint64) bool {
 		rawID := decodeManagerClientID(clientID)
 		// nil map 读取返回 nil，与显式判空等价且减少每成员分支。
@@ -951,7 +951,15 @@ func (a *spaceManagerAdapter) snapshotMembersFor(sp *Space, name string, dst []s
 	})
 	a.mu.RUnlock()
 	if !ok {
-		return dst[:0], 0
+		clear(old)
+		return old[:0], 0
+	}
+	// 仅清理旧可见范围中不再被覆盖的尾部（或 append 扩容后分离的旧底层数组），
+	// 避免稳定成员规模下每次写入前整段清零；复用缓冲的容量尾部保持原清空不变量。
+	if len(out) < len(old) {
+		clear(out[len(out):len(old)])
+	} else if len(old) > 0 && &out[0] != &old[0] {
+		clear(old)
 	}
 	for i := range out {
 		out[i].version = version
@@ -983,10 +991,9 @@ func (a *spaceManagerAdapter) memberPointer(name string, id int64) (*Client, boo
 	return pc, ok
 }
 
-// isCurrentMember 校验 Manager 成员关系、token 与客户端指针是否一致。
-func (a *spaceManagerAdapter) isCurrentMember(sp *Space, name string, id int64, client *Client, token uint64) bool {
-	a.mu.RLock()
-	defer a.mu.RUnlock()
+// isCurrentMemberLocked 校验 Manager 成员关系、token 与客户端指针是否一致；
+// 调用方必须持有 adapter.mu 读锁（或写锁）。
+func (a *spaceManagerAdapter) isCurrentMemberLocked(sp *Space, name string, id int64, client *Client, token uint64) bool {
 	key := a.spaceKeyLocked(sp, name)
 	if live := a.byKey[key]; live != nil && sp != nil && live != sp {
 		return false
@@ -1000,6 +1007,36 @@ func (a *spaceManagerAdapter) isCurrentMember(sp *Space, name string, id int64, 
 	}
 	pc, exists := a.memberClients[key][id]
 	return exists && pc == client
+}
+
+// isCurrentMember 校验 Manager 成员关系、token 与客户端指针是否一致。
+func (a *spaceManagerAdapter) isCurrentMember(sp *Space, name string, id int64, client *Client, token uint64) bool {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	return a.isCurrentMemberLocked(sp, name, id, client, token)
+}
+
+// memberStateFor 在单次 adapter.mu 读锁内完成成员版本 shadow 比对与精确成员复核，
+// 使版本观测与 token/指针复核在同一命名空间锁域内保持一致（锁外调用方已持 SpaceMutex）。
+// 返回 current 与 mismatch（name 非空且快照 version 与当前 Manager 版本不一致）。
+func (a *spaceManagerAdapter) memberStateFor(sp *Space, name string, id int64, client *Client, token, version uint64, deleted bool) (current, mismatch bool) {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	if name == "" {
+		return false, false
+	}
+	key := a.spaceKeyLocked(sp, name)
+	shadowKey := key
+	if sp == nil || a.byName[name] != sp {
+		shadowKey = a.lookupKeyLocked(name)
+	}
+	if a.manager.MemberVersion(shadowKey) != version {
+		mismatch = true
+	}
+	if deleted || client == nil {
+		return false, mismatch
+	}
+	return a.isCurrentMemberLocked(sp, name, id, client, token), mismatch
 }
 
 // snapshotState 返回当前命名空间的 Manager 确定性状态快照。

@@ -485,7 +485,8 @@ type Client struct {
 	readScope                 atomic.Pointer[callbackScope]             // 读协程回调 scope 缓存
 	readDeadlineCache         atomic.Pointer[clientReadDeadlineState]   // 最近一次已下发 socket 读截止缓存（读热路径复用）
 	callbackControlMu         sync.Mutex                                // 保护入站回调 Sequencer 惰性创建/关闭标记
-	callbackSeq               *callbackcontrol.Sequencer                // 入站消息回调顺序控制（仅 opt-in 启用时创建）
+	callbackSeq               *callbackcontrol.Sequencer                // 入站消息回调顺序控制（仅 opt-in 启用时创建；兼容投影）
+	callbackSeqPtr            atomic.Pointer[callbackcontrol.Sequencer] // 入站回调 Sequencer 原子读快路径
 	callbackSeqClosed         bool                                      // 入站回调 Sequencer 是否已关闭
 	TimeOut                   time.Duration                             // 超时时间
 	spaceRefs                 *Map[string, *Space]                      // 空间反向指针投影（非权威；成员关系权威在 spacemanager.Manager；由 rwMutex 保护）
@@ -570,6 +571,23 @@ type closeOutcome struct {
 	panicErr     error         // 回调/清理 panic 转换后的错误镜像
 }
 
+// cloneClientConfig 为客户端生成轻量独立配置快照：复制公开切片字段避免与 Server 配置共享可变切片，
+// 不深拷贝 TLS 证书缓存（客户端不读取 TLSCert，服务端监听仍在 fileTLSConfig 中独立克隆），
+// 避免每连接重复证书字节复制与 x509 解析。
+func cloneClientConfig(cfg *WSConfig) *WSConfig {
+	if cfg == nil {
+		return nil
+	}
+	cp := *cfg
+	if cfg.TrustedProxies != nil {
+		cp.TrustedProxies = append([]string(nil), cfg.TrustedProxies...)
+	}
+	if cfg.EventNameWhitelist != nil {
+		cp.EventNameWhitelist = append([]string(nil), cfg.EventNameWhitelist...)
+	}
+	return &cp
+}
+
 // NewWebSocketClient 新建 WebSocket 客户端连接。
 func NewWebSocketClient(
 	ID int64,
@@ -584,7 +602,7 @@ func NewWebSocketClient(
 		cfg = Server.configSnapshot()
 		if cfg != nil {
 			// 保存不可变快照，避免调用方运行期修改 Server.Config 引发竞态/不一致。
-			cfg = cfg.Clone()
+			cfg = cloneClientConfig(cfg)
 			if cfg.ConfigGeneration() == 0 {
 				cfg.SetConfigGeneration(Server.configGeneration())
 			}
@@ -3977,12 +3995,7 @@ func (c *Client) invokeAuth(s *Server, data *[]byte) (error, error) {
 	timer := c.clientHeartbeatClock().NewTimer(deadline.Sub(c.clientHeartbeatNow()))
 	defer timer.Stop()
 	done := make(chan authCallbackResult, 1)
-	var releaseSlotOnce sync.Once
-	releaseSlot := func() {
-		releaseSlotOnce.Do(func() {
-			<-sem
-		})
-	}
+	var slotReleased atomic.Bool
 	var mu sync.Mutex
 	finished := false
 	abandoned := false
@@ -4004,7 +4017,7 @@ func (c *Client) invokeAuth(s *Server, data *[]byte) (error, error) {
 			return
 		}
 		// 先释放槽位再投递完成结果，保证调用方返回时容量已归还。
-		releaseSlot()
+		releaseAuthSlot(sem, &slotReleased)
 		done <- res
 	}()
 	select {
@@ -4022,8 +4035,15 @@ func (c *Client) invokeAuth(s *Server, data *[]byte) (error, error) {
 		s.authTimeouts.Add(1)
 		s.authResidual.Add(1)
 		mu.Unlock()
-		releaseSlot()
+		releaseAuthSlot(sem, &slotReleased)
 		return fmt.Errorf("auth deadline exceeded: %w", context.DeadlineExceeded), nil
+	}
+}
+
+// releaseAuthSlot 幂等归还 OnAuth 并发槽位（回调完成与超时分支二选一归还）。
+func releaseAuthSlot(sem chan struct{}, released *atomic.Bool) {
+	if released.CompareAndSwap(false, true) {
+		<-sem
 	}
 }
 
@@ -4234,9 +4254,13 @@ func (c *Client) handleMessageWithScope(messageType int, data []byte, conn *webs
 		default:
 			var handler func(messageType uint32, client *Client, message *[]byte) error
 			if s != nil {
-				s.callbackCfgMu.RLock()
-				handler = s.OnBinaryMessage
-				s.callbackCfgMu.RUnlock()
+				if snap := s.callbackOnBinary.Load(); snap != nil {
+					handler = snap.handler
+				} else {
+					s.callbackCfgMu.RLock()
+					handler = s.OnBinaryMessage
+					s.callbackCfgMu.RUnlock()
+				}
 			}
 			if handler != nil {
 				c.runInboundCallback("Server.OnBinaryMessage", scope.goroutineID(), func() error {

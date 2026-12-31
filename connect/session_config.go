@@ -199,6 +199,12 @@ func dialWebSocketWithPlan(ctx context.Context, plan dialPlan) (*websocket.Conn,
 	}
 }
 
+// 默认无状态回调在连接间共享，避免每次建连/重连为每个回调构造捕获闭包。
+var (
+	defaultConnectByteCallback  = func(*[]byte) error { return nil }
+	defaultConnectCloseCallback = func(int64, string) error { return nil }
+)
+
 // newWebSocketClientWithPrepared 使用不可变会话快照创建独立客户端连接。
 // 每个会话仍独立创建协议状态、发送队列与连接生命周期状态；noAuth 为本次会话实际认证模式。
 func newWebSocketClientWithPrepared(
@@ -278,15 +284,12 @@ func newWebSocketClientWithPrepared(
 		errorNotifyQueueSize: errorNotifyQueueSize,
 	}
 
-	// 认证
-	client.OnAuth = func(_ *[]byte) error {
-		return nil
-	}
-
-	// 心跳
-	client.OnHeartbeat = func(_ *[]byte) error {
-		return nil
-	}
+	// 认证/心跳/pong/重连/关闭默认无状态回调共享同一函数，避免每会话闭包分配。
+	client.OnAuth = defaultConnectByteCallback
+	client.OnHeartbeat = defaultConnectByteCallback
+	client.OnPong = defaultConnectByteCallback
+	client.OnReConnect = defaultConnectByteCallback
+	client.OnClose = defaultConnectCloseCallback
 
 	// 错误处理
 	client.OnError = func(et ws.EventError, err error) {
@@ -299,21 +302,6 @@ func newWebSocketClientWithPrepared(
 			return errors.New("message is nil")
 		}
 		return client.Pong(string(*message))
-	}
-
-	// pong
-	client.OnPong = func(_ *[]byte) error {
-		return nil
-	}
-
-	// 重连机制
-	client.OnReConnect = func(_ *[]byte) error {
-		return nil
-	}
-
-	// 关闭
-	client.OnClose = func(_ int64, _ string) error {
-		return nil
 	}
 
 	if noAuth {

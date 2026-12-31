@@ -1169,17 +1169,28 @@ func (s *Server) deliverHeartbeatCloseTargets(targets []heartbeatTarget) {
 	}
 }
 
-// 在注册表写锁下清理扫描发现的无效/已关闭客户端条目。
+// legacyCleanupBatchSize 限制单次 ServerMutex 写锁内清理的 legacy 心跳目标数量，
+// 避免大批量清理解除一次性占用写锁阻塞注册/心跳事务。
+const legacyCleanupBatchSize = 64
+
+// 在注册表写锁下分批清理扫描发现的无效/已关闭客户端条目。
+// 每批锁内仍通过 deleteClientOwnerLocked 复核 owner 身份，跨批释放锁不破坏不变量。
 func (s *Server) applyLegacyCleanupTargets(targets []heartbeatTarget) {
 	if len(targets) == 0 {
 		return
 	}
 	lock := s.serverLock()
-	lock.Lock()
-	for _, target := range targets {
-		s.deleteClientOwnerLocked(target.id, target.client)
+	for start := 0; start < len(targets); start += legacyCleanupBatchSize {
+		end := start + legacyCleanupBatchSize
+		if end > len(targets) {
+			end = len(targets)
+		}
+		lock.Lock()
+		for _, target := range targets[start:end] {
+			s.deleteClientOwnerLocked(target.id, target.client)
+		}
+		lock.Unlock()
 	}
-	lock.Unlock()
 }
 
 // 应用 legacy 扫描结果：先投递关闭目标，再清理无效注册表条目。
@@ -1227,7 +1238,9 @@ func (s *Server) rebuildHeartbeatIndex(cfg heartbeatRuntimeConfig, nowInfo heart
 }
 
 // heartbeatHealthCheck 在 ServerMutex + heartbeatIndexMu 读锁下校验索引/兼容集合与注册表一致性。
-// 结构检查保持 O(shards)，并抽样校验 token 身份。
+// 结构检查保持 O(shards)，并抽样校验 token 身份；索引/兼容集合在 heartbeatIndexMu
+// 保护下完成快照后即释放该全局锁，对 live Map 的 identity 校验在 ServerMutex 读锁内完成，
+// 保持与删除/注册事务的原子语义一致。
 func (s *Server) heartbeatHealthCheck() bool {
 	if s == nil {
 		return true
@@ -1236,18 +1249,21 @@ func (s *Server) heartbeatHealthCheck() bool {
 	lock.RLock()
 	defer lock.RUnlock()
 	s.heartbeatIndexMu.RLock()
-	defer s.heartbeatIndexMu.RUnlock()
 	idx := s.heartbeatIdx
 	if idx == nil {
-		return s.clients == nil || s.clients.Len() == len(s.heartbeatCompat)
+		compatLen := len(s.heartbeatCompat)
+		s.heartbeatIndexMu.RUnlock()
+		return s.clients == nil || s.clients.Len() == compatLen
 	}
-	clientsLen := s.clients.Len()
-	compatLen := len(s.heartbeatCompat)
 	var tracked, buckets int64
 	bad := false
 	type tokenSample struct {
 		id    int64
 		token uint64
+	}
+	type compatSample struct {
+		id     int64
+		client *Client
 	}
 	var samples []tokenSample
 	const fullTokenCheckLimit = 8
@@ -1273,19 +1289,32 @@ func (s *Server) heartbeatHealthCheck() bool {
 		}
 		sh.mu.Unlock()
 	}
+	idxTracked := idx.tracked.Load()
+	idxBuckets := idx.buckets.Load()
+	var compat []compatSample
+	if n := len(s.heartbeatCompat); n > 0 {
+		compat = make([]compatSample, 0, n)
+		for id, ce := range s.heartbeatCompat {
+			compat = append(compat, compatSample{id: id, client: ce.client})
+		}
+	}
+	s.heartbeatIndexMu.RUnlock()
+
+	clientsLen := s.clients.Len()
 	for _, sample := range samples {
 		cur, ok := s.clients.Get(sample.id)
 		if !ok || cur == nil || sample.token == 0 || cur.connState.RegistrationToken() != sample.token {
 			bad = true
 		}
 	}
-	if idx.tracked.Load() != tracked || idx.buckets.Load() != buckets {
+	if idxTracked != tracked || idxBuckets != buckets {
 		bad = true
 	}
-	if buckets > tracked || int64(clientsLen) != tracked+int64(compatLen) {
+	if buckets > tracked || int64(clientsLen) != tracked+int64(len(compat)) {
 		bad = true
 	}
-	for id, ce := range s.heartbeatCompat {
+	for _, ce := range compat {
+		id := ce.id
 		cur, ok := s.clients.Get(id)
 		if !ok || cur != ce.client {
 			bad = true

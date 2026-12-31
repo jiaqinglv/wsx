@@ -986,12 +986,9 @@ func (c *ClientConnect) asyncWriteMessage(messageType int, data []byte, deadline
 	if conn == nil || status == ws.CLOSED {
 		return errConnectionClosed
 	}
+	// 每次写前刷新绝对截止时间（普通写/关闭排空均显式传入），无需写后清空。
 	_ = conn.SetWriteDeadline(deadline)
-	if err := conn.WriteMessage(messageType, data); err != nil {
-		return err
-	}
-	_ = conn.SetWriteDeadline(time.Time{})
-	return nil
+	return conn.WriteMessage(messageType, data)
 }
 
 // writeAsyncFrame 写出一帧并驱动可选所有权租约生命周期：

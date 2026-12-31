@@ -80,11 +80,13 @@ type stopNotifier struct {
 
 	mu               sync.Mutex
 	cond             *sync.Cond
-	terminalQueue    []*stopNotifyTerminalTask
-	errorQueue       []*stopNotifyErrorTask // 环形缓冲区（len 为容量，空时置 nil）
-	errorHead        int                    // 环形缓冲区首个槽位下标
-	errorSpan        int                    // 从 errorHead 起占用的槽位数（含被淘汰的 nil 槽）
-	errorLive        int                    // 仍在队列中的有效错误任务数
+	terminalQueue    []*stopNotifyTerminalTask // 环形缓冲区（len 为容量，空时置 nil）
+	terminalHead     int                       // 终端环形缓冲区首个槽位下标
+	terminalCount    int                       // 终端环形缓冲区有效任务数
+	errorQueue       []*stopNotifyErrorTask    // 环形缓冲区（len 为容量，空时置 nil）
+	errorHead        int                       // 环形缓冲区首个槽位下标
+	errorSpan        int                       // 从 errorHead 起占用的槽位数（含被淘汰的 nil 槽）
+	errorLive        int                       // 仍在队列中的有效错误任务数
 	activeErrClients map[*Client]int
 	slotsInUse       int
 	stopping         bool
@@ -278,7 +280,7 @@ func (s *Server) submitStopTerminal(entry *closingEntry) error {
 	}
 	if !entry.submitted {
 		entry.submitted = true
-		notify.terminalQueue = append(notify.terminalQueue, &stopNotifyTerminalTask{
+		notify.appendTerminalLocked(&stopNotifyTerminalTask{
 			entry:   entry,
 			client:  entry.client,
 			outcome: entry.outcome,
@@ -391,6 +393,63 @@ func outcomeFinalError(o *closeOutcome) error {
 		return nil
 	}
 	return joinNonNilErrors(o.baseErr, o.callbackErr, o.panicErr)
+}
+
+// terminalAtLocked 返回逻辑下标 i 对应的终端环形物理槽位；调用方需持有 n.mu。
+func (n *stopNotifier) terminalAtLocked(i int) *stopNotifyTerminalTask {
+	idx := n.terminalHead + i
+	if idx >= len(n.terminalQueue) {
+		idx -= len(n.terminalQueue)
+	}
+	return n.terminalQueue[idx]
+}
+
+// appendTerminalLocked 将终端任务追加到环形队列尾部；调用方需持有 n.mu。
+func (n *stopNotifier) appendTerminalLocked(task *stopNotifyTerminalTask) {
+	if n.terminalCount == 0 {
+		n.terminalQueue = []*stopNotifyTerminalTask{task}
+		n.terminalHead = 0
+		n.terminalCount = 1
+		return
+	}
+	if n.terminalCount == len(n.terminalQueue) {
+		buf := make([]*stopNotifyTerminalTask, len(n.terminalQueue)*2)
+		for i := 0; i < n.terminalCount; i++ {
+			buf[i] = n.terminalAtLocked(i)
+		}
+		n.terminalQueue = buf
+		n.terminalHead = 0
+	}
+	idx := n.terminalHead + n.terminalCount
+	if idx >= len(n.terminalQueue) {
+		idx -= len(n.terminalQueue)
+	}
+	n.terminalQueue[idx] = task
+	n.terminalCount++
+}
+
+// popTerminalLocked 从环形队列头部取出终端任务；空队列返回 nil。调用方需持有 n.mu。
+func (n *stopNotifier) popTerminalLocked() *stopNotifyTerminalTask {
+	if n.terminalCount == 0 {
+		return nil
+	}
+	task := n.terminalQueue[n.terminalHead]
+	n.terminalQueue[n.terminalHead] = nil
+	n.terminalHead++
+	if n.terminalHead == len(n.terminalQueue) {
+		n.terminalHead = 0
+	}
+	n.terminalCount--
+	if n.terminalCount == 0 {
+		n.terminalQueue = nil
+		n.terminalHead = 0
+	}
+	return task
+}
+
+// terminalQueueDepthLocked 返回当前待派发终端任务数；调用方需持有 n.mu。
+func (n *stopNotifier) terminalQueueDepthLocked() int {
+	return n.terminalCount
 }
 
 // normalizeErrorRingLocked 处理 errorQueue 被直接置 nil（复位）时的元数据一致性。
@@ -563,18 +622,13 @@ func (n *stopNotifier) worker() {
 		n.normalizeErrorRingLocked()
 		var term *stopNotifyTerminalTask
 		var errTask *stopNotifyErrorTask
-		if len(n.terminalQueue) > 0 {
-			term = n.terminalQueue[0]
-			n.terminalQueue[0] = nil
-			n.terminalQueue = n.terminalQueue[1:]
-			if len(n.terminalQueue) == 0 {
-				n.terminalQueue = nil
-			}
+		if term = n.popTerminalLocked(); term != nil {
+			// 终端任务优先派发（FIFO 由环形队列保证）。
 		} else if idx := n.pickErrorLocked(); idx >= 0 {
 			errTask = n.removeErrorAtLocked(idx)
 			n.activeErrClients[errTask.client]++
 		} else {
-			if n.stopping && len(n.terminalQueue) == 0 && n.errorLive == 0 {
+			if n.stopping && n.terminalCount == 0 && n.errorLive == 0 {
 				n.workersLeft--
 				if n.workersLeft == 0 {
 					close(n.exitCh)

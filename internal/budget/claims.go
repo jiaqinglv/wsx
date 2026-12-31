@@ -37,6 +37,9 @@ func NewClaims(maxEntries int) *Claims {
 
 // Acquire 分配下一个 claim 索引；超过容量时返回 false（索引不保证可复用）。
 func (c *Claims) Acquire() (uint64, bool) {
+	if c.limit == 0 {
+		return 0, false
+	}
 	idx := c.next.Add(1) - 1
 	if idx >= uint64(c.limit) {
 		return 0, false
@@ -45,21 +48,14 @@ func (c *Claims) Acquire() (uint64, bool) {
 }
 
 // Release 将 claim 标记为已释放；越界或重复释放返回 false。
+// 使用单条原子位或获取旧值，避免同一 word 上并发释放时的 CAS 重试循环。
 func (c *Claims) Release(claim uint64) bool {
 	if claim >= uint64(c.limit) {
 		return false
 	}
-	word := &c.words[claim/64]
-	mask := uint64(1) << (claim % 64)
-	for {
-		old := word.Load()
-		if old&mask != 0 {
-			return false
-		}
-		if word.CompareAndSwap(old, old|mask) {
-			return true
-		}
-	}
+	word := &c.words[claim>>6]
+	mask := uint64(1) << (claim & 63)
+	return word.Or(mask)&mask == 0
 }
 
 // Capacity 返回 claim 容量。

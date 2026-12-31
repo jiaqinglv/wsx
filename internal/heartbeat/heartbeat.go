@@ -123,7 +123,7 @@ func FloorDiv(a, b int64) int64 {
 
 // SetDiff 返回 a 与 b 的对称差（仅出现在其中一个集合的元素）。
 func SetDiff(a, b map[int64]struct{}) map[int64]struct{} {
-	diff := make(map[int64]struct{})
+	diff := make(map[int64]struct{}, len(a)+len(b))
 	for id := range a {
 		if _, ok := b[id]; !ok {
 			diff[id] = struct{}{}
