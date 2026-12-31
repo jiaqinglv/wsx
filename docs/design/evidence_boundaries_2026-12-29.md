@@ -1,6 +1,6 @@
 # 证据边界声明（2026-12-29）
 
-> 状态：**仓库内证据边界说明，不是发布签核或独立评审结论**。本文汇总本仓库现有测试、基准、profile、压测与回滚演练证据的适用范围与边界，避免将本地单机短采样误当作生产 SLA、外部环境验证或独立签核。**不伪造 PASS、数值或签名**；正式独立评审仍待外部。**2026-12-31 追加（PRF-6c）**：新增 [`../performance/prf6c_signoff_template_2026-12-31.md`](../performance/prf6c_signoff_template_2026-12-31.md) 独立 driver 主机/真实网络/TLS/Nginx/目标硬件签核模板，状态为**待外部签核/未完成**（模板不含 PASS 或外部证据）；2026-12-30/31 第二批性能优化（PRF-1/3/4a/4b/5/6a/6b 部分，见 [`../performance/performance_architecture_fix_plan_2026-12-30.md`](../performance/performance_architecture_fix_plan_2026-12-30.md) §8/§9）不改变本文任何证据边界或默认值；PRF-2 默认化决策表见 [`../performance/prf2_defaultization_decision_2026-12-31.md`](../performance/prf2_defaultization_decision_2026-12-31.md)（无默认翻转获批）。
+> 状态：**仓库内证据边界说明，不是发布签核或独立评审结论**。本文汇总本仓库现有测试、基准、profile、压测与回滚演练证据的适用范围与边界，避免将本地单机短采样误当作生产 SLA、外部环境验证或独立签核。**不伪造 PASS、数值或签名**；正式独立评审仍待外部。**2026-12-31 追加（PRF-2/PRF-6c 与第三批）**：新增 [`../performance/prf6c_signoff_template_2026-12-31.md`](../performance/prf6c_signoff_template_2026-12-31.md) 独立 driver 主机/真实网络/TLS/Nginx/目标硬件签核模板，状态为**待外部签核/未完成**（模板不含 PASS 或外部证据）；新增 [`../performance/prf2_defaultization_decision_2026-12-31.md`](../performance/prf2_defaultization_decision_2026-12-31.md) 默认化决策表（无默认翻转获批）；2026-12-30/31 第一批/第二批/第三批性能优化（PRF-1/3/4a/4b/5/6a/6b 部分，代码提交 `fec2e84` / 文档提交 `b911f6f`，见 [`../performance/performance_architecture_fix_plan_2026-12-30.md`](../performance/performance_architecture_fix_plan_2026-12-30.md) §8/§9/§10）不改变本文任何证据边界或默认值；评审跟进见 [`../performance/performance_implementation_review_2026-12-31.md`](../performance/performance_implementation_review_2026-12-31.md)（仓库内评审，非外部签核）。
 
 - 日期：2026-12-29
 - 适用范围：`docs/`、`testdata/bench/` 及本轮新增的 `rollback-drill-2026-12-29-maprange-*`、`profiles_review_2026-12-29.md`、`lockgraph_unresolved_audit_2026-12-29.md` 所引用的全部证据。
@@ -33,7 +33,7 @@
 
 ## 3. 历史 commit 与 Go 版本边界
 
-- **当前仓库状态**：`HEAD = c5980c4`（`docs: 回填 CI 全绿与 50k 长稳签核状态`；主工作区另有并行未提交改动，本任务未触碰）。当前工作区 `go.mod` 已声明 `go 1.27.5`（该版本声明改动为既有未提交改动，非本任务修改）；`HEAD c5980c4` 提交内 `go.mod` 仍为 `go 1.26.12`。因此本轮回滚演练 worktree（基于 `HEAD c5980c4`）的 `go.mod` 声明为 `go 1.26.12`，实际构建/测试工具链为本地 `go1.27.5-X:nodwarf5 linux/amd64`，已在证据文件头如实记录。依据：[回滚演练证据文件](../../testdata/bench/rollback-drill-2026-12-29-maprange-old.txt)。
+- **当前仓库状态（历史快照，2026-12-29 记录，不代表 2026-12-31 当前状态）**：当时 `HEAD = c5980c4`（`docs: 回填 CI 全绿与 50k 长稳签核状态`；主工作区另有并行未提交改动，本任务未触碰）。当时工作区 `go.mod` 已声明 `go 1.27.5`（该版本声明改动为既有未提交改动，非本任务修改）；`HEAD c5980c4` 提交内 `go.mod` 仍为 `go 1.26.12`。因此本轮回滚演练 worktree（基于当时 `HEAD c5980c4`）的 `go.mod` 声明为 `go 1.26.12`，实际构建/测试工具链为本地 `go1.27.5-X:nodwarf5 linux/amd64`，已在证据文件头如实记录。当前仓库（2026-12-31）代码提交为 `fec2e84`、文档提交为 `b911f6f`；上述 `c5980c4` 仅作为该次回滚演练的历史快照保留。依据：[回滚演练证据文件](../../testdata/bench/rollback-drill-2026-12-29-maprange-old.txt)。
 - **当前证据提交 vs 历史提交**：
   - 历史 50k 10 分钟 soak r3 在提交 **`019f8e5`**（关闭类写错误分类修复）上完成并保留（[`writer_pool_soak_50k_r3_2026-12-27.md`](../performance/writer_pool_soak_50k_r3_2026-12-27.md)）；**该证据不是当前提交的重跑结果**。
   - 当前提交 **`508eafd`** 的 50k 10 分钟 soak 已在修正 `-server-duration 780s` 后单独完成并 PASS，原始证据与 hash 见 [`release_signoff_preprod_gray_soak_2026-12-28.md`](release_signoff_preprod_gray_soak_2026-12-28.md) §3.8；该证据是 `508eafd` 的运行事实，不应表述为 `019f8e5` 或之后 `c5980c4` 的重跑。

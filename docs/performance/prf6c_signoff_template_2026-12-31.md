@@ -27,7 +27,7 @@
 | 网络/代理（Nginx）负责人 | 待填 |
 | 独立评审人（external reviewer） | 待填 |
 | 发布/签核负责人 | 待填 |
-| 签核窗口（开始/结束 UTC，建议改为日历日期） | 待填 |
+| 签核窗口（开始/结束 UTC） | 待填 |
 | 结论（GO / NO-GO / 条件通过） | **待外部签核**（不得预填 PASS） |
 | 风险接受范围与回滚责任人 | 待填 |
 
@@ -90,13 +90,19 @@
 
 ## 4. 执行命令模板（外部环境按实际地址/参数填写后执行）
 
-> 以下命令为基于仓库现有 harness 的模板（参见 [`../../scripts/loadtest/README.md`](../../scripts/loadtest/README.md) 与 [`slo_decision_2026-12-29.md`](slo_decision_2026-12-29.md) §5）；执行前请记录 §2 指纹并把原始输出保存到 §5 归档目录。不得把模板命令写成已执行结果。
+> 以下命令为基于仓库现有 harness 的模板（参见 [`../../scripts/loadtest/README.md`](../../scripts/loadtest/README.md) 与 [`slo_decision_2026-12-29.md`](slo_decision_2026-12-29.md) §5）；执行前请记录 §2 指纹并把原始输出保存到 §5 归档目录。命令统一使用 shell 变量（`$ARCHIVE_DIR`、`$SERVER_ADDR`、`$SERVER_URL` 等），按 §4.1 设置并 export；跨主机执行时在对应主机设置同名变量。不得把模板命令写成已执行结果。
 
-### 4.1 构建与基线记录
+### 4.1 构建与基线记录（先设置 shell 变量）
 
 ```bash
 set -euo pipefail
-# 记录指纹（替换为实际机器执行，输出存档）
+# 必填：证据归档目录与目标环境地址；禁止用 loopback 地址做外部签核
+export ARCHIVE_DIR="${ARCHIVE_DIR:?set ARCHIVE_DIR to the evidence archive directory}"
+export SERVER_ADDR="${SERVER_ADDR:?set SERVER_ADDR (listen address on target server)}"
+export SERVER_URL="${SERVER_URL:?set SERVER_URL (ws:// real-network endpoint)}"
+mkdir -p "$ARCHIVE_DIR"
+
+# 记录指纹（在对应机器执行，输出存档）
 uname -a
 lscpu
 free -h
@@ -116,60 +122,84 @@ go build -o /tmp/wsx-loadtest ./scripts/loadtest
 # 【server 目标硬件】启动服务端（示例：性能 profile + pool4；地址/端口按目标部署）
 /tmp/wsx-loadtest -role server -profile performance \
   -config example/config.performance.json \
-  -listen <server-listen-addr> -server-duration 180s \
+  -listen "$SERVER_ADDR" -server-duration 180s \
   -stats-interval 2s -broadcast-interval 1s \
   -write-model pool -write-workers 4 \
-  -out <archive-dir>/server.json > <archive-dir>/server.txt 2>&1
+  -out "$ARCHIVE_DIR/server.json" > "$ARCHIVE_DIR/server.txt" 2>&1
 
-# 【独立 driver 主机】10k/20k 爬坡（按实际 server-url 填写；真实网络非 127.0.0.1）
+# 【独立 driver 主机】10k/20k 爬坡（SERVER_URL 为真实网络非 loopback 地址）
+set +e
 /tmp/wsx-loadtest -role client -profile performance \
   -config example/config.performance.json \
-  -server-url <ws-url> \
+  -server-url "$SERVER_URL" \
   -mode ramp -stages 10000,20000 -hold 5s \
   -send-interval 2s -broadcast-interval 1s -ramp-workers 16 \
   -stagger-echo=true \
-  -out <archive-dir>/driver-10k-20k.json > <archive-dir>/driver-10k-20k.txt 2>&1
+  -out "$ARCHIVE_DIR/driver-10k-20k.json" > "$ARCHIVE_DIR/driver-10k-20k.txt" 2>&1
+rc=$?
+set -e
+printf '%s\n' "$rc" > "$ARCHIVE_DIR/driver-10k-20k.rc"
 # 对照：默认 per-conn 路径（去掉 -write-model pool -write-workers 4，或 -write-model perconn）
 ```
 
 ### 4.3 50k 容量 / 长稳 soak（独立环境，30m/1h 由执行方确认窗口）
 
 ```bash
-# server（示例 1h soak；实际 -server-duration 需覆盖 hold + 排空余量）
+# server：-server-duration 0 表示运行直到收到 SIGINT/SIGTERM（避免固定 duration 不足覆盖 ramp+hold+排空）；
+# 长稳时长由 driver 的 -hold（示例 60m）控制，driver 结束并完成 drain 后向 server 发送 SIGINT/SIGTERM 优雅停止。
 /tmp/wsx-loadtest -role server -profile performance \
   -config example/config.performance.json \
-  -listen <server-listen-addr> -server-duration 3900s \
+  -listen "$SERVER_ADDR" -server-duration 0 \
   -stats-interval 2s -broadcast-interval 1s \
   -write-model pool -write-workers 4 \
-  -out <archive-dir>/soak-server.json > <archive-dir>/soak-server.txt 2>&1
+  -out "$ARCHIVE_DIR/soak-server.json" > "$ARCHIVE_DIR/soak-server.txt" 2>&1 &
+SERVER_PID=$!
+# 若 server 与 driver 位于不同主机，由操作方在 server 主机记录 PID 并在 driver 完成后执行同样信号。
 
-# driver（独立主机）
+# driver（独立主机；先按 §4.1 设置 SERVER_URL）
+set +e
 /tmp/wsx-loadtest -role client -profile performance \
   -config example/config.performance.json \
-  -server-url <ws-url> \
+  -server-url "$SERVER_URL" \
   -mode ramp -stages 50000 -hold 60m \
   -send-interval 2s -broadcast-interval 1s -ramp-workers 64 \
   -max-goroutines 300000 \
-  -out <archive-dir>/soak-driver.json > <archive-dir>/soak-driver.txt 2>&1
+  -out "$ARCHIVE_DIR/soak-driver.json" > "$ARCHIVE_DIR/soak-driver.txt" 2>&1
+rc=$?
+set -e
+printf '%s\n' "$rc" > "$ARCHIVE_DIR/soak-driver.rc"
+
+# driver 完成并排空后，优雅停止 server（跨主机时在 server 主机执行 kill -INT "$SERVER_PID" 或 Ctrl-C）
+kill -INT "$SERVER_PID"
+wait "$SERVER_PID"
 ```
 
 ### 4.4 TLS / mTLS+SNI / Nginx 链路
 
 ```bash
-# 直连 TLS / mTLS+SNI（使用预发/测试证书；记录证书/CA SHA-256 与有效期）
+# 设置证书/地址变量（使用预发/测试证书，不记录私钥内容）
+: "${SERVER_CERT:?set SERVER_CERT}"
+: "${SERVER_KEY:?set SERVER_KEY}"
+: "${CLIENT_CA:?set CLIENT_CA}"
+: "${CLIENT_CERT:?set CLIENT_CERT}"
+: "${CLIENT_KEY:?set CLIENT_KEY}"
+: "${SNI_HOST:?set SNI_HOST}"
+: "${WSS_URL:?set WSS_URL (wss:// real-network endpoint)}"
+
+# 直连 TLS / mTLS+SNI（记录证书/CA SHA-256 与有效期）
 /tmp/wsx-loadtest -role server -profile security \
-  -config example/config.security.json -cert <server.crt> -key <server.key> \
-  -mtls -client-ca <ca.crt> \
-  -listen <server-listen-addr> -server-duration 120s -stats-interval 1s \
-  -out <archive-dir>/mtls-server.json
+  -config example/config.security.json -cert "$SERVER_CERT" -key "$SERVER_KEY" \
+  -mtls -client-ca "$CLIENT_CA" \
+  -listen "$SERVER_ADDR" -server-duration 120s -stats-interval 1s \
+  -out "$ARCHIVE_DIR/mtls-server.json" > "$ARCHIVE_DIR/mtls-server.txt" 2>&1
 
 /tmp/wsx-loadtest -role client -profile security \
-  -config example/config.security.json -cert <server.crt> -key <server.key> \
-  -client-ca <ca.crt> -client-cert <client.crt> -client-key <client.key> \
-  -server-name <sni-host> -server-url <wss-url> \
+  -config example/config.security.json -cert "$SERVER_CERT" -key "$SERVER_KEY" \
+  -client-ca "$CLIENT_CA" -client-cert "$CLIENT_CERT" -client-key "$CLIENT_KEY" \
+  -server-name "$SNI_HOST" -server-url "$WSS_URL" \
   -mode ramp -stages 50,100 -hold 15s -send-interval 2s -broadcast-interval 1s \
   -ramp-workers 16 -dial-rate 100 \
-  -out <archive-dir>/mtls-driver.json
+  -out "$ARCHIVE_DIR/mtls-driver.json" > "$ARCHIVE_DIR/mtls-driver.txt" 2>&1
 
 # Nginx 链路：将 driver 的 -server-url 指向 Nginx wss 入口（记录 Nginx 配置 hash/版本），
 # 同时保留 Nginx access/error 日志与 upstream 连接统计。
@@ -178,16 +208,24 @@ go build -o /tmp/wsx-loadtest ./scripts/loadtest
 ### 4.5 慢消费者矩阵与门禁校验（按目标环境调整规模/源 IP/限速）
 
 ```bash
+# 独立 driver/真实网络：显式配置 --source-ips（driver 主机可用源 IP 逗号分隔）；
+# 若不需要多源 IP，显式传 --source-ips ""（空字符串会省略 driver 的 -source-ips，使用系统默认源地址）。
+: "${SOURCE_IPS:=}"
+: "${MAX_GOROUTINES_PEAK:?set MAX_GOROUTINES_PEAK}"
+: "${MAX_RSS_PEAK_KB:?set MAX_RSS_PEAK_KB}"
 python3 .github/scripts/run_slow_consumer_matrix.py \
   --profile performance --config example/config.performance.json \
   --clients 10000 --stages 10000 --hold 5s \
   --send-interval 2s --broadcast-interval 1s --stats-interval 2s \
-  --ramp-workers 16 --slow-consumer-mode stall \
-  --output-dir <archive-dir>/slow-consumer-matrix
+  --ramp-workers 16 --source-ips "$SOURCE_IPS" --slow-consumer-mode stall \
+  --output-dir "$ARCHIVE_DIR/slow-consumer-matrix"
 
+# 使用 §4.2 driver 的真实退出码（已写入 driver-10k-20k.rc）
+rc=$(cat "$ARCHIVE_DIR/driver-10k-20k.rc")
 python3 .github/scripts/check_loadtest.py --kind ramp \
-  --report <archive-dir>/driver-10k-20k.json --rc 0 --label signoff-ramp \
-  --min-completeness 99.9 --max-goroutines-peak <按档位> --max-rss-peak-kb <按档位>
+  --report "$ARCHIVE_DIR/driver-10k-20k.json" --rc "$rc" --label signoff-ramp \
+  --min-completeness 99.9 --max-goroutines-peak "$MAX_GOROUTINES_PEAK" \
+  --max-rss-peak-kb "$MAX_RSS_PEAK_KB"
 ```
 
 ## 5. 证据归档模板（每个场景独立目录）
