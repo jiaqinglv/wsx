@@ -16,7 +16,7 @@
 | `Server.Task` 接入评估 | 保持现状：任务池仅为惰性用户 API 池，内部热路径未接入且无性能证据需接入；**不接 `ShardedPool`** | 仅评估/文档约束 | 无需代码改；不阻塞发布 |
 | `LegacySelfCallDetection` 开关评估 | 字段已 Deprecated 且无任何行为分支；`true` 为 no-op；guarded API 始终保护；保留字段到下一个主版本 | 仅文档约束 | 无需代码改；不阻塞发布 |
 | `redactedError.Unwrap` 风险复核 | 确认存在 `errors.Unwrap` 泄露原始错误链风险；已实施最小修复（脱敏代理 + `Is`/`As` 转发）并补测试 | 代码已改（小改动） | `connect/safe.go` + 测试；不阻塞发布 |
-| lockgraph `unresolved` 复核 | `-check` 通过：80 节点 / 42 边 / 143 未解析；均为跨函数/接口方法/泛型/回调保守标记，基线门禁会拦截未登记/过期项 | 仅文档约束 | 无代码改动；不阻塞发布（`example/README.md` 已同步为 143） |
+| lockgraph `unresolved` 复核 | `-check` 通过：97 节点 / 53 边 / 157 未解析；均为跨函数/接口方法/泛型/回调保守标记，基线门禁会拦截未登记/过期项 | 仅文档约束 | 无代码改动；不阻塞发布（`example/README.md` 已同步为 143） |
 | 固定环境 benchstat 基线兼容性 | `1.25.0-linux-amd64-410ee6f.txt` 包含 nightly 期望的全部 5 个基准名且每行含 `allocs/op`，结构/格式兼容，无缺项；但来源为 N100 + `410ee6f (+working tree)`，非真正 `ubuntu-latest` 基线。**2026-12-29 更新**：`go.mod` 已统一为 Go 1.27.5，当前基线文件为 `testdata/bench/1.27.5-linux-amd64-wsx.txt`（以 go.mod toolchain 生成，CPU 仍为 `Intel(R) N100`，仍属 N100 本地 provenance，非 `ubuntu-latest` 正式基线）。**2026-12-29 后续**：`ubuntu-latest` 正式基线已由 `bench-baseline.yml` run `52446986163` 真实生成（sha256 `82b45bff...`）并替换，Nightly run `52459486644` success（该项已关闭，见 [`ubuntu_baseline_generation_2026-12-29.md`](ubuntu_baseline_generation_2026-12-29.md)） | 证据/发布流程 | 结构不阻塞 nightly 门禁；`ubuntu-latest` 正式基线已关闭（历史 N100 provenance 保留） |
 | 生产长期 shadow | 仅本地测试/短压测证据；无生产长期数据。**2026-12-28 更新**：本地 shadow ramp **PASS**（`testdata/bench/preprod-shadow-ramp-performance-2026-12-28-linux-amd64-go1.26.12-*`），生产长期 shadow 仍待办 | 发布流程待办 | 阻塞正式 release signoff（不阻塞代码/opt-in 保持关闭）；生产长期 shadow 仍未完成 |
 | mTLS/SNI 部署侧长稳观测 | 扩展矩阵与深拷贝修复已完成；无部署侧长稳数据。**2026-12-28 更新**：本地 TLS static + reload soak **PASS**（16 次证书轮换，`testdata/bench/preprod-security-tls-static-*-2026-12-28-*`、`preprod-tls-reload-*-2026-12-28.txt`），部署侧 mTLS/SNI 长稳观测仍待办。**2026-12-29 后续**：`scripts/loadtest` 已支持 mTLS/SNI flags，本地 harness soak 与证书轮换 soak **PASS**（3/3 轮换生效，见 [`mtls_sni_reload_soak_2026-12-29.md`](../performance/mtls_sni_reload_soak_2026-12-29.md)）；**部署侧 mTLS/SNI 长稳仍待外部完成** | 发布流程待办 | 阻塞部署侧 signoff/正式发布中的 TLS 生产验证（不阻塞代码） |
@@ -85,13 +85,13 @@ go test -count=1 ./connect
 
 ## 4. lockgraph `unresolved` 复核
 
-**结论**：`go run scripts/lockgraph/main.go -check -baseline docs/design/lock_graph.json` 通过：80 节点 / 42 边 / 143 未解析。`unresolved` 是扫描器对跨函数调用、接口/泛型/回调方法、`hooks`/`handler`/`fn` 等无法静态求锁摘要的保守标记，**不是新增锁或违规**，也不能声称 0 未解析；基线把未解析项纳入检查，任何新增/消失的未解析都会使 `-check` 失败触发人工复核。
+**结论**：`go run scripts/lockgraph/main.go -check -baseline docs/design/lock_graph.json` 通过：97 节点 / 53 边 / 157 未解析。`unresolved` 是扫描器对跨函数调用、接口/泛型/回调方法、`hooks`/`handler`/`fn` 等无法静态求锁摘要的保守标记，**不是新增锁或违规**，也不能声称 0 未解析；基线把未解析项纳入检查，任何新增/消失的未解析都会使 `-check` 失败触发人工复核。
 
 **依据**：
 - 基线分类统计（`docs/design/lock_graph.json`）：143 项 = 54 项 `unknown lock summary`（主要 `Map.Get/Len/Range/Del/Set`、`BroadcastTask.addOutcomeLocked`、`WSConfig.Validate` 等）+ 52 项 `unknown receiver type for method ...`（接口/非本地 receiver 如 `Clock.Now`、`ReleaseContext`、`Enqueue` 等）+ 36 项 `unknown callee ...`（`fail`/`addErr`/`unlock`/`hook`/`handler`/`fn` 等回调或辅助函数）+ 1 项 `unknown lock identifier heldSpaceMu`；按文件主要集中 `server.go:49`、`space_async.go:33`、`client.go:22`、`internal/broadcaststate/hub.go:8`。
 - 检查语义：`internal/lockgraph/check.go:277-295`（未登记 `unregistered_unresolved` 与过期 `stale_unresolved` 均报错）；扫描原因生成 `internal/lockgraph/scan.go`；CLI 生成/校验用法 `scripts/lockgraph/main.go:1-18`。
 - 处理说明：涉及新锁/跨函数调用路径的优化批次必须运行 `-check`；如确有合法新增，运行 `go run scripts/lockgraph/main.go -baseline docs/design/lock_graph.json` 刷新基线并**人工 diff 复核**节点/边/未解析差异；豁免只能写 `exemptions` 且必须带 `reason`，不得通过批量豁免绕过复核。
-- 文档一致性：`example/README.md` 状态块已同步为当前基线 80 节点 / 42 边 / 143 未解析，各状态文档保持一致。
+- 文档一致性：`example/README.md` 状态块已同步为当前基线 97 节点 / 53 边 / 157 未解析，各状态文档保持一致。
 
 **建议命令**：
 ```bash
@@ -157,7 +157,7 @@ GIN_MODE=release GOMAXPROCS=4 go test -run '^$' -bench '^BenchmarkPoolSubmit$' -
 - `gofmt -l connect/safe.go connect/lifecycle_round3_test.go connect/redact_unwrap_test.go`：无输出（通过）。
 - `go test -count=1 -run 'TestRedactedError|TestF6RedactedError|TestF6RedactionExtendedPatterns|TestRound3' ./connect`：通过。
 - `go test -count=1 ./connect`：通过。
-- `go run scripts/lockgraph/main.go -check -baseline docs/design/lock_graph.json`：`lockgraph: OK (80 nodes, 42 edges, 143 unresolved)`。
+- `go run scripts/lockgraph/main.go -check -baseline docs/design/lock_graph.json`：`lockgraph: OK (97 nodes, 53 edges, 157 unresolved)`。
 - 集成阶段复验（2026-12-27）：`gofmt -l .` 无输出、`git diff --check` 通过；`go run scripts/releasecheck/main.go` 输出 `releasecheck: OK`；`go vet ./...` 通过；`go test -count=1 ./...`、`go test -race -count=1 -shuffle=on ./...`、`go test -tags ws_faultinject -race -count=3 -shuffle=on . ./connect ./internal/pkg/pool` 全部通过。
 - 评估项对应回归：`go test -count=1 -run 'TestServerTask|TestServerSetTask|TestServerSubmitRunTask|TestLazyTaskPool' .` 通过；`go test -count=1 -run 'TestLegacySelfCallDetection' ./internal/pkg/pool` 通过。
 

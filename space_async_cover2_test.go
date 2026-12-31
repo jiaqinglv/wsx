@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -123,6 +125,8 @@ func TestSpaceBroadcastAsyncRunJobRecoverPanicCoverage(t *testing.T) {
 	h.mu.Unlock()
 }
 
+var asyncCover2AuthSpaceSeq atomic.Uint64
+
 func TestSpaceBroadcastAsyncRunBatchExtraCoverage(t *testing.T) {
 	srv := asyncTestServer(t, nil)
 	h := srv.spaceBroadcastHubForUse()
@@ -142,7 +146,9 @@ func TestSpaceBroadcastAsyncRunBatchExtraCoverage(t *testing.T) {
 	})
 
 	t.Run("batch-start-auth-policy-not-bound", func(t *testing.T) {
-		sp := &Space{name: "batch-auth", spaceMutex: new(sync.RWMutex), recheckAuthOnSend: true, spaceAuth: func(*Client) bool { return true }}
+		// 未注册 Space 的 owner 为空，会复用进程级 fallback 适配器；
+		// 使用唯一空间名避免 -count 重复运行时复用上一轮建连成员 token 导致跳过。
+		sp := &Space{name: fmt.Sprintf("batch-auth-%d", asyncCover2AuthSpaceSeq.Add(1)), spaceMutex: new(sync.RWMutex), recheckAuthOnSend: true, spaceAuth: func(*Client) bool { return true }}
 		task := newDirectTask(context.Background(), sp)
 		task.hub = h
 		task.snapshotTaken = true

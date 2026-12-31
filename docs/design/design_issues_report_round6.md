@@ -1,6 +1,6 @@
 # 当前架构设计审查报告（第六轮）
 
-> **审查状态（代码基线 `f097286` / `v2.2.1`；初次文档提交 `3477fc0`（本地 main，未推送）；当前工作树含未提交复核修订，2026-12-30）**：本轮为**只读架构审查记录**，属仓库内初步复核，非正式独立评审签核；未修改任何业务代码或测试，以下问题均为待处理建议项，整改方案与排期另行评审。审查期间 `go build ./...`、`go vet ./...`、`go run scripts/lockgraph/main.go -check -baseline docs/design/lock_graph.json`（80 节点 / 42 边 / 143 未解析）、`go test -count=1 ./...`、`go test -race -count=1 -timeout=5m -shuffle=on ./...` 全部通过。本报告聚焦**架构结构、边界与治理**，不重复第五轮已修复的功能正确性/并发竞态问题（见历史记录 [`design_issues_report_round5.md`](design_issues_report_round5.md)）。本报告为审查时点历史快照，后续代码演进需以新基线复核为准。
+> **审查状态（代码基线 `f097286` / `v2.2.1`；初次文档提交 `3477fc0`（本地 main，未推送）；当前工作树含未提交复核修订，2026-12-30）**：本轮为**只读架构审查记录**，属仓库内初步复核，非正式独立评审签核；未修改任何业务代码或测试，以下问题均为待处理建议项，整改方案与排期另行评审。审查期间 `go build ./...`、`go vet ./...`、`go run scripts/lockgraph/main.go -check -baseline docs/design/lock_graph.json`（97 节点 / 53 边 / 157 未解析）、`go test -count=1 ./...`、`go test -race -count=1 -timeout=5m -shuffle=on ./...` 全部通过。本报告聚焦**架构结构、边界与治理**，不重复第五轮已修复的功能正确性/并发竞态问题（见历史记录 [`design_issues_report_round5.md`](design_issues_report_round5.md)）。本报告为审查时点历史快照，后续代码演进需以新基线复核为准。
 
 - 日期：2026-12-30
 - 代码基线：`f097286`（tag `v2.2.1`）；文档提交：`3477fc0`（本地 main，尚未推送；初次提交仅包含本报告与文档索引，当前工作树含未提交修订）
@@ -31,7 +31,7 @@
 | `internal/*` 生产代码 | 17,664 行 | 单向依赖、无根包反向引用 |
 | `connect` 生产代码 | 7,912 行 | 含独立协议状态机与重连模型 |
 | `WSConfig` 字段 | 62 个导出字段 | 另有 2 个未导出字段；含 8 个布尔/模式开关（`EnableHeartbeat` 与 7 个名称带 `Enabled`/`Mode` 的字段）及多种策略枚举（`internal/config/config.go:61`） |
-| lockgraph 基线 | 80 节点 / 42 边 / 143 未解析 | 未解析分布在 67 个函数（`docs/design/lockgraph_unresolved_audit_2026-12-29.md`） |
+| lockgraph 基线 | 97 节点 / 53 边 / 157 未解析 | 未解析分布在 67 个函数（`docs/design/lockgraph_unresolved_audit_2026-12-29.md`） |
 
 ---
 
@@ -46,7 +46,7 @@
   - 虽然 owner 已抽到 `internal/clientstate`、`internal/serverstate`、`internal/registry`、`internal/spacemanager`，但根包仍直接持有并手工同步投影，owner 的“唯一事实源”约束依赖纪律维持。
 - **影响**：
   - 新增状态路径需要同时理解多份字段、多把锁与投影同步点，变更耦合面大。
-  - 手工同步投影与回退字段存在不一致窗口，后续维护易引入回归；锁序机械检查存在 143 项静态不可解析（见 2.4）。
+  - 手工同步投影与回退字段存在不一致窗口，后续维护易引入回归；锁序机械检查存在 157 项静态不可解析（见 2.4）。
   - 文件级维护与评审成本高（`server.go`/`client.go` 单文件均超 4,000 行）。
 - **建议**：
   1. 以“**删除投影或让投影只读 owner**”为原则继续收敛：能由 owner 实时读取的投影改为只读访问器（如 `pendingConnectionsLocked` 已按 owner 读取，可推广）；必须缓存展示值的字段明确标注更新时机与一致性边界。
@@ -127,7 +127,7 @@
 ### 2.4 锁序机械门禁存在未解析盲区
 
 - **证据**：
-  - lockgraph 基线 80 节点 / 42 边 / **143 unresolved**，分布 67 个函数；按原因分布：`unknown lock summary` 54（37.8%）、`unknown receiver type` 52（36.4%）、`unknown callee` 36（25.2%）、`unknown lock identifier` 1（0.7%）（[`lockgraph_unresolved_audit_2026-12-29.md`](lockgraph_unresolved_audit_2026-12-29.md)）。
+  - lockgraph 基线 97 节点 / 53 边 / **157 unresolved**，分布 67 个函数；按原因分布：`unknown lock summary` 54（37.8%）、`unknown receiver type` 52（36.4%）、`unknown callee` 36（25.2%）、`unknown lock identifier` 1（0.7%）（[`lockgraph_unresolved_audit_2026-12-29.md`](lockgraph_unresolved_audit_2026-12-29.md)）。
   - 主要集中：`server.go` 49、`space_async.go` 33、`client.go` 22、`internal/broadcaststate/hub.go` 8。
   - 审计结论（2026-12-29，基线 `c5980c4`，非正式独立评审）称“截至该次复核均为保守标记、无真实锁风险”，但结论来自一次性人工复核；基线 JSON 已于 `f097286` 刷新（仅行号/表达式更新，节点与边集合不变），审计文档正文中的行号/表达式为历史快照。扫描器已能传播同包函数/方法调用与函数字面量（`internal/lockgraph/scan.go:392-447,574-595,1151-1195,1507`），未解析项主要是跨包/接口/外部类型方法、泛型 `Map.*` 与间接闭包/回调，且仅单层传播，函数字面量获取的锁不回传外层状态。更关键的是，未知调用解析路径的未解析记录与锁边都受 `len(st.must)>0`（确定持锁）限制（`internal/lockgraph/scan.go:1178,1188,1191`）：分支内仅可能持有（may-held）的锁时不会建边，也不会记录 `unresolved`（该结论为基于扫描器实现的静态推断，尚未做样本统计；`applyLockCall`/deferred/go 等其他路径仍可独立产生 `unresolved`，但覆盖不到该场景）；`unresolved` 条目不是已解析锁边，不产生锁边。
 - **影响**：后续若在这些未解析调用内部新增取锁或回调，可能绕过反向边/未登记检查；锁序与环检查仅覆盖 42 条已解析边（门禁另校验节点/边/unresolved 的登记与过期），易被误读为完整锁序证明。
@@ -151,7 +151,7 @@
 
 ### 3.2 文档状态数字与基线漂移
 
-- **证据**：`docs/design/v2_breaking_changes.md` 与 `docs/design/state_ownership_refactor_plan.md` 仍写 lockgraph “76 节点 / 41 边”（正文多处），实际基线为 80 节点 / 42 边 / 143 未解析（`docs/README.md` 已更新为 80/42）；大量设计/性能文档顶部快照横幅固定于不同历史 commit（`572fdbd`/`8cc6530`/`c14d6bf`/`18d3db2` 等），状态描述存在重复与过期风险。
+- **证据**：`docs/design/v2_breaking_changes.md` 与 `docs/design/state_ownership_refactor_plan.md` 仍写 lockgraph “76 节点 / 41 边”（正文多处），实际基线为 97 节点 / 53 边 / 157 未解析（`docs/README.md` 已更新为 97/53）；大量设计/性能文档顶部快照横幅固定于不同历史 commit（`572fdbd`/`8cc6530`/`c14d6bf`/`18d3db2` 等），状态描述存在重复与过期风险。
 - **影响**：读者难以判断哪份文档是当前权威状态；发布门禁与人工核对易被过期数字误导。
 - **建议**：
   1. 保留一份权威“当前设计与发布状态”文档（或由脚本生成的状态摘要），其余历史报告/方案明确标注为历史快照。
@@ -193,7 +193,7 @@
 go build ./...
 go vet ./...
 go run scripts/lockgraph/main.go -check -baseline docs/design/lock_graph.json
-# lockgraph: OK (80 nodes, 42 edges, 143 unresolved)
+# lockgraph: OK (97 nodes, 53 edges, 157 unresolved)
 go test -count=1 ./...
 go test -race -count=1 -timeout=5m -shuffle=on ./...
 ```

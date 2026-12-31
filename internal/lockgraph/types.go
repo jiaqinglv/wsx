@@ -25,14 +25,14 @@ type ScanConfig struct {
 	SkipDirNames []string
 }
 
-// DefaultScanConfig 返回面向本仓库的默认扫描配置：根包文件 + internal 递归。
-// connect/adapters 暂不纳入默认范围：其锁域与根包状态锁高度耦合，扩大基线会显著
-// 增加节点/边与未解析项评审成本；当前门禁聚焦根包与 internal 锁序。
+// DefaultScanConfig 返回面向本仓库的默认扫描配置：根包文件 + internal/ 与
+// connect/ 递归。connect/ 的锁域与根包状态锁高度耦合，纳入扫描以静态门禁覆盖
+// closingGIDMu/owner/Client 锁序，避免仅靠人工评审。
 func DefaultScanConfig(root string) ScanConfig {
 	return ScanConfig{
 		Root:             root,
 		NonRecursiveDirs: []string{"."},
-		RecursiveDirs:    []string{"internal"},
+		RecursiveDirs:    []string{"internal", "connect"},
 		SkipDirNames:     []string{"testdata", "vendor", ".git"},
 	}
 }

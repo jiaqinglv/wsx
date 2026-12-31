@@ -218,4 +218,4 @@
 统计与代码规模参考：
 
 - 根包生产代码 20,955 行 / 29 文件；`server.go` 4,243 行 / 160 字段；`client.go` 4,182 行 / 86 字段；`space_async.go` 2,336 行；`writer_pool.go` 1,154 行；`connect` 生产代码 7,912 行（详见第六轮报告的统计口径）。
-- lockgraph 基线：80 节点 / 42 边 / 143 未解析（`docs/design/lock_graph.json`）。
+- lockgraph 基线：97 节点 / 53 边 / 157 未解析（`docs/design/lock_graph.json`）。

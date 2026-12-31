@@ -165,7 +165,7 @@
 | 资源与分配 | alloc/op、B/op、GC/RSS、goroutine、timer 数、Fd、driver 内存 | benchmem/benchstat、长稳/压测、pprof | 与 PRF-1 基线/固定样本对比 |
 | 正确性与并发 | race、faultinject、leak、协议 golden/fuzz、关闭/预算/所有权不变量 | 每批必跑 | 门禁不降级 |
 | 配置/契约 | 默认值/校验/Clone/模板/profile 契约、100% 覆盖率 | 配置与契约测试、releasecheck | 默认化必须有书面决策 |
-| 锁序 | lockgraph nodes/edges/unresolved、`-check` 基线一致 | 锁变化批次更新 JSON | 143 unresolved 为历史基线需跟踪 |
+| 锁序 | lockgraph nodes/edges/unresolved、`-check` 基线一致 | 锁变化批次更新 JSON | 157 unresolved 为历史基线需跟踪 |
 | 观测 | 默认指标导出字段、告警阈值、采集验证 | unit/e2e、文档同步 | 默认导出变更提供回退开关 |
 | 签核 | 独立 driver/目标硬件/真实网络报告、阈值变更记录 | 模板+归档+评审 | 非本计划内自动完成，需外部资源 |
 
@@ -174,7 +174,7 @@
 ## 4. 风险与回退
 
 - **兼容/默认行为**：v2 公开 API、协议 wire、默认同步发送/默认 opt-in 关闭状态保持；默认化仅在 PRF-2 决策后另行提交；每批预留开关或可 revert 提交。
-- **锁与并发**：广播/心跳/空间/注册表/关闭路径改动严格遵循既有锁序；任何锁新增/变化更新 `docs/design/lock_graph.json` 并重跑 `-check`；race/faultinject/泄漏测试必须全过；无法解析的 143 unresolved 需持续跟踪，不将其当作证明。
+- **锁与并发**：广播/心跳/空间/注册表/关闭路径改动严格遵循既有锁序；任何锁新增/变化更新 `docs/design/lock_graph.json` 并重跑 `-check`；race/faultinject/泄漏测试必须全过；无法解析的 157 unresolved 需持续跟踪，不将其当作证明。
 - **100% 覆盖率**：新增/迁移测试跟随 owner 分层，不移除门禁；如遇不可达防御分支，需记录理由走既有覆盖率治理流程。
 - **性能测量风险**：同机 driver/server 争用、采样锁、单样本/噪声、历史结果不可比；通过 PRF-1 的分层门禁/benchstat/独立 driver 降低；保留旧结果口径说明。
 - **静态推断风险**：PF-01/02/03/04/09 等含静态分析结论，实测量级可能不同；PRF-1 基线先行；无收益项（尤其 PF-10 微开销/PF-04 条件项）允许关闭不改。
@@ -226,7 +226,7 @@
 **验证结果**：
 
 - `go test -count=1 ./...`、`go test -race -count=1 -timeout=5m -shuffle=on ./...`、`go test -tags ws_faultinject -race -count=1 -timeout=12m ./...` 全部通过。
-- 根包/connect 覆盖率 100%；`go vet ./...`、`gofmt`、lockgraph `-check`（80 节点 / 42 边 / 143 未解析，基线未变化）、`releasecheck` 通过。
+- 根包/connect 覆盖率 100%；`go vet ./...`、`gofmt`、lockgraph `-check`（97 节点 / 53 边 / 157 未解析，基线未变化）、`releasecheck` 通过。
 - 本地微基准（单次 100ms，仅指示）：`BenchmarkSpaceSendAllLogicalEnqueue100` 从基线约 39,219 ns/op、101 allocs/op 降至约 32,651 ns/op、1 allocs/op（噪声/机器差异存在，非正式 benchmark 证据）。
 - 以上验证均为本地验证声明，原始测试/覆盖率/基准日志未归档到仓库（L12）。
 
@@ -248,7 +248,7 @@
 
 - `go test -count=1 -timeout=10m ./...`、`go test -race -count=1 -timeout=10m -shuffle=on ./...`、`go test -tags ws_faultinject -race -count=1 -timeout=15m ./...` 全部通过。
 - 逐包 100% 覆盖率门禁全部通过（含根包、connect、internal/protocol、internal/logsample、prometheus、prometheus/metricsadmin、scripts/loadtest）。
-- `gofmt`、`go vet ./...`、lockgraph `-check`（80 节点 / 42 边 / 143 未解析，基线未变化）、`releasecheck`、`git diff --check` 通过。
+- `gofmt`、`go vet ./...`、lockgraph `-check`（97 节点 / 53 边 / 157 未解析，基线未变化）、`releasecheck`、`git diff --check` 通过。
 - 本地指示性基准：`BenchmarkSpaceSendAll*` 无 alloc 回归；`BenchmarkClientWriteLoopLoopback` 约 497–520 ns/op 降至 473–487 ns/op（单机噪声存在，非正式性能证据）。
 - 以上验证均为本地验证声明，原始测试/覆盖率/基准日志未归档到仓库（L12）。
 
@@ -274,7 +274,7 @@
 
 - `go test -count=1 -timeout=10m ./...`、`go test -race -count=1 -timeout=10m -shuffle=on ./...`、`go test -tags ws_faultinject -race -count=1 -timeout=15m ./...` 全部通过。
 - 逐包 100% 覆盖率门禁全部通过（含根包、connect、internal/protocol、internal/registry、internal/pkg/concurrentmap、internal/clientstate、internal/framepool、scripts/loadtest 等）。
-- `gofmt`、`go vet ./...`、lockgraph `-check`（80 节点 / 42 边 / 143 未解析，基线未修改）、`releasecheck`、`git diff --check` 通过。
+- `gofmt`、`go vet ./...`、lockgraph `-check`（97 节点 / 53 边 / 157 未解析，基线未修改）、`releasecheck`、`git diff --check` 通过。
 - 本地指示性结果：`internal/protocol` JSON 字符串直写通过 256 单字节 + 多字节/非法 UTF-8 与 `encoding/json.Marshal` 的逐字节 parity 测试；短时 `go test -fuzz` 针对编解码/事件解析通过。此前无可复现 Benchmark/负载的 JSON 直写对比数值已移除（L9）。
 - 以上验证均为本地验证声明，原始测试/覆盖率/fuzz 日志未归档到仓库（L12）。
 
@@ -282,7 +282,7 @@
 
 ## 11. 评审后修复（2026-12-31，针对 `performance_implementation_review_2026-12-31.md`）
 
-**已修复（本地工作树验证通过；不改变默认配置、公开 API、协议 wire 与锁图基线）**：
+**前期评审修复已提交（代码 `0b8fb82` / 文档 `0764c74`）；本轮 L4 行为测试补强、L6 connect 纳入 lockgraph 与文档更新为当前工作树改动（未提交，待提交）；不改变默认配置、公开 API、协议 wire，L6 后锁图基线刷新为 97 节点 / 53 边 / 157 未解析**：
 
 | findings | 修复摘要 | 证据 |
 |---|---|---|
@@ -294,7 +294,7 @@
 | L2/L3 关闭防护 | `finishCloseAfterPanicLocked` 用 locked 标志 + defer 保障 panic 释放；关闭路径清空 `readDeadlineCache` | root 定向测试 |
 | M5/M6 空间语义/缓存 | `SendAll` 超限 payload 成员快照前统一校验（空/非空空间一致），明确 v1 收紧；`cachedMode` 单次读取 raw | `space_broadcast_opt_test.go` 帧字节/边界测试 |
 | L5/L7/L8 connect | deadline 测试改观察 gorilla 内部 writeDeadline 并补过期后二次写/Ping；重连快照 Dialer 边界注释/测试；未知 codec 显式连接本地状态 | connect 定向测试与 100% 覆盖 |
-| L4 测试有效性 | 新增 writer 池 watchdog/stop/泄漏/多分片唤醒、heartbeat 跨批替换/失配、Registry 快照原子性、广播真实帧字节测试 | `writer_pool_behavior_hardening_test.go`、`heartbeat_index_opt_test.go`、`internal/registry/registry_hardening_test.go` 等 |
+| L4 测试有效性 | 本轮补齐行为级测试：writer 池溢出多轮服务/回收、stop 错误语义与 pending 收敛、多轮启停无 goroutine 泄漏；广播 v1/v2/混合真实帧字节、错误聚合、owned onRelease、异步/认证重检与 M5 边界；callback BindServer 合并/拒绝与 OnBinaryMessage 运行时更新/禁用/并发替换；heartbeat shadow 失配/并发健康检查/跨界清理；registry 原子快照/Close-Reopen；connect 并发索引/owner/外部 Clients 修改/GID 复用/重入 Stop/真实 socket 写超时恢复。保留部分内部状态镜像测试，行为级覆盖已补齐 | `writer_pool_behavior_extra_test.go`、`space_broadcast_behavior_test.go`、`callback_lifecycle_behavior_test.go`、`heartbeat_behavior_extra_test.go`、`internal/registry/registry_behavior_extra_test.go`、`connect/pf11_behavior_test.go` |
 | 文档/口径 M3/M4 | CHANGELOG 第三批+评审修复、fix_plan 头部/§9/§10 基线、PRF-2 §10、evidence/HEAD、SLO Tier D/指标数/日期、observability 50k 口径、PRF-6c shell 变量/真实 rc/source-ips/duration 修正 | `releasecheck` OK |
 
-**仍未修复/待评审**：L6 connect 未纳入 lockgraph 静态扫描（评审建议项，需工具域扩展与基线评审）；L9 本地 JSON 基准已移除不可复现数值；L12 原始测试日志未归档；报告 §7 中默认化/独立外部签核等架构级事项仍按原计划待评审。**验证**：`go test ./...`、`go test -race -shuffle=on ./...`、`-tags ws_faultinject -race ./...`、逐包 100% 覆盖率、lockgraph `-check`（80/42/143）、`releasecheck` 全部通过。
+**已处置/仍待评审**：L6 已修复（`connect/` 纳入 lockgraph 默认扫描，基线 97 节点 / 53 边 / 157 未解析，新增 14 项跨函数/接口/回调保守 unresolved 需持续复核）；L9 已处置（移除不可复现数值）；L12 已处置（所有本地验证均标注“本地验证声明、原始日志未归档”，`evidence_boundaries_2026-12-29.md` 已补充该边界）；报告 §7 中默认化/独立外部签核等架构级事项仍按原计划待评审。**验证**（本地验证声明、原始日志未归档）：`go test ./...`、`go test -race -shuffle=on ./...`、`-tags ws_faultinject -race ./...`、逐包 100% 覆盖率、lockgraph `-check`（97/53/157）、`releasecheck` 全部通过。

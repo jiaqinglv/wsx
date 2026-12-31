@@ -10,7 +10,7 @@
 //	# 校验当前代码：未登记节点/边/未解析项、反向边、环、过期项
 //	go run scripts/lockgraph/main.go -check -baseline docs/design/lock_graph.json
 //
-// 默认只扫描根包非 _test.go 文件与 internal/ 下非 _test.go 文件。
+// 默认只扫描根包非 _test.go 文件与 internal/、connect/ 下非 _test.go 文件。
 // 豁免写在基线 JSON 的 exemptions 字段（kind=edge/node/unresolved，必须带 reason）。
 package main
 

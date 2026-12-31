@@ -178,7 +178,7 @@
 
 ## 10. 评审后修复状态（2026-12-31 实施复核）
 
-评审 findings 已由 7 个并行修复子代理处置；当前工作树代码为评审修复版本（未提交），评审报告保留原始 findings 供追溯。
+前期 findings 修复已提交为代码 `0b8fb82` 与文档 `0764c74`；本轮 L4 行为测试补强、L6 connect 纳入 lockgraph 与文档口径更新为当前工作树改动（未提交，待提交）。评审报告保留原始 findings 供追溯，所有本地验证均为本地验证声明、原始日志未归档。
 
 | 项 | 状态 | 修复/验证摘要 |
 |---|---|---|
@@ -192,14 +192,14 @@
 | M6 cachedMode 多次读取 | **已修复** | 单次读取 `cfg.SpaceManagerMode` 并用于比较/解析/存储；明确不支持同一 `*WSConfig` 并发原地写 |
 | L1 SealFrame | **已修复** | `payloadStart` 负值/小于 v1/v2 头长返回 `ErrInvalidMessage`，不 panic/截断；合法/非法边界、JSON/事件测试补齐 |
 | L2/L3 关闭防护 | **已修复** | `locked` 标志 + defer 保证 panic 释放 `rwMutex`；关闭路径清空 `readDeadlineCache`；lockgraph 仍 OK |
-| L4 测试有效性 | **部分修复** | 新增 writer 池 watchdog/stop/泄漏/多分片唤醒、heartbeat 跨批替换/失配、Registry 快照原子性、广播真实帧字节测试；部分内部状态镜像测试仍保留，但新增行为级覆盖 |
+| L4 测试有效性 | **已修复** | 本轮补齐行为级测试：`writer_pool_behavior_extra_test.go`（溢出多轮服务/回收、stop 错误语义与 pending 收敛、多轮启停无 goroutine 泄漏）、`space_broadcast_behavior_test.go`（v1/v2/混合真实帧字节、错误聚合、owned onRelease、异步/认证重检、M5 边界）、`callback_lifecycle_behavior_test.go`（BindServer 合并/拒绝、OnBinaryMessage 运行时更新/禁用/并发替换）、`heartbeat_behavior_extra_test.go`（shadow 失配/并发健康检查/跨界清理）、`internal/registry/registry_behavior_extra_test.go`（原子快照/Close-Reopen）、`connect/pf11_behavior_test.go`（并发索引/owner/外部 Clients 修改/GID 复用/重入 Stop/真实 socket 写超时恢复）；修复既有 `space_async_cover2_test.go` 在 `-count` 重复运行时复用进程级 fallback 空间名导致的非幂等失败；保留部分内部状态镜像测试，但行为级覆盖已补齐 |
 | L5 connect deadline 测试 | **已修复** | 改观察 gorilla 内部 `writeDeadline`，补过期后二次写/Ping；诚实注释 |
 | L7 重连快照边界 | **已修复** | connect 注释明确 Dialer/TLS/握手头构造期深拷贝、首次建连后修改需重建；新增被忽略边界测试；README 同步 |
 | L8 未知 codec 兜底 | **已修复** | 显式 switch v1/v2，未知版本使用连接本地状态，不再共享 v2 |
-| L6 connect lockgraph 扫描 | **未修复/待评审** | lockgraph 明确排除 `connect/`；需工具域扩展与基线评审，未在本轮改动 |
+| L6 connect lockgraph 扫描 | **已修复** | `internal/lockgraph` 默认扫描范围纳入 `connect/`（`RecursiveDirs: internal + connect`），基线刷新为 97 节点 / 53 边 / 157 未解析（新增 17 节点 / 11 边 / 14 项跨函数/接口/回调保守 unresolved，无反向边/环，原有节点相对顺序未变）；覆盖 `closingGIDMu`/owner、`mu -> RWMutex/closingGIDMu/closeWorkerMu`、`sendQueue.mu -> sendMutex -> rwMutex` 等路径；`-check` 与 `go test ./internal/lockgraph`（100% 覆盖）通过 |
 | L9 基准不可复现 | **已处置** | fix_plan §10 移除无可复现命令的具体数值；保留“指示性、非正式证据”说明 |
-| L12 原始日志未归档 | **部分处置** | 文档注明“本地验证声明、原始日志未归档”；报告保留边界说明 |
-| L10/L11 等其余项 | **已处置/部分** | SLO 日期、callback 生命周期测试等已同步；无代码行为变化 |
+| L12 原始日志未归档 | **已处置** | 所有本地验证声明均标注“本地验证声明、原始日志未归档”；已复核 `docs/design/evidence_boundaries_2026-12-29.md` 与 `docs/performance/performance_architecture_fix_plan_2026-12-30.md` 并补充该边界声明（未编造日志或数值） |
+| L10/L11 其余项 | **已处置** | L10：SLO 记录已标注 50k 参考 wait max 1.2s→1.5s 实际调整/样本日期为 2026-12-30；L11：`callback_lifecycle_behavior_test.go` 已覆盖 OnBinaryMessage 启动后更新/禁用/并发替换、BindServer 合并/拒绝与 Stop 生命周期，无代码行为变化 |
 
 **修复后验证（工作树）**：
 
@@ -207,7 +207,8 @@
 - `go test -race -count=1 -timeout=10m -shuffle=on ./...`：39 包通过（root 约 49s）
 - `go test -tags ws_faultinject -race -count=1 -timeout=15m ./...`：39 包通过（root 约 49s）
 - 逐包 100% 覆盖率：38 个有语句包全部 100.0%；`test` 无语句但有 Test；`scripts/loadtest=100.0%`
-- `gofmt`、`go vet ./...`、`go build ./...`、lockgraph `-check`（80/42/143，基线未改）、`releasecheck`、`git diff --check`：全部通过
+- `gofmt`、`go vet ./...`、`go build ./...`、lockgraph `-check`（97/53/157，connect/ 纳入扫描）、`releasecheck`、`git diff --check`：全部通过
 - 新增行为级测试均用 channel/有界条件，无固定 sleep；connect `-race -count=20` 与 registry `-race -count=5` 稳定通过
+- 以上结果均为本地验证声明，原始测试/覆盖率/基准/fuzz 日志未归档到仓库（L12）
 
-**剩余风险**：H1 新增真实 socket 测试依赖墙钟约 2.1s，CI 极慢时可能抖动；L6 connect 未纳入 lockgraph；默认化/独立签核等架构级事项仍按原计划待评审，不在本轮修复范围。
+**剩余风险**：H1 新增真实 socket 测试依赖墙钟约 2.1s，CI 极慢时可能抖动；connect/ 新增 14 项 unresolved 为保守标记需随锁变更持续复核；默认化/独立签核等架构级事项仍按原计划待评审，不在本轮修复范围。

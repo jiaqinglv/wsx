@@ -32,6 +32,23 @@
     "broadcastAuthRequest.mu",
     "closeOutcome.mu",
     "connProtocol.mu",
+    "connect.ClientConnect.asyncErrMu",
+    "connect.ClientConnect.asyncLifecycleMu",
+    "connect.ClientConnect.asyncLogMu",
+    "connect.ClientConnect.eventMu",
+    "connect.ClientConnect.reportMu",
+    "connect.ClientConnect.callbackMu",
+    "connect.ReconnectClient.reportMu",
+    "connect.ReconnectClient.mu",
+    "connect.ReconnectClient.notifyMu",
+    "connect.WebSocketClientServer.mu",
+    "connect.WebSocketClientServer.RWMutex",
+    "connect.WebSocketClientServer.closeWorkerMu",
+    "connect.WebSocketClientServer.closingGIDMu",
+    "connect.connectProtocol.mu",
+    "connect.sendQueue.mu",
+    "connect.ClientConnect.sendMutex",
+    "connect.ClientConnect.rwMutex",
     "fallbackServerMutex",
     "fallbackSpaceMutex",
     "goroutineSetShard.mu",
@@ -91,7 +108,7 @@
       "kind": "field",
       "type": "sync.Mutex",
       "file": "space_async.go",
-      "line": 145
+      "line": 147
     },
     {
       "id": "BroadcastTask.mu",
@@ -101,7 +118,7 @@
       "kind": "field",
       "type": "sync.Mutex",
       "file": "space_async.go",
-      "line": 148
+      "line": 151
     },
     {
       "id": "Client.callbackControlMu",
@@ -111,7 +128,7 @@
       "kind": "field",
       "type": "sync.Mutex",
       "file": "client.go",
-      "line": 486
+      "line": 487
     },
     {
       "id": "Client.finishCloseAfterPanicLocked.local.mutex",
@@ -121,7 +138,7 @@
       "kind": "local",
       "type": "*sync.RWMutex",
       "file": "client.go",
-      "line": 3011
+      "line": 3096
     },
     {
       "id": "Client.inFlightMu",
@@ -131,7 +148,7 @@
       "kind": "field",
       "type": "sync.Mutex",
       "file": "client.go",
-      "line": 522
+      "line": 524
     },
     {
       "id": "Client.invokeAuth.local.mu",
@@ -141,7 +158,7 @@
       "kind": "local",
       "type": "sync.Mutex",
       "file": "client.go",
-      "line": 3844
+      "line": 4008
     },
     {
       "id": "Client.outcomeMu",
@@ -151,7 +168,7 @@
       "kind": "field",
       "type": "sync.Mutex",
       "file": "client.go",
-      "line": 555
+      "line": 557
     },
     {
       "id": "Client.rwMutex",
@@ -161,7 +178,7 @@
       "kind": "field",
       "type": "*sync.RWMutex",
       "file": "client.go",
-      "line": 497
+      "line": 499
     },
     {
       "id": "Client.sendMutex",
@@ -171,7 +188,7 @@
       "kind": "field",
       "type": "*sync.Mutex",
       "file": "client.go",
-      "line": 498
+      "line": 500
     },
     {
       "id": "Server.addrMu",
@@ -231,7 +248,7 @@
       "kind": "local",
       "type": "sync.Mutex",
       "file": "server.go",
-      "line": 2511
+      "line": 2522
     },
     {
       "id": "Server.closedErrMu",
@@ -301,7 +318,7 @@
       "kind": "local",
       "type": "sync.Mutex",
       "file": "server.go",
-      "line": 1380
+      "line": 1373
     },
     {
       "id": "Server.loggerMu",
@@ -471,7 +488,7 @@
       "kind": "field",
       "type": "sync.Mutex",
       "file": "client.go",
-      "line": 564
+      "line": 566
     },
     {
       "id": "connProtocol.mu",
@@ -482,6 +499,176 @@
       "type": "sync.Mutex",
       "file": "protocol_codec.go",
       "line": 34
+    },
+    {
+      "id": "connect.ClientConnect.asyncErrMu",
+      "package": "connect",
+      "owner": "ClientConnect",
+      "name": "asyncErrMu",
+      "kind": "field",
+      "type": "sync.Mutex",
+      "file": "connect/client.go",
+      "line": 101
+    },
+    {
+      "id": "connect.ClientConnect.asyncLifecycleMu",
+      "package": "connect",
+      "owner": "ClientConnect",
+      "name": "asyncLifecycleMu",
+      "kind": "field",
+      "type": "sync.Mutex",
+      "file": "connect/client.go",
+      "line": 113
+    },
+    {
+      "id": "connect.ClientConnect.asyncLogMu",
+      "package": "connect",
+      "owner": "ClientConnect",
+      "name": "asyncLogMu",
+      "kind": "field",
+      "type": "sync.Mutex",
+      "file": "connect/client.go",
+      "line": 108
+    },
+    {
+      "id": "connect.ClientConnect.callbackMu",
+      "package": "connect",
+      "owner": "ClientConnect",
+      "name": "callbackMu",
+      "kind": "field",
+      "type": "sync.RWMutex",
+      "file": "connect/client.go",
+      "line": 60
+    },
+    {
+      "id": "connect.ClientConnect.eventMu",
+      "package": "connect",
+      "owner": "ClientConnect",
+      "name": "eventMu",
+      "kind": "field",
+      "type": "sync.RWMutex",
+      "file": "connect/client.go",
+      "line": 62
+    },
+    {
+      "id": "connect.ClientConnect.reportMu",
+      "package": "connect",
+      "owner": "ClientConnect",
+      "name": "reportMu",
+      "kind": "field",
+      "type": "sync.Mutex",
+      "file": "connect/client.go",
+      "line": 89
+    },
+    {
+      "id": "connect.ClientConnect.rwMutex",
+      "package": "connect",
+      "owner": "ClientConnect",
+      "name": "rwMutex",
+      "kind": "field",
+      "type": "*sync.RWMutex",
+      "file": "connect/client.go",
+      "line": 58
+    },
+    {
+      "id": "connect.ClientConnect.sendMutex",
+      "package": "connect",
+      "owner": "ClientConnect",
+      "name": "sendMutex",
+      "kind": "field",
+      "type": "*sync.Mutex",
+      "file": "connect/client.go",
+      "line": 59
+    },
+    {
+      "id": "connect.ReconnectClient.mu",
+      "package": "connect",
+      "owner": "ReconnectClient",
+      "name": "mu",
+      "kind": "field",
+      "type": "sync.Mutex",
+      "file": "connect/reconnect.go",
+      "line": 172
+    },
+    {
+      "id": "connect.ReconnectClient.notifyMu",
+      "package": "connect",
+      "owner": "ReconnectClient",
+      "name": "notifyMu",
+      "kind": "field",
+      "type": "sync.Mutex",
+      "file": "connect/reconnect.go",
+      "line": 197
+    },
+    {
+      "id": "connect.ReconnectClient.reportMu",
+      "package": "connect",
+      "owner": "ReconnectClient",
+      "name": "reportMu",
+      "kind": "field",
+      "type": "sync.Mutex",
+      "file": "connect/reconnect.go",
+      "line": 194
+    },
+    {
+      "id": "connect.WebSocketClientServer.RWMutex",
+      "package": "connect",
+      "owner": "WebSocketClientServer",
+      "name": "RWMutex",
+      "kind": "field",
+      "type": "*sync.RWMutex",
+      "file": "connect/clientServer.go",
+      "line": 30
+    },
+    {
+      "id": "connect.WebSocketClientServer.closeWorkerMu",
+      "package": "connect",
+      "owner": "WebSocketClientServer",
+      "name": "closeWorkerMu",
+      "kind": "field",
+      "type": "sync.Mutex",
+      "file": "connect/clientServer.go",
+      "line": 52
+    },
+    {
+      "id": "connect.WebSocketClientServer.closingGIDMu",
+      "package": "connect",
+      "owner": "WebSocketClientServer",
+      "name": "closingGIDMu",
+      "kind": "field",
+      "type": "sync.Mutex",
+      "file": "connect/clientServer.go",
+      "line": 54
+    },
+    {
+      "id": "connect.WebSocketClientServer.mu",
+      "package": "connect",
+      "owner": "WebSocketClientServer",
+      "name": "mu",
+      "kind": "field",
+      "type": "sync.Mutex",
+      "file": "connect/clientServer.go",
+      "line": 39
+    },
+    {
+      "id": "connect.connectProtocol.mu",
+      "package": "connect",
+      "owner": "connectProtocol",
+      "name": "mu",
+      "kind": "field",
+      "type": "sync.Mutex",
+      "file": "connect/protocol.go",
+      "line": 35
+    },
+    {
+      "id": "connect.sendQueue.mu",
+      "package": "connect",
+      "owner": "sendQueue",
+      "name": "mu",
+      "kind": "field",
+      "type": "sync.Mutex",
+      "file": "connect/async_send.go",
+      "line": 250
     },
     {
       "id": "fallbackServerMutex",
@@ -699,7 +886,7 @@
       "kind": "field",
       "type": "sync.Mutex",
       "file": "internal/logsample/logsample.go",
-      "line": 146
+      "line": 147
     },
     {
       "id": "internal.pkg.concurrentmap.Map.mu",
@@ -747,9 +934,9 @@
       "owner": "Registry",
       "name": "mu",
       "kind": "field",
-      "type": "sync.Mutex",
+      "type": "sync.RWMutex",
       "file": "internal/registry/registry.go",
-      "line": 88
+      "line": 89
     },
     {
       "id": "internal.router.Table.mu",
@@ -819,7 +1006,7 @@
       "kind": "field",
       "type": "sync.Mutex",
       "file": "space_async.go",
-      "line": 500
+      "line": 505
     },
     {
       "id": "spaceManagerAdapter.mu",
@@ -886,21 +1073,21 @@
       "from": "Client.rwMutex",
       "to": "Client.outcomeMu",
       "file": "client.go",
-      "line": 3281,
+      "line": 3404,
       "function": "Client.closeInternalSync"
     },
     {
       "from": "Client.rwMutex",
       "to": "Space.spaceMutex",
       "file": "client.go",
-      "line": 1672,
+      "line": 1742,
       "function": "Client.enqueueWithGuard"
     },
     {
       "from": "Client.rwMutex",
       "to": "frameBudget.mu",
       "file": "client.go",
-      "line": 2059,
+      "line": 2129,
       "function": "Client.sendPreparedForSpaceFrameWithLease"
     },
     {
@@ -914,7 +1101,7 @@
       "from": "Server.closingMu",
       "to": "stopNotifier.mu",
       "file": "stop_notify.go",
-      "line": 201,
+      "line": 206,
       "function": "Server.admitStopCallback"
     },
     {
@@ -942,21 +1129,21 @@
       "from": "Server.heartbeatScanMu",
       "to": "Server.heartbeatStateMu",
       "file": "server.go",
-      "line": 2101,
+      "line": 2100,
       "function": "Server.CheckHeartbeat"
     },
     {
       "from": "Server.serverMutex",
       "to": "Client.rwMutex",
       "file": "server.go",
-      "line": 1789,
+      "line": 1788,
       "function": "Server.tryRegisterClientReserved"
     },
     {
       "from": "Server.serverMutex",
       "to": "Server.addrMu",
       "file": "server.go",
-      "line": 1962,
+      "line": 1961,
       "function": "Server.Start"
     },
     {
@@ -977,14 +1164,14 @@
       "from": "Server.serverMutex",
       "to": "Server.heartbeatStateMu",
       "file": "server.go",
-      "line": 1808,
+      "line": 1807,
       "function": "Server.tryRegisterClientReserved"
     },
     {
       "from": "Server.serverMutex",
       "to": "Server.spacesMu",
       "file": "server.go",
-      "line": 3824,
+      "line": 3835,
       "function": "Server.Stats"
     },
     {
@@ -1005,49 +1192,49 @@
       "from": "Server.spacesMu",
       "to": "Server.heartbeatIndexMu",
       "file": "server.go",
-      "line": 3825,
+      "line": 3836,
       "function": "Server.Stats"
     },
     {
       "from": "Server.spacesMu",
       "to": "Server.spaceMgrCreateMu",
       "file": "server.go",
-      "line": 4052,
+      "line": 4061,
       "function": "Server.joinSpace"
     },
     {
       "from": "Server.spacesMu",
       "to": "Space.spaceMutex",
       "file": "server.go",
-      "line": 4034,
+      "line": 4043,
       "function": "Server.joinSpace"
     },
     {
       "from": "Server.spacesMu",
       "to": "spaceManagerAdapter.mu",
       "file": "server.go",
-      "line": 4075,
+      "line": 4084,
       "function": "Server.joinSpace"
     },
     {
       "from": "Server.startMu",
       "to": "Server.addrMu",
       "file": "server.go",
-      "line": 1962,
+      "line": 1961,
       "function": "Server.Start"
     },
     {
       "from": "Server.startMu",
       "to": "Server.loggerMu",
       "file": "server.go",
-      "line": 1941,
+      "line": 1940,
       "function": "Server.Start"
     },
     {
       "from": "Server.startMu",
       "to": "Server.serverMutex",
       "file": "server.go",
-      "line": 1961,
+      "line": 1960,
       "function": "Server.Start"
     },
     {
@@ -1068,7 +1255,7 @@
       "from": "Server.stopNotifyMu",
       "to": "stopNotifier.mu",
       "file": "stop_notify.go",
-      "line": 122,
+      "line": 127,
       "function": "Server.prepareStopNotifier"
     },
     {
@@ -1089,28 +1276,28 @@
       "from": "Server.tlsReloadMu",
       "to": "Server.tlsConfigMu",
       "file": "tls_server.go",
-      "line": 494,
+      "line": 493,
       "function": "Server.reloadTLSCert"
     },
     {
       "from": "Server.writerPoolMu",
       "to": "writerPoolScheduler.mu",
       "file": "writer_pool.go",
-      "line": 916,
+      "line": 982,
       "function": "Server.ensureWriterPool"
     },
     {
       "from": "Space.spaceMutex",
       "to": "BroadcastTask.mu",
       "file": "space_async.go",
-      "line": 1313,
+      "line": 1373,
       "function": "spaceBroadcastHub.dispatchTask"
     },
     {
       "from": "Space.spaceMutex",
       "to": "frameBudget.mu",
       "file": "space_async.go",
-      "line": 2330,
+      "line": 2390,
       "function": "Client.sendPreparedForSpaceAsync"
     },
     {
@@ -1119,6 +1306,83 @@
       "file": "governance.go",
       "line": 68,
       "function": "Space.MemberCount"
+    },
+    {
+      "from": "connect.ClientConnect.reportMu",
+      "to": "connect.ClientConnect.callbackMu",
+      "file": "connect/client.go",
+      "line": 684,
+      "function": "ClientConnect.reportError"
+    },
+    {
+      "from": "connect.ClientConnect.sendMutex",
+      "to": "connect.ClientConnect.rwMutex",
+      "file": "connect/async_send.go",
+      "line": 985,
+      "function": "ClientConnect.asyncWriteMessage"
+    },
+    {
+      "from": "connect.ReconnectClient.mu",
+      "to": "connect.ClientConnect.rwMutex",
+      "file": "connect/reconnect.go",
+      "line": 1505,
+      "function": "ReconnectClient.stop"
+    },
+    {
+      "from": "connect.ReconnectClient.mu",
+      "to": "connect.ReconnectClient.notifyMu",
+      "file": "connect/reconnect.go",
+      "line": 504,
+      "function": "ReconnectClient.connectSession.funcLit"
+    },
+    {
+      "from": "connect.ReconnectClient.reportMu",
+      "to": "connect.ReconnectClient.mu",
+      "file": "connect/reconnect.go",
+      "line": 1891,
+      "function": "ReconnectClient.reportError"
+    },
+    {
+      "from": "connect.WebSocketClientServer.RWMutex",
+      "to": "connect.WebSocketClientServer.closingGIDMu",
+      "file": "connect/clientServer.go",
+      "line": 465,
+      "function": "WebSocketClientServer.hasClientClosingByGIDLocked"
+    },
+    {
+      "from": "connect.WebSocketClientServer.mu",
+      "to": "connect.WebSocketClientServer.RWMutex",
+      "file": "connect/clientServer.go",
+      "line": 185,
+      "function": "WebSocketClientServer.Stop"
+    },
+    {
+      "from": "connect.WebSocketClientServer.mu",
+      "to": "connect.WebSocketClientServer.closeWorkerMu",
+      "file": "connect/clientServer.go",
+      "line": 179,
+      "function": "WebSocketClientServer.Stop"
+    },
+    {
+      "from": "connect.WebSocketClientServer.mu",
+      "to": "connect.WebSocketClientServer.closingGIDMu",
+      "file": "connect/clientServer.go",
+      "line": 185,
+      "function": "WebSocketClientServer.Stop"
+    },
+    {
+      "from": "connect.sendQueue.mu",
+      "to": "connect.ClientConnect.rwMutex",
+      "file": "connect/async_send.go",
+      "line": 328,
+      "function": "ClientConnect.prepareAsyncSend"
+    },
+    {
+      "from": "connect.sendQueue.mu",
+      "to": "connect.ClientConnect.sendMutex",
+      "file": "connect/async_send.go",
+      "line": 896,
+      "function": "ClientConnect.sendAuthAsync"
     },
     {
       "from": "internal.broadcaststate.Hub.mu",
@@ -1145,42 +1409,42 @@
       "from": "spaceBroadcastHub.mu",
       "to": "BroadcastTask.mu",
       "file": "space_async.go",
-      "line": 687,
+      "line": 693,
       "function": "Server.submitSpaceBroadcast"
     },
     {
       "from": "spaceManagerAdapter.relMu",
       "to": "Server.spaceMgrCreateMu",
       "file": "server.go",
-      "line": 4020,
+      "line": 4029,
       "function": "Server.joinSpace"
     },
     {
       "from": "spaceManagerAdapter.relMu",
       "to": "Server.spacesMu",
       "file": "server.go",
-      "line": 2676,
+      "line": 2687,
       "function": "Server.clearSpaces"
     },
     {
       "from": "spaceManagerAdapter.relMu",
       "to": "Space.spaceMutex",
       "file": "server.go",
-      "line": 4034,
+      "line": 4043,
       "function": "Server.joinSpace"
     },
     {
       "from": "spaceManagerAdapter.relMu",
       "to": "spaceManagerAdapter.mu",
       "file": "server.go",
-      "line": 4075,
+      "line": 4084,
       "function": "Server.joinSpace"
     }
   ],
   "unresolved": [
     {
       "file": "callback_control.go",
-      "line": 58,
+      "line": 67,
       "function": "Server.callbackController",
       "expr": "ctrl.Close()",
       "action": "call",
@@ -1188,7 +1452,7 @@
     },
     {
       "file": "client.go",
-      "line": 1257,
+      "line": 1286,
       "function": "Client.GetSpaces",
       "expr": "refs.Range(func(name string, sp *Space) bool {\n\tout.Set(name, sp)\n\treturn true\n})",
       "action": "call",
@@ -1196,7 +1460,7 @@
     },
     {
       "file": "client.go",
-      "line": 1258,
+      "line": 1287,
       "function": "Client.GetSpaces.funcLit",
       "expr": "out.Set(name, sp)",
       "action": "call",
@@ -1204,7 +1468,7 @@
     },
     {
       "file": "client.go",
-      "line": 1292,
+      "line": 1321,
       "function": "Client.GetSpace",
       "expr": "c.spaceRefs.Get(spaceName)",
       "action": "call",
@@ -1212,7 +1476,7 @@
     },
     {
       "file": "client.go",
-      "line": 1354,
+      "line": 1383,
       "function": "Client.exitSpaceWithLock",
       "expr": "c.spaceRefs.Get(spaceName)",
       "action": "call",
@@ -1220,7 +1484,7 @@
     },
     {
       "file": "client.go",
-      "line": 1793,
+      "line": 1863,
       "function": "Client.sendPreparedForSpaceFinalWithLease",
       "expr": "unlock()",
       "action": "call",
@@ -1228,7 +1492,7 @@
     },
     {
       "file": "client.go",
-      "line": 1838,
+      "line": 1908,
       "function": "Client.sendPreparedForSpaceFinalWithLease",
       "expr": "lease.Enqueue()",
       "action": "call",
@@ -1236,7 +1500,7 @@
     },
     {
       "file": "client.go",
-      "line": 1936,
+      "line": 2006,
       "function": "Client.sendPreparedForSpaceFrameWithLease",
       "expr": "unlock()",
       "action": "call",
@@ -1244,7 +1508,7 @@
     },
     {
       "file": "client.go",
-      "line": 1976,
+      "line": 2046,
       "function": "Client.sendPreparedForSpaceFrameWithLease",
       "expr": "hook()",
       "action": "call",
@@ -1252,7 +1516,7 @@
     },
     {
       "file": "client.go",
-      "line": 2013,
+      "line": 2083,
       "function": "Client.sendPreparedForSpaceFrameWithLease",
       "expr": "lease.Enqueue()",
       "action": "call",
@@ -1260,7 +1524,7 @@
     },
     {
       "file": "client.go",
-      "line": 2394,
+      "line": 2468,
       "function": "Client.sendOwned",
       "expr": "lease.Enqueue()",
       "action": "call",
@@ -1268,7 +1532,7 @@
     },
     {
       "file": "client.go",
-      "line": 2775,
+      "line": 2849,
       "function": "Client.finishCloseResource",
       "expr": "state.ResourceClosed()",
       "action": "call",
@@ -1276,7 +1540,7 @@
     },
     {
       "file": "client.go",
-      "line": 2776,
+      "line": 2850,
       "function": "Client.finishCloseResource",
       "expr": "state.BaseError()",
       "action": "call",
@@ -1284,7 +1548,7 @@
     },
     {
       "file": "client.go",
-      "line": 2780,
+      "line": 2854,
       "function": "Client.finishCloseResource",
       "expr": "state.MarkResourceDone(baseErr)",
       "action": "call",
@@ -1292,7 +1556,7 @@
     },
     {
       "file": "client.go",
-      "line": 2810,
+      "line": 2884,
       "function": "Client.finalizeCloseOutcome",
       "expr": "state.BaseError()",
       "action": "call",
@@ -1300,7 +1564,7 @@
     },
     {
       "file": "client.go",
-      "line": 3025,
+      "line": 3116,
       "function": "Client.finishCloseAfterPanicLocked",
       "expr": "spaces.Len()",
       "action": "call",
@@ -1308,7 +1572,7 @@
     },
     {
       "file": "client.go",
-      "line": 3026,
+      "line": 3117,
       "function": "Client.finishCloseAfterPanicLocked",
       "expr": "spaces.Range(func(spaceName string, _ *Space) bool {\n\tspaceNames = append(spaceNames, spaceName)\n\treturn true\n})",
       "action": "call",
@@ -1316,7 +1580,7 @@
     },
     {
       "file": "client.go",
-      "line": 3031,
+      "line": 3122,
       "function": "Client.finishCloseAfterPanicLocked",
       "expr": "spaces.Get(spaceName)",
       "action": "call",
@@ -1324,7 +1588,7 @@
     },
     {
       "file": "client.go",
-      "line": 3033,
+      "line": 3124,
       "function": "Client.finishCloseAfterPanicLocked",
       "expr": "spaces.Del(spaceName)",
       "action": "call",
@@ -1332,7 +1596,7 @@
     },
     {
       "file": "client.go",
-      "line": 3036,
+      "line": 3127,
       "function": "Client.finishCloseAfterPanicLocked",
       "expr": "space.getMember(c.ID)",
       "action": "call",
@@ -1340,7 +1604,7 @@
     },
     {
       "file": "client.go",
-      "line": 3044,
+      "line": 3133,
       "function": "Client.finishCloseAfterPanicLocked.funcLit.funcLit",
       "expr": "space.removeMemberIfMatch(c.ID, c, token)",
       "action": "call",
@@ -1348,7 +1612,7 @@
     },
     {
       "file": "client.go",
-      "line": 3046,
+      "line": 3135,
       "function": "Client.finishCloseAfterPanicLocked.funcLit.funcLit",
       "expr": "space.removeClientSpaceKeys(c)",
       "action": "call",
@@ -1356,11 +1620,123 @@
     },
     {
       "file": "client.go",
-      "line": 3051,
+      "line": 3142,
       "function": "Client.finishCloseAfterPanicLocked",
       "expr": "space.shadowEnabled()",
       "action": "call",
       "reason": "unknown receiver type for method shadowEnabled while holding locks"
+    },
+    {
+      "file": "connect/accessors.go",
+      "line": 64,
+      "function": "ClientConnect.Snapshot",
+      "expr": "readState()",
+      "action": "call",
+      "reason": "unknown callee readState while holding locks"
+    },
+    {
+      "file": "connect/async_send.go",
+      "line": 990,
+      "function": "ClientConnect.asyncWriteMessage",
+      "expr": "conn.SetWriteDeadline(deadline)",
+      "action": "call",
+      "reason": "unknown receiver type for method SetWriteDeadline while holding locks"
+    },
+    {
+      "file": "connect/async_send.go",
+      "line": 991,
+      "function": "ClientConnect.asyncWriteMessage",
+      "expr": "conn.WriteMessage(messageType, data)",
+      "action": "call",
+      "reason": "unknown receiver type for method WriteMessage while holding locks"
+    },
+    {
+      "file": "connect/client.go",
+      "line": 484,
+      "function": "ClientConnect.Start",
+      "expr": "unlock()",
+      "action": "call",
+      "reason": "unknown callee unlock while holding locks"
+    },
+    {
+      "file": "connect/client.go",
+      "line": 536,
+      "function": "ClientConnect.Start.funcLit",
+      "expr": "finish()",
+      "action": "call",
+      "reason": "unknown callee finish while holding locks"
+    },
+    {
+      "file": "connect/client.go",
+      "line": 579,
+      "function": "ClientConnect.Start.funcLit",
+      "expr": "watchReleaseOnce.Do(finish)",
+      "action": "call",
+      "reason": "unknown receiver type for method Do while holding locks"
+    },
+    {
+      "file": "connect/client.go",
+      "line": 687,
+      "function": "ClientConnect.reportError.funcLit",
+      "expr": "handler(et, err)",
+      "action": "call",
+      "reason": "unknown callee handler while holding locks"
+    },
+    {
+      "file": "connect/client.go",
+      "line": 807,
+      "function": "ClientConnect.writeMessage",
+      "expr": "conn.SetWriteDeadline(time.Now().Add(c.writeTimeoutOrDefault()))",
+      "action": "call",
+      "reason": "unknown receiver type for method SetWriteDeadline while holding locks"
+    },
+    {
+      "file": "connect/client.go",
+      "line": 808,
+      "function": "ClientConnect.writeMessage",
+      "expr": "conn.WriteMessage(messageType, data)",
+      "action": "call",
+      "reason": "unknown receiver type for method WriteMessage while holding locks"
+    },
+    {
+      "file": "connect/client.go",
+      "line": 1282,
+      "function": "ClientConnect.beginCloseContext",
+      "expr": "now.Add(q.closeDrainTimeout)",
+      "action": "call",
+      "reason": "unknown receiver type for method Add while holding locks"
+    },
+    {
+      "file": "connect/client.go",
+      "line": 1286,
+      "function": "ClientConnect.beginCloseContext",
+      "expr": "ctxDeadline.Before(q.drainDeadline)",
+      "action": "call",
+      "reason": "unknown receiver type for method Before while holding locks"
+    },
+    {
+      "file": "connect/clientServer.go",
+      "line": 96,
+      "function": "WebSocketClientServer.Start",
+      "expr": "ws.NewError(ws.ErrorCategoryClient, ws.ErrorCodeState, \"client server is stopping\", ws.ErrServerClosed)",
+      "action": "call",
+      "reason": "unknown receiver type for method NewError while holding locks"
+    },
+    {
+      "file": "connect/reconnect.go",
+      "line": 775,
+      "function": "ReconnectClient.fireOnReconnect.funcLit",
+      "expr": "handler(attempt)",
+      "action": "call",
+      "reason": "unknown callee handler while holding locks"
+    },
+    {
+      "file": "connect/reconnect.go",
+      "line": 1899,
+      "function": "ReconnectClient.reportError.funcLit",
+      "expr": "handler(et, err)",
+      "action": "call",
+      "reason": "unknown callee handler while holding locks"
     },
     {
       "file": "governance.go",
@@ -1428,7 +1804,7 @@
     },
     {
       "file": "heartbeat_index.go",
-      "line": 1242,
+      "line": 1256,
       "function": "Server.heartbeatHealthCheck",
       "expr": "s.clients.Len()",
       "action": "call",
@@ -1436,7 +1812,7 @@
     },
     {
       "file": "heartbeat_index.go",
-      "line": 1277,
+      "line": 1305,
       "function": "Server.heartbeatHealthCheck",
       "expr": "s.clients.Get(sample.id)",
       "action": "call",
@@ -1444,7 +1820,7 @@
     },
     {
       "file": "heartbeat_index.go",
-      "line": 1289,
+      "line": 1318,
       "function": "Server.heartbeatHealthCheck",
       "expr": "s.clients.Get(id)",
       "action": "call",
@@ -1524,7 +1900,7 @@
     },
     {
       "file": "internal/pkg/concurrentmap/map.go",
-      "line": 406,
+      "line": 405,
       "function": "SnapshotTransform",
       "expr": "convert(k, v)",
       "action": "call",
@@ -1548,7 +1924,7 @@
     },
     {
       "file": "protocol_codec.go",
-      "line": 203,
+      "line": 213,
       "function": "connProtocol.lockAutoInbound",
       "expr": "detected.Version()",
       "action": "call",
@@ -1628,7 +2004,7 @@
     },
     {
       "file": "server.go",
-      "line": 1560,
+      "line": 1559,
       "function": "Server.upgradeAdmissionPrecheck",
       "expr": "ws.clients.Len()",
       "action": "call",
@@ -1636,7 +2012,7 @@
     },
     {
       "file": "server.go",
-      "line": 1796,
+      "line": 1795,
       "function": "Server.tryRegisterClientReserved",
       "expr": "ws.clients.Len()",
       "action": "call",
@@ -1644,7 +2020,7 @@
     },
     {
       "file": "server.go",
-      "line": 1820,
+      "line": 1819,
       "function": "Server.tryRegisterClientReserved",
       "expr": "ws.clients.Insert(client.ID, client)",
       "action": "call",
@@ -1652,7 +2028,7 @@
     },
     {
       "file": "server.go",
-      "line": 1821,
+      "line": 1820,
       "function": "Server.tryRegisterClientReserved",
       "expr": "reg.CompareAndDelete(client.ID, clientOwnerTag(client))",
       "action": "call",
@@ -1660,7 +2036,7 @@
     },
     {
       "file": "server.go",
-      "line": 1823,
+      "line": 1822,
       "function": "Server.tryRegisterClientReserved",
       "expr": "reg.Reserve()",
       "action": "call",
@@ -1668,7 +2044,7 @@
     },
     {
       "file": "server.go",
-      "line": 1827,
+      "line": 1826,
       "function": "Server.tryRegisterClientReserved",
       "expr": "reg.Pending()",
       "action": "call",
@@ -1676,7 +2052,7 @@
     },
     {
       "file": "server.go",
-      "line": 1914,
+      "line": 1913,
       "function": "Server.Start",
       "expr": "lc.IsRunning()",
       "action": "call",
@@ -1684,7 +2060,7 @@
     },
     {
       "file": "server.go",
-      "line": 1917,
+      "line": 1916,
       "function": "Server.Start",
       "expr": "lc.IsStoppingOrStopped()",
       "action": "call",
@@ -1692,7 +2068,7 @@
     },
     {
       "file": "server.go",
-      "line": 1938,
+      "line": 1937,
       "function": "Server.Start",
       "expr": "cfg.Validate()",
       "action": "call",
@@ -1700,7 +2076,7 @@
     },
     {
       "file": "server.go",
-      "line": 1963,
+      "line": 1962,
       "function": "Server.Start",
       "expr": "ln.Addr()",
       "action": "call",
@@ -1708,7 +2084,7 @@
     },
     {
       "file": "server.go",
-      "line": 1965,
+      "line": 1964,
       "function": "Server.Start",
       "expr": "lc.Start()",
       "action": "call",
@@ -1716,7 +2092,7 @@
     },
     {
       "file": "server.go",
-      "line": 1983,
+      "line": 1982,
       "function": "Server.Start.funcLit",
       "expr": "ws.HttpServer.Serve(ln)",
       "action": "call",
@@ -1724,7 +2100,7 @@
     },
     {
       "file": "server.go",
-      "line": 2115,
+      "line": 2118,
       "function": "Server.cleanupClosedClients",
       "expr": "ws.clients.Range(func(id int64, c *Client) bool {\n\tif c == nil || c.getStatus() == CLOSED {\n\t\tcleanupTargets = append(cleanupTargets, heartbeatTarget{id: id, client: c})\n\t}\n\treturn true\n})",
       "action": "call",
@@ -1732,7 +2108,7 @@
     },
     {
       "file": "server.go",
-      "line": 2184,
+      "line": 2195,
       "function": "Server.snapshotClients",
       "expr": "ws.clients.Range(func(_ int64, client *Client) bool {\n\tif client != nil {\n\t\tclients = append(clients, client)\n\t}\n\treturn true\n})",
       "action": "call",
@@ -1740,7 +2116,7 @@
     },
     {
       "file": "server.go",
-      "line": 2688,
+      "line": 2699,
       "function": "Server.clearSpaces",
       "expr": "spaces.Range(func(name string, space *Space) bool {\n\tentries = append(entries, spaceEntry{name: name, space: space})\n\treturn true\n})",
       "action": "call",
@@ -1748,7 +2124,7 @@
     },
     {
       "file": "server.go",
-      "line": 2698,
+      "line": 2709,
       "function": "Server.clearSpaces",
       "expr": "spaces.Del(entry.name)",
       "action": "call",
@@ -1756,7 +2132,7 @@
     },
     {
       "file": "server.go",
-      "line": 3100,
+      "line": 3111,
       "function": "Server.Stop",
       "expr": "lc.IsStopped()",
       "action": "call",
@@ -1764,7 +2140,7 @@
     },
     {
       "file": "server.go",
-      "line": 3106,
+      "line": 3117,
       "function": "Server.Stop",
       "expr": "lc.Load()",
       "action": "call",
@@ -1772,7 +2148,7 @@
     },
     {
       "file": "server.go",
-      "line": 3134,
+      "line": 3145,
       "function": "Server.Stop",
       "expr": "lc.BeginStop()",
       "action": "call",
@@ -1780,7 +2156,7 @@
     },
     {
       "file": "server.go",
-      "line": 3140,
+      "line": 3151,
       "function": "Server.Stop",
       "expr": "reg.CloseAdmission()",
       "action": "call",
@@ -1788,7 +2164,7 @@
     },
     {
       "file": "server.go",
-      "line": 3149,
+      "line": 3160,
       "function": "Server.Stop",
       "expr": "attempt.Done()",
       "action": "call",
@@ -1796,7 +2172,7 @@
     },
     {
       "file": "server.go",
-      "line": 3176,
+      "line": 3187,
       "function": "Server.Stop",
       "expr": "lc.FinishStop()",
       "action": "call",
@@ -1804,7 +2180,7 @@
     },
     {
       "file": "server.go",
-      "line": 3179,
+      "line": 3190,
       "function": "Server.Stop",
       "expr": "lc.StopFailed()",
       "action": "call",
@@ -1812,7 +2188,7 @@
     },
     {
       "file": "server.go",
-      "line": 3181,
+      "line": 3192,
       "function": "Server.Stop",
       "expr": "attempt.Complete(resultErr)",
       "action": "call",
@@ -1820,7 +2196,7 @@
     },
     {
       "file": "server.go",
-      "line": 3225,
+      "line": 3236,
       "function": "Server.GetClientStatus",
       "expr": "ws.clients.Get(clientID)",
       "action": "call",
@@ -1828,7 +2204,7 @@
     },
     {
       "file": "server.go",
-      "line": 3229,
+      "line": 3240,
       "function": "Server.GetClientStatus",
       "expr": "client.getStatus()",
       "action": "call",
@@ -1836,7 +2212,7 @@
     },
     {
       "file": "server.go",
-      "line": 3829,
+      "line": 3840,
       "function": "Server.Stats",
       "expr": "clients.Len()",
       "action": "call",
@@ -1844,7 +2220,7 @@
     },
     {
       "file": "server.go",
-      "line": 3832,
+      "line": 3843,
       "function": "Server.Stats",
       "expr": "spaces.Len()",
       "action": "call",
@@ -1852,7 +2228,7 @@
     },
     {
       "file": "server.go",
-      "line": 3929,
+      "line": 3938,
       "function": "Server.GetSpace",
       "expr": "spaces.Get(spaceName)",
       "action": "call",
@@ -1860,7 +2236,7 @@
     },
     {
       "file": "server.go",
-      "line": 3946,
+      "line": 3955,
       "function": "Server.LookupSpace",
       "expr": "spaces.Get(spaceName)",
       "action": "call",
@@ -1868,7 +2244,7 @@
     },
     {
       "file": "server.go",
-      "line": 3966,
+      "line": 3975,
       "function": "Server.GetAllSpaceName",
       "expr": "spaces.Range(func(spaceName string, _ *Space) bool {\n\tnames = append(names, spaceName)\n\treturn true\n})",
       "action": "call",
@@ -1876,7 +2252,7 @@
     },
     {
       "file": "server.go",
-      "line": 3986,
+      "line": 3995,
       "function": "Server.GetSpaceClientsId",
       "expr": "spaces.Get(spaceName)",
       "action": "call",
@@ -1884,7 +2260,7 @@
     },
     {
       "file": "server.go",
-      "line": 4066,
+      "line": 4075,
       "function": "Server.joinSpace",
       "expr": "spaces.Get(name)",
       "action": "call",
@@ -1892,7 +2268,7 @@
     },
     {
       "file": "server.go",
-      "line": 4081,
+      "line": 4090,
       "function": "Server.joinSpace",
       "expr": "spaces.Insert(name, space)",
       "action": "call",
@@ -1900,7 +2276,7 @@
     },
     {
       "file": "server.go",
-      "line": 4112,
+      "line": 4121,
       "function": "Server.DeleteSpace",
       "expr": "spaces.Get(spaceName)",
       "action": "call",
@@ -1908,7 +2284,7 @@
     },
     {
       "file": "server.go",
-      "line": 4118,
+      "line": 4127,
       "function": "Server.DeleteSpace",
       "expr": "space.markDeleted()",
       "action": "call",
@@ -1916,7 +2292,7 @@
     },
     {
       "file": "server.go",
-      "line": 4119,
+      "line": 4128,
       "function": "Server.DeleteSpace",
       "expr": "spaces.Del(spaceName)",
       "action": "call",
@@ -1924,7 +2300,7 @@
     },
     {
       "file": "server.go",
-      "line": 4154,
+      "line": 4163,
       "function": "Server.exitSpace",
       "expr": "spaces.Get(spaceName)",
       "action": "call",
@@ -1932,7 +2308,7 @@
     },
     {
       "file": "server.go",
-      "line": 4158,
+      "line": 4167,
       "function": "Server.exitSpace",
       "expr": "space.getClient(id)",
       "action": "call",
@@ -1940,7 +2316,7 @@
     },
     {
       "file": "server.go",
-      "line": 4159,
+      "line": 4168,
       "function": "Server.exitSpace",
       "expr": "client.exitSpaceWithLock(spaceName)",
       "action": "call",
@@ -1948,7 +2324,7 @@
     },
     {
       "file": "server.go",
-      "line": 4160,
+      "line": 4169,
       "function": "Server.exitSpace",
       "expr": "space.spaceAdapterFor()",
       "action": "call",
@@ -1956,7 +2332,7 @@
     },
     {
       "file": "server.go",
-      "line": 4163,
+      "line": 4172,
       "function": "Server.exitSpace",
       "expr": "space.deleteClientNoValidate(id)",
       "action": "call",
@@ -2004,7 +2380,7 @@
     },
     {
       "file": "space_adapter.go",
-      "line": 163,
+      "line": 175,
       "function": "unregisteredSpaceAdapterForShadow",
       "expr": "unregisteredSpaceAdapterPt.Load()",
       "action": "call",
@@ -2012,7 +2388,7 @@
     },
     {
       "file": "space_adapter.go",
-      "line": 166,
+      "line": 178,
       "function": "unregisteredSpaceAdapterForShadow",
       "expr": "unregisteredSpaceAdapterPt.Store(a)",
       "action": "call",
@@ -2020,7 +2396,7 @@
     },
     {
       "file": "space_adapter.go",
-      "line": 198,
+      "line": 236,
       "function": "Server.spaceAdapter",
       "expr": "spaceManagerShadowServers.Add(1)",
       "action": "call",
@@ -2028,7 +2404,7 @@
     },
     {
       "file": "space_adapter.go",
-      "line": 503,
+      "line": 551,
       "function": "spaceManagerAdapter.registerSpaceWithMembers",
       "expr": "client.spaceRefs.Set(name, sp)",
       "action": "call",
@@ -2036,7 +2412,7 @@
     },
     {
       "file": "space_adapter.go",
-      "line": 572,
+      "line": 620,
       "function": "spaceManagerAdapter.seedMember",
       "expr": "c.spaceRefs.Set(name, sp)",
       "action": "call",
@@ -2044,7 +2420,7 @@
     },
     {
       "file": "space_async.go",
-      "line": 264,
+      "line": 269,
       "function": "BroadcastTask.recordOutcome",
       "expr": "t.addOutcomeLocked(status, clientID, err)",
       "action": "call",
@@ -2052,7 +2428,7 @@
     },
     {
       "file": "space_async.go",
-      "line": 572,
+      "line": 578,
       "function": "Server.submitSpaceBroadcast",
       "expr": "spaces.Get(spaceName)",
       "action": "call",
@@ -2060,7 +2436,7 @@
     },
     {
       "file": "space_async.go",
-      "line": 1172,
+      "line": 1232,
       "function": "spaceBroadcastHub.handleDispatchPanic",
       "expr": "task.addOutcomeLocked(asyncSendFailed, m.id, perr)",
       "action": "call",
@@ -2068,7 +2444,7 @@
     },
     {
       "file": "space_async.go",
-      "line": 1535,
+      "line": 1595,
       "function": "spaceBroadcastHub.finalizeSnapshotDirect",
       "expr": "task.addOutcomeLocked(status, m.id, sampleErr)",
       "action": "call",
@@ -2076,7 +2452,7 @@
     },
     {
       "file": "space_async.go",
-      "line": 1642,
+      "line": 1702,
       "function": "spaceBroadcastHub.failSnapshotMembers",
       "expr": "task.addOutcomeLocked(asyncSendFailed, m.id, err)",
       "action": "call",
@@ -2084,7 +2460,7 @@
     },
     {
       "file": "space_async.go",
-      "line": 1768,
+      "line": 1828,
       "function": "spaceBroadcastHub.finishClaimed.funcLit",
       "expr": "err.Error()",
       "action": "call",
@@ -2092,7 +2468,7 @@
     },
     {
       "file": "space_async.go",
-      "line": 1768,
+      "line": 1828,
       "function": "spaceBroadcastHub.finishClaimed.funcLit",
       "expr": "existing.Error()",
       "action": "call",
@@ -2100,7 +2476,7 @@
     },
     {
       "file": "space_async.go",
-      "line": 1775,
+      "line": 1835,
       "function": "spaceBroadcastHub.finishClaimed",
       "expr": "addErr(ErrServerClosed)",
       "action": "call",
@@ -2108,7 +2484,7 @@
     },
     {
       "file": "space_async.go",
-      "line": 1778,
+      "line": 1838,
       "function": "spaceBroadcastHub.finishClaimed",
       "expr": "addErr(ErrSpaceDeleted)",
       "action": "call",
@@ -2116,7 +2492,7 @@
     },
     {
       "file": "space_async.go",
-      "line": 1781,
+      "line": 1841,
       "function": "spaceBroadcastHub.finishClaimed",
       "expr": "addErr(ErrSpaceBroadcastAuthUnsupported)",
       "action": "call",
@@ -2124,7 +2500,7 @@
     },
     {
       "file": "space_async.go",
-      "line": 1784,
+      "line": 1844,
       "function": "spaceBroadcastHub.finishClaimed",
       "expr": "addErr(ErrBroadcastCanceled)",
       "action": "call",
@@ -2132,7 +2508,7 @@
     },
     {
       "file": "space_async.go",
-      "line": 1787,
+      "line": 1847,
       "function": "spaceBroadcastHub.finishClaimed",
       "expr": "addErr(ctxErr)",
       "action": "call",
@@ -2140,7 +2516,7 @@
     },
     {
       "file": "space_async.go",
-      "line": 1790,
+      "line": 1850,
       "function": "spaceBroadcastHub.finishClaimed",
       "expr": "addErr(task.fatalErr)",
       "action": "call",
@@ -2148,7 +2524,7 @@
     },
     {
       "file": "space_async.go",
-      "line": 2070,
+      "line": 2130,
       "function": "Client.sendPreparedForSpaceAsync.funcLit",
       "expr": "heldSpaceMu.RUnlock()",
       "action": "unlock",
@@ -2156,7 +2532,7 @@
     },
     {
       "file": "space_async.go",
-      "line": 2134,
+      "line": 2194,
       "function": "Client.sendPreparedForSpaceAsync",
       "expr": "fail(asyncSendDeleted, ErrSpaceDeleted, false)",
       "action": "call",
@@ -2164,7 +2540,7 @@
     },
     {
       "file": "space_async.go",
-      "line": 2137,
+      "line": 2197,
       "function": "Client.sendPreparedForSpaceAsync",
       "expr": "fail(asyncSendSkipped, errSpaceMemberNotCurrent, false)",
       "action": "call",
@@ -2172,7 +2548,7 @@
     },
     {
       "file": "space_async.go",
-      "line": 2140,
+      "line": 2200,
       "function": "Client.sendPreparedForSpaceAsync",
       "expr": "fail(asyncSendFailed, errSpaceBroadcastAuthPolicyChanged, false)",
       "action": "call",
@@ -2180,7 +2556,7 @@
     },
     {
       "file": "space_async.go",
-      "line": 2143,
+      "line": 2203,
       "function": "Client.sendPreparedForSpaceAsync",
       "expr": "fail(asyncSendFailed, errSpaceBroadcastAuthNotBound, false)",
       "action": "call",
@@ -2188,7 +2564,7 @@
     },
     {
       "file": "space_async.go",
-      "line": 2146,
+      "line": 2206,
       "function": "Client.sendPreparedForSpaceAsync",
       "expr": "fail(asyncSendSkipped, ErrClientClosed, false)",
       "action": "call",
@@ -2196,7 +2572,7 @@
     },
     {
       "file": "space_async.go",
-      "line": 2150,
+      "line": 2210,
       "function": "Client.sendPreparedForSpaceAsync",
       "expr": "fail(asyncSendFailed, newSpaceErrorWithCause(SPACE_ERROR_SEND, \"client is not authenticated\", ErrNotAuthenticated), false)",
       "action": "call",
@@ -2204,7 +2580,7 @@
     },
     {
       "file": "space_async.go",
-      "line": 2154,
+      "line": 2214,
       "function": "Client.sendPreparedForSpaceAsync",
       "expr": "fail(asyncSendFailed, newClientErrorWithCause(CLIENT_ERROR_SEND_MESSAGE, \"client is close\", ErrClientClosed), false)",
       "action": "call",
@@ -2212,7 +2588,7 @@
     },
     {
       "file": "space_async.go",
-      "line": 2157,
+      "line": 2217,
       "function": "Client.sendPreparedForSpaceAsync",
       "expr": "fail(asyncSendFailed, newClientErrorWithCause(CLIENT_ERROR_SEND_MESSAGE, \"client send queue is nil\", ErrClientClosed), false)",
       "action": "call",
@@ -2220,7 +2596,7 @@
     },
     {
       "file": "space_async.go",
-      "line": 2163,
+      "line": 2223,
       "function": "Client.sendPreparedForSpaceAsync",
       "expr": "fail(asyncSendCanceled, ErrServerClosed, false)",
       "action": "call",
@@ -2228,7 +2604,7 @@
     },
     {
       "file": "space_async.go",
-      "line": 2166,
+      "line": 2226,
       "function": "Client.sendPreparedForSpaceAsync",
       "expr": "fail(asyncSendCanceled, ErrBroadcastCanceled, false)",
       "action": "call",
@@ -2236,7 +2612,7 @@
     },
     {
       "file": "space_async.go",
-      "line": 2169,
+      "line": 2229,
       "function": "Client.sendPreparedForSpaceAsync",
       "expr": "fail(asyncSendFailed, ErrSpaceBroadcastAuthUnsupported, false)",
       "action": "call",
@@ -2244,7 +2620,7 @@
     },
     {
       "file": "space_async.go",
-      "line": 2173,
+      "line": 2233,
       "function": "Client.sendPreparedForSpaceAsync",
       "expr": "fail(asyncSendFailed, ErrQueuedBytesExceeded, true)",
       "action": "call",
@@ -2252,7 +2628,7 @@
     },
     {
       "file": "space_async.go",
-      "line": 2203,
+      "line": 2263,
       "function": "Client.sendPreparedForSpaceAsync",
       "expr": "lease.Enqueue()",
       "action": "call",
@@ -2260,7 +2636,7 @@
     },
     {
       "file": "space_async.go",
-      "line": 2216,
+      "line": 2276,
       "function": "Client.sendPreparedForSpaceAsync",
       "expr": "releaseLocks()",
       "action": "call",
@@ -2268,7 +2644,7 @@
     },
     {
       "file": "space_async.go",
-      "line": 2246,
+      "line": 2306,
       "function": "Client.sendPreparedForSpaceAsync",
       "expr": "hook()",
       "action": "call",
@@ -2276,7 +2652,7 @@
     },
     {
       "file": "space_async.go",
-      "line": 2255,
+      "line": 2315,
       "function": "Client.sendPreparedForSpaceAsync",
       "expr": "fail(asyncSendFailed, err, true)",
       "action": "call",
@@ -2284,7 +2660,7 @@
     },
     {
       "file": "space_async.go",
-      "line": 2263,
+      "line": 2323,
       "function": "Client.sendPreparedForSpaceAsync",
       "expr": "fail(asyncSendFailed, errFrameBudgetClaimExhausted, true)",
       "action": "call",
@@ -2292,7 +2668,7 @@
     },
     {
       "file": "space_async.go",
-      "line": 2315,
+      "line": 2375,
       "function": "Client.sendPreparedForSpaceAsync",
       "expr": "releaseLocal()",
       "action": "call",
@@ -2300,7 +2676,7 @@
     },
     {
       "file": "space_async.go",
-      "line": 2318,
+      "line": 2378,
       "function": "Client.sendPreparedForSpaceAsync",
       "expr": "task.abortedOutcome()",
       "action": "call",
@@ -2316,7 +2692,7 @@
     },
     {
       "file": "tls_server.go",
-      "line": 422,
+      "line": 421,
       "function": "Server.fileTLSConfig",
       "expr": "cfg.TLSCert()",
       "action": "call",
