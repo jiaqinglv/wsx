@@ -1,6 +1,6 @@
 # 证据边界声明（2026-12-29）
 
-> 状态：**仓库内证据边界说明，不是发布签核或独立评审结论**。本文汇总本仓库现有测试、基准、profile、压测与回滚演练证据的适用范围与边界，避免将本地单机短采样误当作生产 SLA、外部环境验证或独立签核。**不伪造 PASS、数值或签名**；正式独立评审仍待外部。
+> 状态：**仓库内证据边界说明，不是发布签核或独立评审结论**。本文汇总本仓库现有测试、基准、profile、压测与回滚演练证据的适用范围与边界，避免将本地单机短采样误当作生产 SLA、外部环境验证或独立签核。**不伪造 PASS、数值或签名**；正式独立评审仍待外部。**2026-12-31 追加（PRF-6c）**：新增 [`../performance/prf6c_signoff_template_2026-12-31.md`](../performance/prf6c_signoff_template_2026-12-31.md) 独立 driver 主机/真实网络/TLS/Nginx/目标硬件签核模板，状态为**待外部签核/未完成**（模板不含 PASS 或外部证据）；2026-12-30/31 第二批性能优化（PRF-1/3/4a/4b/5/6a/6b 部分，见 [`../performance/performance_architecture_fix_plan_2026-12-30.md`](../performance/performance_architecture_fix_plan_2026-12-30.md) §8/§9）不改变本文任何证据边界或默认值；PRF-2 默认化决策表见 [`../performance/prf2_defaultization_decision_2026-12-31.md`](../performance/prf2_defaultization_decision_2026-12-31.md)（无默认翻转获批）。
 
 - 日期：2026-12-29
 - 适用范围：`docs/`、`testdata/bench/` 及本轮新增的 `rollback-drill-2026-12-29-maprange-*`、`profiles_review_2026-12-29.md`、`lockgraph_unresolved_audit_2026-12-29.md` 所引用的全部证据。
@@ -50,7 +50,7 @@
   - `ubuntu-latest` 固定环境 `benchstat -alpha 0.05` 正式基线（当前 `1.27.5-linux-amd64-wsx.txt` 为 N100 本地 provenance）；
   - 生产长期 shadow（心跳 index/shadow、SpaceManager shadow、版本 shadow）；
   - 部署侧 mTLS/SNI 长稳与 reload 失败/回滚观测；
-  - 正式独立评审（外部 reviewer 签核）；
+  - 正式独立评审（外部 reviewer 签核）与独立 driver/真实网络/TLS/Nginx/目标硬件签核（PRF-6c 模板 [`../performance/prf6c_signoff_template_2026-12-31.md`](../performance/prf6c_signoff_template_2026-12-31.md) 状态：**待外部签核/未完成**）；
   - 生产外部部署、灰度放量与线上观察。
   依据：[`post_v2_release_readiness_2026-12-27.md`](post_v2_release_readiness_2026-12-27.md) §6、[`release_signoff_v2.1.0.md`](release_signoff_v2.1.0.md) §3/§5.3、[`release_signoff_preprod_gray_soak_2026-12-28.md`](release_signoff_preprod_gray_soak_2026-12-28.md) §4。
 - **不得冒充外部签核**：[`release_signoff_v2.1.0.md`](release_signoff_v2.1.0.md) 为本地门禁与已知残余/豁免记录，明确“不伪造外部生产环境或独立 reviewer 签核”；[`release_signoff_preprod_gray_soak_2026-12-28.md`](release_signoff_preprod_gray_soak_2026-12-28.md) §7 签核栏独立评审人/发布负责人仍为待填。本轮新增的 [`profiles_review_2026-12-29.md`](profiles_review_2026-12-29.md)、[`lockgraph_unresolved_audit_2026-12-29.md`](lockgraph_unresolved_audit_2026-12-29.md) 及回滚演练记录均为**仓库内自动评审/本地执行记录**，正式独立评审仍待外部。
@@ -76,5 +76,7 @@
 | P1-2 目标评审与 N100 基线重设（旧 20ms/100ms 已撤销） | [`../performance/p1_2_target_review_2026-12-27.md`](../performance/p1_2_target_review_2026-12-27.md)、[`../performance/slo_decision_2026-12-29.md`](../performance/slo_decision_2026-12-29.md) §4 |
 | 残余/阻塞与版本声明更新 | [`remaining_batches_blockers.md`](remaining_batches_blockers.md)、[`../../CHANGELOG.md`](../../CHANGELOG.md) |
 | 文档总索引 | [`../README.md`](../README.md) |
+| PRF-2 默认化决策表（无默认翻转获批） | [`../performance/prf2_defaultization_decision_2026-12-31.md`](../performance/prf2_defaultization_decision_2026-12-31.md) |
+| PRF-6c 独立签核模板（状态：待外部签核/未完成） | [`../performance/prf6c_signoff_template_2026-12-31.md`](../performance/prf6c_signoff_template_2026-12-31.md) |
 
 > 本声明为 2026-12-29 仓库内边界记录；所有相对链接以 `docs/design/` 为基准书写，不构成批准、正式签核或外部验证结论。

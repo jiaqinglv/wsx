@@ -1,6 +1,6 @@
 # 性能架构问题整改方案（PRF-1 ~ PRF-6，含 PRF-4a/4b、PRF-6a/6b/6c）
 
-> **方案状态（2026-12-30，代码基线 `f097286` / `v2.2.1`）**：本方案为规划主体；**2026-12-30 已实施首批低风险子集（PRF-4a/4b 部分，见第 8 节），2026-12-31 已并行实施第二批低风险子集（PRF-1/3/4a/4b/5/6a/6b 部分，见第 9 节），其余批次仍未实施**。属仓库内评审草案，**非正式性能验收或独立评审签核**。默认值/公开 API/协议/停止关闭语义变更必须另行评审；性能数值与验收口径保持与既有 SLO 文档一致，不以本方案新增对外 SLA 承诺。
+> **方案状态（2026-12-30，代码基线 `f097286` / `v2.2.1`）**：本方案为规划主体；**2026-12-30 已实施首批低风险子集（PRF-4a/4b 部分，见第 8 节），2026-12-31 已并行实施第二批与第三批低风险子集（PRF-1/3/4a/4b/5/6a/6b 部分，见第 9/10 节），其余高风险/需评审项仍未实施**。属仓库内评审草案，**非正式性能验收或独立评审签核**。默认值/公开 API/协议/停止关闭语义变更必须另行评审；性能数值与验收口径保持与既有 SLO 文档一致，不以本方案新增对外 SLA 承诺。
 
 - 对应问题清单：[`design_issues_report_round6.md`](../design/design_issues_report_round6.md)（架构背景）与 [`performance_architecture_review_2026-12-30.md`](performance_architecture_review_2026-12-30.md)（性能问题 PF-01 ~ PF-14）
 - 代码基线：`f097286`（tag `v2.2.1`）；当前本地 main 文档提交 `3477fc0`（未推送）；本方案与性能报告均在当前工作树未提交
@@ -193,20 +193,20 @@
 
 | 问题 | 批次 | 主要涉及 | 验收指标/证据 | 状态 |
 |---|---|---|---|---|
-| PF-01 广播 O(N)/全局锁 | PRF-3 | `space.go`、`space_adapter.go`、`spacemanager` | 广播 p99/锁等待/成员不变量 | 待实施 |
-| PF-02 心跳 legacy/读路径开销 | PRF-3 | `heartbeat_index.go`、`client.go` 读路径 | 扫描 O(1)/轮询成本/注册 p99 | 部分实施（读路径截止缓存/活动快照；心跳索引默认化与全局锁待实施） |
-| PF-03 写路径锁链/阻塞 I/O | PRF-4a/4b（PRF-6a connect 深化） | `client.go`、`connect/client.go` | 写/等待分位、默认/池双轨、无持锁 I/O | 部分实施（默认写循环在途预算锁合并、重连配置快照复用；connect 同步写锁/超时策略待评审） |
-| PF-04 全局预算/共享计费 | PRF-3（条件项） | `metrics.go`、`claims.go`、`client.go` | 启用条件下 CAS/预算平衡与 anomaly | 待实施（条件） |
-| PF-05 单分片 Map/注册表 | PRF-3 | `concurrentmap`、`server.go`、`registry.go` | 注册/清理吞吐、锁等待 | 部分实施（cleanupClosedClients 读锁扫描+分批写锁删除；默认分片/注册锁域拆分待实施） |
-| PF-06 默认配置/开关治理 | PRF-1、PRF-2 | `internal/config`、profile、docs | 决策表/诊断/profile 契约 | 待评审 |
+| PF-01 广播 O(N)/全局锁 | PRF-3 | `space.go`、`space_adapter.go`、`spacemanager` | 广播 p99/锁等待/成员不变量 | 部分实施（广播旧新版本单次分组、成员快照与策略单次锁、adapter 成员状态复核合并；Manager 分片/跨成员批量复核未实施） |
+| PF-02 心跳 legacy/读路径开销 | PRF-3 | `heartbeat_index.go`、`client.go` 读路径 | 扫描 O(1)/轮询成本/注册 p99 | 部分实施（读路径截止缓存/活动快照、legacy 清理分批、健康检查释放索引锁后校验；心跳索引默认化与注册全局锁待实施） |
+| PF-03 写路径锁链/阻塞 I/O | PRF-4a/4b（PRF-6a connect 深化） | `client.go`、`connect/client.go` | 写/等待分位、默认/池双轨、无持锁 I/O | 部分实施（默认写循环在途预算锁合并、connect 同步写 deadline 去冗余清空、共享不可变协议状态；connect 持锁网络写/慢写策略待评审） |
+| PF-04 全局预算/共享计费 | PRF-3（条件项） | `metrics.go`、`claims.go`、`client.go` | 启用条件下 CAS/预算平衡与 anomaly | 部分实施（条件路径：CAS 边界外提、Claims Release 单原子位或；全局计数分片/批量与共享单次计费默认化未实施） |
+| PF-05 单分片 Map/注册表 | PRF-3 | `concurrentmap`、`server.go`、`registry.go` | 注册/清理吞吐、锁等待 | 部分实施（cleanupClosedClients 读锁扫描+分批写锁删除、registry 读写分离/锁外排序、SnapshotInto 直连与取锁前清理；默认分片/注册锁域拆分未实施） |
+| PF-06 默认配置/开关治理 | PRF-1、PRF-2 | `internal/config`、profile、docs | 决策表/诊断/profile 契约 | 部分实施（PRF-2 默认化决策表草案，无默认翻转获批；启动诊断/评审待实施） |
 | PF-07 异步认证/队列 | PRF-5 | `space_async_auth.go`、`space_async.go` | 拒绝率/认证延迟/O(1) 出队 | 部分实施（出队 O(1) 头指针、单回调 goroutine+AfterFunc/同步中止；固定 worker 池/分片唤醒待实施，opt-in） |
-| PF-08 Writer 池隔离/调度 | PRF-5 | `writer_pool.go` | 慢消费者矩阵/Tier A/B/清理 | 待实施（opt-in） |
-| PF-09 分配/拷贝/缓冲 | PRF-4a | `client.go`、`space.go`、`protocol`、`clientstate` | alloc/op、B/op、RSS/GC、golden/fuzz | 部分实施（入队去逃逸、Space SendAll/SendData 单次封帧、成员缓冲收缩；零拷贝/缓冲池深化待实施） |
-| PF-10 协议/事件/日志热路径 | PRF-4a | `protocol_codec.go`、`internal/protocol`、`logsample` | 微基准/事件延迟、fuzz；无收益可关闭 | 部分实施（auto 锁定快路径、事件名控制字符字节扫描、日志安全标记无分配折叠；事件单次解码/其余待实测） |
-| PF-11 connect 协程/重连/clientServer | PRF-6a | `connect/*` | goroutine/RSS/重连风暴/Stop | 部分实施（GID/pending 索引、重连不可变会话快照；共享写池/时间轮/断线缓冲待实施） |
-| PF-12 回调/关闭/TLS/配置 | PRF-4b | `callback_control.go`、`stop_notify.go`、`tls_server.go`、`config` | race/faultinject/锁等待/握手延迟 | 部分实施（TLS 原子读、callback 原子快路径、stopNotify 环形队列、空间模式缓存、关闭路径锁外退空间；OnConnect/Auth 残留、reportError、JoinSpace relMu 等待实施） |
+| PF-08 Writer 池隔离/调度 | PRF-5 | `writer_pool.go` | 慢消费者矩阵/Tier A/B/清理 | 部分实施（opt-in：分片唤醒合并、事件驱动溢出 watchdog 去固定轮询；快慢隔离/慢写驱逐待评审，默认仍关闭） |
+| PF-09 分配/拷贝/缓冲 | PRF-4a | `client.go`、`space.go`、`protocol`、`clientstate` | alloc/op、B/op、RSS/GC、golden/fuzz | 部分实施（入队去逃逸、Space 单次封帧、成员缓冲收缩、JSON 字符串单遍转义/事件尾随快路径/v1 帧头预留、Outbox 低水位收缩、FramePool 锁外分配、abort 回调去租约；零拷贝/缓冲池接入深化未实施） |
+| PF-10 协议/事件/日志热路径 | PRF-4a | `protocol_codec.go`、`internal/protocol`、`logsample` | 微基准/事件延迟、fuzz；无收益可关闭 | 部分实施（auto 锁定快路径、事件名控制字符字节扫描、安全标记无分配折叠、事件单次 Decode+InputOffset 尾随校验、JSON 编码直写；帧级零拷贝与日志采样锁深化未实施/待实测） |
+| PF-11 connect 协程/重连/clientServer | PRF-6a | `connect/*` | goroutine/RSS/重连风暴/Stop | 部分实施（GID/pending 索引、重连不可变会话快照、共享不可变协议状态/默认回调、clientServer 惰性重建；共享写池/时间轮/断线缓冲未实施） |
+| PF-12 回调/关闭/TLS/配置 | PRF-4b | `callback_control.go`、`stop_notify.go`、`tls_server.go`、`config` | race/faultinject/锁等待/握手延迟 | 部分实施（TLS 原子读、callback 原子快路径、stopNotify 错误/终端环形队列、空间模式缓存、关闭路径锁外退空间、callbackSeq/OnBinary 原子快照、OnConnect/Auth 原子幂等回收、轻量客户端配置快照；callbackCfgMu 全量原子化、reportError 策略、JoinSpace relMu 细化未实施） |
 | PF-13 验证门禁/默认路径脱节 | PRF-1 | `.github/workflows`、loadtest、docs | 双基线与门禁可复现/预算 | 部分实施（nightly 默认/pool 1k 对照 smoke 与资源回落检查、loadtest 分片直方图；PR/周期 10k/20k 门禁待实施） |
-| PF-14 阈值/观测/loadtest/导出 | PRF-1、PRF-6b/6c | `slo_decision`、`scripts/loadtest`、`prometheus` | 口径统一/导出/签核模板 | 部分实施（口径统一与冻结/跟踪记录、loadtest 分片直方图、metricsadmin 广播指标开关；默认导出决策/签核模板待实施） |
+| PF-14 阈值/观测/loadtest/导出 | PRF-1、PRF-6b/6c | `slo_decision`、`scripts/loadtest`、`prometheus` | 口径统一/导出/签核模板 | 部分实施（口径统一与冻结/跟踪记录、loadtest 分片直方图、metricsadmin 广播指标开关、可观测性文档同步、PRF-6c 独立签核模板待外部签核；默认导出决策/实际外部签核未完成） |
 
 ## 7. 说明
 
@@ -251,3 +251,28 @@
 - 本地指示性基准：`BenchmarkSpaceSendAll*` 无 alloc 回归；`BenchmarkClientWriteLoopLoopback` 约 497–520 ns/op 降至 473–487 ns/op（单机噪声存在，非正式性能证据）。
 
 **未实施（需评审/基线后推进）**：PRF-2 默认化决策、PF-01 广播锁链/Manager 分片、PF-02 心跳索引默认化与全局锁、PF-03 connect 同步写锁/超时策略、PF-04 条件预算、PF-05 默认分片/注册锁域拆分、PF-08 writer 池隔离、PF-09 零拷贝/缓冲池深化、PF-12 OnConnect/Auth 残留与 JoinSpace relMu 细化、PF-07 固定 auth worker 池/分片唤醒、PRF-6 其余观测导出决策与独立签核；默认值/公开语义/协议/锁结构变化均未在本批引入。
+
+## 10. 实施进展（2026-12-31，第三批并行子代理检查与实施）
+
+**已完成（本地工作树验证通过；不改变默认配置、公开 API、协议 wire、默认同步语义与锁图基线；所有代码改动均带测试）**：
+
+1. **PF-01 / PF-12 空间广播与适配器**：`space.go` 广播按已统计 v1/v2 数量分流，全 v2 直接封帧且取消双分组切片分配，混合分组单次分配；成员快照与发送策略在同一 `SpaceMutex` 读锁内获取；`broadcastMemberState` 经 `adapter.memberStateFor` 在单次 `adapter.mu` 读锁内完成版本 shadow 比对与精确成员复核；`space_adapter.go` 快照仅清理收缩尾部/分离旧缓冲，单播校验在客户端锁内读取状态/认证。
+2. **PF-02 心跳索引**：`heartbeat_index.go` legacy 清理目标按 64 条分批获取写锁删除（锁内 owner 复核/CAS 保持）；`heartbeatHealthCheck` 在 `heartbeatIndexMu` 读锁内快照索引结构/兼容集合后释放该锁，再在 `ServerMutex` 读锁内校验 live Map；`internal/heartbeat.SetDiff` 预分配结果 map。
+3. **PF-08 Writer 池（opt-in）**：`writer_pool.go` 分片仅在 ready 空→非空时唤醒并在弹出一个后若仍有剩余补发唤醒；溢出 watchdog 改事件驱动单次 timer（仅 pending/基础 worker 全忙/接近或达到软时间片时设置），空闲与额度满时等待 enqueue/任务开始/溢出退出通知，保留原 50ms 逐个补位节拍与 maxOverflow 上限。
+4. **PF-04 条件预算**：`internal/serverstate/metrics.go` 全局保留 CAS 路径将 `size>limit` 与 `limit-size` 边界提到循环外；`internal/budget/claims.go` `Release` 改单原子 `Or` 并据旧值判断重复释放，`Acquire` 容量为 0 快速返回；保持单计数器原子边界/异常语义与共享单次计费默认关闭。
+5. **PF-09 / PF-10 协议编解码**：`internal/protocol/encode.go` `appendJSONString` 单遍直写 JSON 转义/HTML 安全转义/U+2028/U+2029 与安全 UTF-8，仅非法 UTF-8 回退标准库（逐字节 parity 测试）；`event.go` 单次 Decode 后用 `InputOffset` 快检尾随空白，仅存在非空白尾随内容才二次 Decode 保留原错误分类；`protocol_codec.go` `encodeJSONFrame` 按目标协议预留匹配帧头长度，消除 v1 左移拷贝。
+6. **PF-03 / PF-11 connect**：默认同步写与 async 写路径移除写成功后冗余 `SetWriteDeadline(time.Time{})`（写前仍每次刷新截止，网络写仍在 sendMutex 内）；`connect/protocol.go` v1/v2 锁定协议状态与心跳帧在连接间不可变共享（auto 锁定仍按连接推进）；默认无状态回调改共享函数；新增 `pf03_connect_test.go` 覆盖 deadline、共享回调与协议状态复用。
+7. **PF-12 回调/配置/关闭**：`callback_control.go`/`client.go` 入站 Sequencer 增加 `atomic.Pointer` 初始化后无锁快路径；OnConnect/OnAuth 槽位与在途计数改单 `atomic.Bool` CAS 幂等回收；`server.go` Start 在 serverLock 内发布 OnBinaryMessage 原子快照（手工/未启动服务回退既有读锁）；`stop_notify.go` 终端队列同步改环形缓冲；`client.go` 客户端配置快照轻量克隆（复制公开切片、不重复克隆/解析客户端不读取的 TLSCert 缓存）。
+8. **PF-09 缓冲与 FramePool**：`internal/clientstate/outbox_queue.go` 低水位自动收缩环形缓冲、去 `%` 取模、`Cap()` 加锁修复与 `Recv()` 惰性切换竞态；`internal/framepool/framepool.go` 新缓冲分配移至锁外并保持统计提交语义；`owned_payload.go` `abortOwnedCallback` 直接复用锁外 panic 隔离释放，去掉错误路径租约分配。
+9. **PF-05 注册表与并发 Map**：`internal/registry/registry.go` `mu` 升级为 `RWMutex`（同一锁节点，只读路径 RLock，TokenInUse 保留排他锁），Snapshot/SnapshotState 锁内复制后锁外排序，Remove/CompareAndDelete 命中后才修复 token 索引；`internal/pkg/concurrentmap/map.go` `SnapshotInto` 直连实现、取锁前清理旧可见缓冲，保持原子快照与单分片默认语义。
+10. **PRF-2 / PRF-6b / PRF-6c 治理文档**：新增 `docs/performance/prf2_defaultization_decision_2026-12-31.md`（默认化决策表草案，明确无默认翻转获批）与 `docs/performance/prf6c_signoff_template_2026-12-31.md`（独立 driver/真实网络/TLS/Nginx/目标硬件签核模板，状态待外部签核/未完成）；同步 `observability_monitoring_2026-12-29.md`（metricsadmin `broadcast_metrics` 开关与默认导出边界）、`evidence_boundaries_2026-12-29.md`、`README.md`/`docs/README.md` 索引与 `CHANGELOG.md` Unreleased。
+11. **集成修正**：`scripts/loadtest/main.go` `recordBroadcastReceipt` CAS 重试分支改为 `else` 结构移除不可确定覆盖的 `continue` 语句，使 `scripts/loadtest` 逐包 100% 覆盖率门禁稳定。
+
+**验证结果**：
+
+- `go test -count=1 -timeout=10m ./...`、`go test -race -count=1 -timeout=10m -shuffle=on ./...`、`go test -tags ws_faultinject -race -count=1 -timeout=15m ./...` 全部通过。
+- 逐包 100% 覆盖率门禁全部通过（含根包、connect、internal/protocol、internal/registry、internal/pkg/concurrentmap、internal/clientstate、internal/framepool、scripts/loadtest 等）。
+- `gofmt`、`go vet ./...`、lockgraph `-check`（80 节点 / 42 边 / 143 未解析，基线未修改）、`releasecheck`、`git diff --check` 通过。
+- 本地指示性结果：`internal/protocol` JSON 字符串直写基准约 159ns vs `json.Marshal` 约 276ns（单机指示）；`go test -fuzz` 针对编解码/事件解析短时通过。
+
+**仍未实施（需基线/评审或产品语义确认）**：Manager/广播 Manager 分片与跨成员批量复核、心跳索引默认化与全局 `heartbeatIndexMu` 拆分、默认分片/注册表锁域拆分、connect 持锁网络写与慢写策略、全局预算计数分片/共享单次计费默认化、writer 池快慢隔离/慢写驱逐与固定分片唤醒、协议帧零拷贝与 FramePool 自动接入、callbackCfgMu 全量原子化（需同步 `router.go` 与共享白盒测试）、reportError 500ms 可配置/异步策略、`JoinSpace relMu` 细化（涉及锁图基线）、固定 auth worker 池、默认 Prometheus 端点导出决策与独立外部签核。
