@@ -880,12 +880,24 @@ func (h *spaceBroadcastHub) queuePendingLocked(shard int) int {
 	return pending
 }
 
+// ensureQueueHeadLocked 确保 shardQueueHeads 至少覆盖到指定 shard（补零扩容），
+// 兼容测试手工构造的缺失/短 heads 切片，保证 setQueueHeadLocked 的推进结果可读回。
+func (h *spaceBroadcastHub) ensureQueueHeadLocked(shard int) {
+	if shard < 0 {
+		return
+	}
+	for len(h.shardQueueHeads) <= shard {
+		h.shardQueueHeads = append(h.shardQueueHeads, 0)
+	}
+}
+
 // setQueueHeadLocked 更新分片逻辑队首；队空时复位底层切片与偏移，前缀过大时摊还压缩，
-// 保持 FIFO、clear-on-remove 与均摊 O(1) 出队。
+// 保持 FIFO、clear-on-remove 与均摊 O(1) 出队。heads 缺失/过短时按 shard 补零扩容。
 func (h *spaceBroadcastHub) setQueueHeadLocked(shard int, q []broadcastJob, head int) {
+	h.ensureQueueHeadLocked(shard)
 	if head >= len(q) {
 		h.shardQueues[shard] = q[:0]
-		if shard < len(h.shardQueueHeads) {
+		if shard >= 0 && shard < len(h.shardQueueHeads) {
 			h.shardQueueHeads[shard] = 0
 		}
 		return
@@ -894,12 +906,12 @@ func (h *spaceBroadcastHub) setQueueHeadLocked(shard int, q []broadcastJob, head
 		n := copy(q, q[head:])
 		clear(q[n:])
 		h.shardQueues[shard] = q[:n]
-		if shard < len(h.shardQueueHeads) {
+		if shard >= 0 && shard < len(h.shardQueueHeads) {
 			h.shardQueueHeads[shard] = 0
 		}
 		return
 	}
-	if shard < len(h.shardQueueHeads) {
+	if shard >= 0 && shard < len(h.shardQueueHeads) {
 		h.shardQueueHeads[shard] = head
 	}
 }

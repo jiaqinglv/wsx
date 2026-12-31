@@ -1211,7 +1211,8 @@ func (s *Space) checkMemberVersionShadow(c *Client, version uint64) {
 }
 
 // SendAll 发送给空间内的所有人（排除 id 对应客户端）。
-// 契约：参数校验（无效类型/JSON 编码失败）返回单项错误；已删除/关闭/异步关闭中的成员静默跳过；
+// 契约：参数校验（无效类型/JSON 编码失败/编码后帧超限）在成员快照前返回单项错误，
+// 空空间与非空空间对超限 payload 返回同类 ErrMessageTooLarge；已删除/关闭/异步关闭中的成员静默跳过；
 // 逐收件人发送错误按成员聚合返回（最多保留 maxBroadcastErrorSamples 个样本，超出以汇总错误表示）；
 // nil 空间返回 nil；已删除空间返回错误。
 func (s *Space) SendAll(id int64, Type ClientMessageType, data any) []error {
@@ -1239,6 +1240,15 @@ func (s *Space) sendAll(id int64, excludeID bool, Type ClientMessageType, data a
 		if _, err := NewSendMessage(Type, &payload); err != nil {
 			return []error{err}
 		}
+	}
+	// 帧大小前置校验（M5）：超过受支持协议中较宽松 v1 帧上限的 payload 对任何目标成员
+	// 都非法，在成员快照前统一返回 ErrMessageTooLarge，避免空空间提前返回 nil 与非空空间
+	// 报错语义不一致。v1/v2 payload 上限相差 4 字节帧头：落在 (v2max, v1max] 区间的
+	// payload 对 v1 成员仍合法，保持原有有效 payload 语义，由非空空间在 broadcastEncoded
+	// 中按成员协议精确校验；空空间无目标协议版本，对该合法区间仍返回 nil。
+	// 注：全 v1 广播经 SealFrame 强制 MaxFrameSize 校验，相对历史无上限路径属有意收紧。
+	if len(payload) > protocol.MaxFrameSize-protocol.FrameHeaderSize {
+		return []error{fmt.Errorf("%w: frame size %d exceeds limit %d", ErrMessageTooLarge, protocol.FrameHeaderSize+len(payload), protocol.MaxFrameSize)}
 	}
 	owner := s.ownerServer()
 	var snapStart time.Time
@@ -1274,6 +1284,10 @@ func (s *Space) sendAll(id int64, excludeID bool, Type ClientMessageType, data a
 // frameBuf 已预留 MaxFrameHeaderSize 字节帧头；全 v1 成员原位封 v1 帧保持既有共享帧路径；
 // 全 v2 成员原位封 v2 帧避免额外拷贝；混合成员先原位封 v1 帧再从其 payload 编码 v2 帧
 // （保持 v2 超限错误先于任何成员发送），两分组共享各自帧。
+// 大小校验按分组协议执行：v1 帧上限 MaxFrameSize-FrameHeaderSize，v2 上限
+// MaxFrameSize-FrameHeaderV2Size；超限返回 ErrMessageTooLarge 且不向任何成员发送。
+// 全 v1 路径经 SealFrame 新增 MaxFrameSize 强制校验，相比历史无上限路径为有意收紧；
+// 超过 v1 上限的普遍超限 payload 已在 sendAll 成员快照前拦截。
 func (s *Space) broadcastEncoded(members []spaceMember, excludeID bool, exclude int64, policy spaceSendPolicy, typ ClientMessageType, frameBuf []byte) []error {
 	v2Count := 0
 	for _, m := range members {

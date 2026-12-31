@@ -28,24 +28,38 @@ func TestClientHotpathReadDeadlineCache(t *testing.T) {
 		t.Fatalf("getConnStatusAuth = %v,%v,%v", conn, status, auth)
 	}
 
-	// 首次刷新建立空闲截止缓存，连续第二次调用命中缓存不重复下发。
+	// 每次刷新都按 now+idle 重新下发读截止并更新缓存，不复用旧截止。
 	c.refreshReadDeadline(cc)
 	first := c.readDeadlineCache.Load()
 	if first == nil || first.conn != cc || first.idle != time.Second || first.deadline.IsZero() {
 		t.Fatalf("first deadline cache = %+v", first)
 	}
+	time.Sleep(20 * time.Millisecond)
 	c.refreshReadDeadline(cc)
-	if got := c.readDeadlineCache.Load(); got != first {
-		t.Fatalf("expected cached idle deadline reuse, got %+v", got)
+	second := c.readDeadlineCache.Load()
+	if second == nil || second == first || !second.deadline.After(first.deadline) {
+		t.Fatalf("second refresh must renew deadline: first=%+v second=%+v", first, second)
+	}
+	if remaining := time.Until(second.deadline); remaining < 900*time.Millisecond || remaining > 1100*time.Millisecond {
+		t.Fatalf("second refresh remaining = %v, want ~idle", remaining)
 	}
 
-	// 临近截止时重新下发并更新缓存。
+	// 旧缓存剩余超过 idle/2 时也必须重新下发为 now+idle，避免缩短有效空闲窗口。
+	cachedHigh := &clientReadDeadlineState{conn: cc, deadline: time.Now().Add(750 * time.Millisecond), idle: time.Second}
+	c.readDeadlineCache.Store(cachedHigh)
+	c.refreshReadDeadline(cc)
+	renewed := c.readDeadlineCache.Load()
+	if renewed == nil || renewed == cachedHigh || !renewed.deadline.After(cachedHigh.deadline.Add(200*time.Millisecond)) {
+		t.Fatalf("high-remaining cached deadline must be refreshed: cached=%+v refreshed=%+v", cachedHigh, renewed)
+	}
+
+	// 临近截止时同样重新下发并更新缓存。
 	near := &clientReadDeadlineState{conn: cc, deadline: time.Now().Add(10 * time.Millisecond), idle: time.Second}
 	c.readDeadlineCache.Store(near)
 	c.refreshReadDeadline(cc)
-	second := c.readDeadlineCache.Load()
-	if second == nil || second == near || !second.deadline.After(near.deadline) {
-		t.Fatalf("near-deadline refresh = %+v", second)
+	renewedNear := c.readDeadlineCache.Load()
+	if renewedNear == nil || renewedNear == near || !renewedNear.deadline.After(near.deadline) {
+		t.Fatalf("near-deadline refresh = %+v", renewedNear)
 	}
 
 	// 连接变化与空闲超时配置变化均触发重新下发。

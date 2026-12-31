@@ -34,6 +34,8 @@ func TestPF11ClientServerGIDIndexBranches(t *testing.T) {
 	c2.ownerServer.Store(s)
 	c2.closingGID.Store(11)
 	s.syncClientClosingGID(c2)
+	// 查询会校验索引候选仍是当前 Clients 成员，合成用例显式登记两客户端。
+	s.Clients = []*ClientConnect{c1, c2}
 	s.closingGIDMu.Lock()
 	n := len(s.closingGIDIndex[11])
 	s.closingGIDMu.Unlock()

@@ -42,10 +42,10 @@ func TestCloneClientConfigIsolatesSlicesWithoutTLSClone(t *testing.T) {
 func TestCallbackOnBinaryStartSnapshotAndManualFallback(t *testing.T) {
 	cfg := covValidConfig()
 	cfg.IdleTimeout = -1
-	var snapshotCalls int
+	var firstCalls, secondCalls int
 	srv, err := NewServer(context.Background(), cfg, covDiscardLogger(), func(s *Server) {
 		s.OnBinaryMessage = func(uint32, *Client, *[]byte) error {
-			snapshotCalls++
+			firstCalls++
 			return nil
 		}
 	}, nil)
@@ -60,35 +60,108 @@ func TestCallbackOnBinaryStartSnapshotAndManualFallback(t *testing.T) {
 		defer cancel()
 		_ = srv.Stop(ctx)
 	})
-	if srv.callbackOnBinary.Load() == nil {
-		t.Fatal("Start must publish OnBinaryMessage snapshot")
-	}
 	c := covNewClient(9910, nil, srv)
 	c.SetAuth(true)
-	if !c.handleMessageWithScope(websocket.BinaryMessage, covFrame(ClientMessageType(123), []byte("hi")), nil, nil) {
-		t.Fatal("binary message with start snapshot should continue")
+	frame := covFrame(ClientMessageType(123), []byte("hi"))
+	if !c.handleMessageWithScope(websocket.BinaryMessage, frame, nil, nil) {
+		t.Fatal("binary message with start handler should continue")
 	}
-	if snapshotCalls != 1 {
-		t.Fatalf("start snapshot handler calls = %d, want 1", snapshotCalls)
+	if firstCalls != 1 || secondCalls != 0 {
+		t.Fatalf("start handler calls = (%d,%d), want (1,0)", firstCalls, secondCalls)
 	}
 
-	// 未启动的手工 Server 不发布快照，仍通过 callbackCfgMu 读锁获取当前回调。
-	var fallbackCalls int
-	manual := covServer()
-	manual.OnBinaryMessage = func(uint32, *Client, *[]byte) error {
-		fallbackCalls++
+	// 启动后替换公开 OnBinaryMessage 字段：旧 callbackCfgMu 读路径语义应立即生效。
+	srv.OnBinaryMessage = func(uint32, *Client, *[]byte) error {
+		secondCalls++
 		return nil
 	}
-	mc := covNewClient(9911, nil, manual)
+	if !c.handleMessageWithScope(websocket.BinaryMessage, frame, nil, nil) {
+		t.Fatal("binary message after handler replacement should continue")
+	}
+	if firstCalls != 1 || secondCalls != 1 {
+		t.Fatalf("replaced handler calls = (%d,%d), want (1,1)", firstCalls, secondCalls)
+	}
+
+	// 启动后设为 nil：不再调用旧 handler，按无处理器路径继续（UNKNOWN_MESSAGE_TYPE）。
+	srv.OnBinaryMessage = nil
+	if !c.handleMessageWithScope(websocket.BinaryMessage, frame, nil, nil) {
+		t.Fatal("binary message after disabling handler should continue")
+	}
+	if firstCalls != 1 || secondCalls != 1 {
+		t.Fatalf("disabled handler calls = (%d,%d), want (1,1)", firstCalls, secondCalls)
+	}
+
+	// 启动时 handler 为 nil，启动后从 nil 设为非 nil 应立即生效。
+	cfgNil := covValidConfig()
+	cfgNil.IdleTimeout = -1
+	nilStart, err := NewServer(context.Background(), cfgNil, covDiscardLogger(), nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := nilStart.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		_ = nilStart.Stop(ctx)
+	})
+	nc := covNewClient(9911, nil, nilStart)
+	nc.SetAuth(true)
+	if !nc.handleMessageWithScope(websocket.BinaryMessage, frame, nil, nil) {
+		t.Fatal("binary message with nil start handler should continue")
+	}
+	var lateCalls int
+	nilStart.OnBinaryMessage = func(uint32, *Client, *[]byte) error {
+		lateCalls++
+		return nil
+	}
+	if !nc.handleMessageWithScope(websocket.BinaryMessage, frame, nil, nil) {
+		t.Fatal("binary message after setting handler from nil should continue")
+	}
+	if lateCalls != 1 {
+		t.Fatalf("handler set after start calls = %d, want 1", lateCalls)
+	}
+
+	// 未启动的手工 Server 同样通过 callbackCfgMu 读锁获取当前回调（含运行期替换）。
+	var manualFirst, manualSecond int
+	manual := covServer()
+	manual.OnBinaryMessage = func(uint32, *Client, *[]byte) error {
+		manualFirst++
+		return nil
+	}
+	mc := covNewClient(9912, nil, manual)
 	mc.SetAuth(true)
-	if !mc.handleMessageWithScope(websocket.BinaryMessage, covFrame(ClientMessageType(124), []byte("hi")), nil, nil) {
-		t.Fatal("binary message with manual fallback should continue")
+	if !mc.handleMessageWithScope(websocket.BinaryMessage, frame, nil, nil) {
+		t.Fatal("binary message with manual server should continue")
 	}
-	if manual.callbackOnBinary.Load() != nil {
-		t.Fatal("manual server must not publish start snapshot")
+	manual.OnBinaryMessage = func(uint32, *Client, *[]byte) error {
+		manualSecond++
+		return nil
 	}
-	if fallbackCalls != 1 {
-		t.Fatalf("manual fallback handler calls = %d, want 1", fallbackCalls)
+	if !mc.handleMessageWithScope(websocket.BinaryMessage, frame, nil, nil) {
+		t.Fatal("binary message with manual replacement should continue")
+	}
+	if manualFirst != 1 || manualSecond != 1 {
+		t.Fatalf("manual handler calls = (%d,%d), want (1,1)", manualFirst, manualSecond)
+	}
+
+	// Stop 后修改字段不依赖任何启动快照，后续手工分发仍读取最新字段。
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := srv.Stop(ctx); err != nil {
+		t.Fatalf("Stop server: %v", err)
+	}
+	var stopUpdateCalls int
+	srv.OnBinaryMessage = func(uint32, *Client, *[]byte) error {
+		stopUpdateCalls++
+		return nil
+	}
+	if !c.handleMessageWithScope(websocket.BinaryMessage, frame, nil, nil) {
+		t.Fatal("binary message after Stop and handler update should continue")
+	}
+	if stopUpdateCalls != 1 {
+		t.Fatalf("post-Stop updated handler calls = %d, want 1", stopUpdateCalls)
 	}
 }
 

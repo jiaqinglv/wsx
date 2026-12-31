@@ -231,12 +231,20 @@ func appendJSONString(dst []byte, s string) []byte {
 // SealFrame 在 buf 的 payloadStart 之前写入 codec 对应的帧头并返回最终帧切片。
 // v1/v2 复用调用方缓冲（必要时把 payload 左移到帧头之后），默认编码路径不引入
 // 额外分配；未知 codec 回退 EncodeFrame。返回切片归调用方独占所有权。
+// payloadStart 不能为负，且 v1/v2 下不能小于对应帧头长度（含 payloadStart 超过
+// len(buf) 被夹取后的有效位置），否则返回 ErrInvalidMessage；不 panic、不截断。
 func SealFrame(buf []byte, payloadStart int, codec Codec, msgType ClientMessageType) ([]byte, error) {
+	if payloadStart < 0 {
+		return nil, fmt.Errorf("%w: payload start %d must not be negative", ErrInvalidMessage, payloadStart)
+	}
 	if payloadStart > len(buf) {
 		payloadStart = len(buf)
 	}
 	switch codec.(type) {
 	case CodecV1:
+		if payloadStart < FrameHeaderSize {
+			return nil, fmt.Errorf("%w: payload start %d is smaller than %d-byte v1 header", ErrInvalidMessage, payloadStart, FrameHeaderSize)
+		}
 		if msgType == 0 {
 			return nil, fmt.Errorf("%w: message type is empty", ErrInvalidMessage)
 		}
@@ -251,6 +259,9 @@ func SealFrame(buf []byte, payloadStart int, codec Codec, msgType ClientMessageT
 		binary.BigEndian.PutUint32(buf[:FrameHeaderSize], uint32(msgType))
 		return buf, nil
 	case CodecV2:
+		if payloadStart < FrameHeaderV2Size {
+			return nil, fmt.Errorf("%w: payload start %d is smaller than %d-byte v2 header", ErrInvalidMessage, payloadStart, FrameHeaderV2Size)
+		}
 		if msgType == 0 {
 			return nil, fmt.Errorf("%w: message type is empty", ErrInvalidMessage)
 		}

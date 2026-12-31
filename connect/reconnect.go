@@ -162,8 +162,9 @@ type ReconnectClient struct {
 	cancel    context.CancelFunc
 	conf      ReconnectConfig
 
-	// 会话配置不可变快照：首次建连时校验/归一化并克隆 Dialer/TLS/握手头，后续重连复用；
-	// 边界：ReconnectConfig 构造后视为不可变，配置/证书热更新需重建 ReconnectClient。
+	// 会话配置不可变快照：Dialer/TLS/握手头已在 NewReconnectClient 构造时深拷贝，快照在首次
+	// 建连时生成并在后续重连会话间复用；边界：首次建连后修改 URL/Dialer/证书均不会生效，
+	// 配置/证书热更新需重建 ReconnectClient。
 	sessionConfigOnce sync.Once
 	sessionConfig     *preparedClientConfig
 	sessionConfigErr  error
@@ -434,8 +435,9 @@ func (c *ReconnectClient) doStart() error {
 	return nil
 }
 
-// preparedSessionConfig 返回跨重连续航的不可变会话配置快照；配置在 ReconnectClient
-// 构造后不可变（可变字段已深拷贝），证书/URL 等变更需构造新的 ReconnectClient。
+// preparedSessionConfig 返回跨重连续航的不可变会话配置快照；Dialer/TLS/握手头在
+// ReconnectClient 构造时已深拷贝，首次建连生成快照后跨会话复用；首次建连后修改
+// URL/Dialer/证书需构造新的 ReconnectClient 才会生效。
 func (c *ReconnectClient) preparedSessionConfig() (*preparedClientConfig, error) {
 	c.sessionConfigOnce.Do(func() {
 		base := c.conf.Client

@@ -26,8 +26,8 @@ type dialPlan struct {
 
 // preparedClientConfig 是客户端配置的不可变会话快照：校验、归一化、TLS/Dialer/握手头
 // 克隆与 traceparent 解析只执行一次，重连每次仍创建独立 ClientConnect 与协议/发送队列状态。
-// 边界：ReconnectConfig 在一次构造后不可变（构造时已深拷贝可变字段）；证书/配置热更新需
-// 重建 ReconnectClient（新构造代次），因此快照随实例生命周期复用、不存在跨代次复用。
+// 边界：Dialer/TLS/握手头在 ReconnectClient 构造时已深拷贝，快照在首次建连时生成并跨重连
+// 会话复用；首次建连后修改 URL/Dialer/证书或配置热更新均需重建 ReconnectClient（新构造代次）。
 type preparedClientConfig struct {
 	id                   int64
 	name                 string

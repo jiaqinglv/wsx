@@ -2,8 +2,10 @@ package connect
 
 import (
 	"context"
+	"reflect"
 	"testing"
 	"time"
+	"unsafe"
 
 	"github.com/gorilla/websocket"
 	"github.com/jiaqinglv/wsx"
@@ -20,6 +22,19 @@ func gateDeadlineReset(gate *asyncWriteGateConn) {
 	gate.deadlineMu.Lock()
 	gate.deadlines = gate.deadlines[:0]
 	gate.deadlineMu.Unlock()
+}
+
+// gorillaWriteDeadline 读取 gorilla websocket.Conn 内部 writeDeadline 字段：
+// gorilla 的 Conn.SetWriteDeadline 只更新该字段（真正下发 net.Conn 发生在 WriteMessage/WriteControl），
+// 因此仅拦截 net.Conn.SetWriteDeadline 无法区分“写前刷新 / 写后清空”两种实现。测试通过反射读取
+// 该内部字段，直接验证协议状态：写后仍保留本次 deadline，而不是被清空为零值。
+func gorillaWriteDeadline(t *testing.T, conn *websocket.Conn) time.Time {
+	t.Helper()
+	field, ok := reflect.TypeOf(websocket.Conn{}).FieldByName("writeDeadline")
+	if !ok {
+		t.Fatal("gorilla websocket.Conn has no writeDeadline field")
+	}
+	return *(*time.Time)(unsafe.Add(unsafe.Pointer(conn), field.Offset))
 }
 
 func TestPF03WriteMessageDeadlineRefreshWithoutClear(t *testing.T) {
@@ -39,7 +54,7 @@ func TestPF03WriteMessageDeadlineRefreshWithoutClear(t *testing.T) {
 	}
 	first := gateDeadlineSnapshot(gate)
 	if len(first) != 1 {
-		t.Fatalf("first write deadline calls = %d, want 1 (no post-write zero clear)", len(first))
+		t.Fatalf("first write deadline calls = %d, want 1", len(first))
 	}
 	if first[0].IsZero() {
 		t.Fatal("first write did not set a non-zero deadline")
@@ -47,7 +62,14 @@ func TestPF03WriteMessageDeadlineRefreshWithoutClear(t *testing.T) {
 	if first[0].Before(start) || first[0].After(start.Add(defaultWriteTimeout+time.Second)) {
 		t.Fatalf("first deadline %v not bounded by default write timeout", first[0])
 	}
+	conn, _ := c.getConn()
+	if got := gorillaWriteDeadline(t, conn); got.IsZero() {
+		t.Fatal("gorilla writeDeadline was cleared to zero after write (post-write zero clear regression)")
+	} else if !got.Equal(first[0]) {
+		t.Fatalf("gorilla writeDeadline = %v, want retained %v", got, first[0])
+	}
 
+	// 刷新验证：两次写使用不同 deadline（第二次不早于第一次）且写后均未被清空。
 	time.Sleep(time.Millisecond)
 	secondStart := time.Now()
 	if err := c.SendText(&payload); err != nil {
@@ -59,6 +81,9 @@ func TestPF03WriteMessageDeadlineRefreshWithoutClear(t *testing.T) {
 	}
 	if all[1].IsZero() || !all[1].After(all[0]) || all[1].Before(secondStart) {
 		t.Fatalf("second deadline %v was not refreshed after first %v", all[1], all[0])
+	}
+	if got := gorillaWriteDeadline(t, conn); !got.Equal(all[1]) {
+		t.Fatalf("gorilla writeDeadline after second write = %v, want %v", got, all[1])
 	}
 }
 
@@ -82,6 +107,38 @@ func TestPF03AsyncWriteMessageDeadlineWithoutClear(t *testing.T) {
 	}
 	if !got[0].Equal(deadline) {
 		t.Fatalf("async deadline = %v, want %v", got[0], deadline)
+	}
+	conn, _ := c.getConn()
+	if wd := gorillaWriteDeadline(t, conn); !wd.Equal(deadline) {
+		t.Fatalf("gorilla writeDeadline = %v, want retained async deadline %v", wd, deadline)
+	}
+}
+
+// 行为级回归：短 WriteTimeout 到期后，第二次普通写会刷新 deadline 并成功，Ping 使用独立控制帧
+// deadline 也成功；写成功后 deadline 仍保留本次值而非清空。
+func TestPF03ShortWriteTimeoutRefreshBehavior(t *testing.T) {
+	ts := newTestWSServer(t, nil)
+	c, _, _ := newAsyncClientWithGate(t, ts, &ClientConfig{
+		NoAuth:        true,
+		HeartbeatTime: time.Hour,
+		WriteTimeout:  30 * time.Millisecond,
+	})
+	defer c.Close()
+
+	payload := []byte("short-deadline")
+	if err := c.SendBytes(&payload); err != nil {
+		t.Fatalf("first SendBytes failed: %v", err)
+	}
+	time.Sleep(60 * time.Millisecond) // 超过上次写 deadline
+	if err := c.SendText(&payload); err != nil {
+		t.Fatalf("second SendText after deadline expiration failed: %v", err)
+	}
+	if err := c.Ping("p"); err != nil {
+		t.Fatalf("Ping after deadline expiration failed: %v", err)
+	}
+	conn, _ := c.getConn()
+	if wd := gorillaWriteDeadline(t, conn); wd.IsZero() {
+		t.Fatal("gorilla writeDeadline should remain set after successful writes")
 	}
 }
 

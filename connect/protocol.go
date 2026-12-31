@@ -73,12 +73,18 @@ var (
 	connectV2ProtocolState = newLockedProtocolState(protocol.Codec(protocol.CodecV2{}), protocol.CodecVersionV2)
 )
 
-// lockedProtocolStateForCodec 返回与检测到的 codec 版本对应的共享锁定状态（仅 v1/v2）。
+// lockedProtocolStateForCodec 返回与检测到的 codec 版本对应的锁定状态：v1/v2 复用共享状态；
+// 未知版本不静默兜底 v2，而是按该 codec 构造连接本地状态，避免未来新增版本误共享 v2 编解码/心跳帧。
 func lockedProtocolStateForCodec(codec protocol.Codec) *connectProtocolState {
-	if codec.Version() == protocol.CodecVersionV1 {
+	version := codec.Version()
+	switch version {
+	case protocol.CodecVersionV1:
 		return connectV1ProtocolState
+	case protocol.CodecVersionV2:
+		return connectV2ProtocolState
+	default:
+		return newLockedProtocolState(codec, version)
 	}
-	return connectV2ProtocolState
 }
 
 // newConnectProtocol 按版本配置创建协议状态机并初始化常用版本状态。

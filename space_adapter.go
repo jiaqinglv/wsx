@@ -199,18 +199,23 @@ func (ws *Server) spaceManagerMode() spaceManagerMode {
 }
 
 // cachedMode 返回 cfg 对应的诊断模式，命中模式缓存时不做字符串解析。
+// 单次读取 cfg.SpaceManagerMode 后用于比较/解析/存储快照，避免多次读取在配置
+// 原地修改时拼出“旧解析结果 + 新 raw”的陈旧缓存。配置指针替换与写入后的顺序
+// 读取均会正确失效；不支持同一 *WSConfig 的并发原地写（无同步 string 读写本身
+// 即数据竞态，调用方需先替换配置或保证外部串行化）。
 func (a *spaceManagerAdapter) cachedMode(cfg *WSConfig) spaceManagerMode {
 	if cfg == nil {
 		return spaceManagerModeManager
 	}
+	raw := cfg.SpaceManagerMode
 	if a == nil {
-		return parseSpaceManagerMode(cfg.SpaceManagerMode)
+		return parseSpaceManagerMode(raw)
 	}
-	if snap := a.modeCache.Load(); snap != nil && snap.cfg == cfg && snap.raw == cfg.SpaceManagerMode {
+	if snap := a.modeCache.Load(); snap != nil && snap.cfg == cfg && snap.raw == raw {
 		return snap.mode
 	}
-	mode := parseSpaceManagerMode(cfg.SpaceManagerMode)
-	a.modeCache.Store(&spaceModeSnapshot{cfg: cfg, raw: cfg.SpaceManagerMode, mode: mode})
+	mode := parseSpaceManagerMode(raw)
+	a.modeCache.Store(&spaceModeSnapshot{cfg: cfg, raw: raw, mode: mode})
 	return mode
 }
 

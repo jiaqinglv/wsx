@@ -3092,8 +3092,16 @@ type clientSpaceCloseExit struct {
 
 // finishCloseAfterPanicLocked 推进关闭状态并快照待退出空间，释放 Client.rwMutex 后再退出空间，
 // 返回需要在锁外清理的连接与所属服务器信息。退出前按快照成员 token 复核，避免误删同 ID 新成员关系。
+// 两个临界区通过 locked 标志 + defer 保证任何 panic 路径都会释放 Client.rwMutex。
 func (c *Client) finishCloseAfterPanicLocked(mutex *sync.RWMutex) (*websocket.Conn, int64, *Server, []*Space) {
+	locked := false
+	defer func() {
+		if locked {
+			mutex.Unlock()
+		}
+	}()
 	mutex.Lock()
+	locked = true
 	if c.drainDeadline.Load() == 0 {
 		c.drainDeadline.Store(time.Now().Add(clientDrainTimeout).UnixNano())
 	}
@@ -3137,6 +3145,7 @@ func (c *Client) finishCloseAfterPanicLocked(mutex *sync.RWMutex) (*websocket.Co
 		}
 	}
 	mutex.Unlock()
+	locked = false
 
 	var shadowSpaces []*Space
 	for _, exit := range exits {
@@ -3162,12 +3171,15 @@ func (c *Client) finishCloseAfterPanicLocked(mutex *sync.RWMutex) (*websocket.Co
 	}
 
 	mutex.Lock()
+	locked = true
 	conn := c.conn
 	c.conn = nil
+	c.readDeadlineCache.Store(nil)
 	c.connState.MarkClosed()
 	id := c.ID
 	server := c.WSServer
 	mutex.Unlock()
+	locked = false
 	return conn, id, server, shadowSpaces
 }
 
@@ -3329,6 +3341,7 @@ func (c *Client) closeResourceStage() (baseErr error) {
 	c.rwMutex.Lock()
 	conn := c.conn
 	c.conn = nil
+	c.readDeadlineCache.Store(nil)
 	c.connState.MarkClosed()
 	c.rwMutex.Unlock()
 	if conn != nil {
@@ -3809,25 +3822,21 @@ func (c *Client) storeReadDeadline(conn *websocket.Conn, deadline time.Time, idl
 }
 
 // refreshReadDeadline 应用读空闲超时；空闲超时禁用时清除读截止时间。
-// 仅当缓存缺失、连接/超时配置变化或临近旧截止（剩余不足 idle/2）时才重新设置，
-// 避免高吞吐读路径每消息触发 SetReadDeadline；空闲超时精度保持在 idle~1.5*idle 窗口内。
+// 已认证路径每次读前都按 now+idle 重新下发读截止，保证有效空闲窗口始终是
+// 最后读活动后的完整 idle，不再按缓存剩余阈值复用旧截止而缩短空闲窗口。
+// 仅 idle<=0 的清除路径复用零截止缓存，避免重复下发清除调用。
 func (c *Client) refreshReadDeadline(conn *websocket.Conn) {
 	if conn == nil {
 		return
 	}
 	idle := c.idleTimeout()
-	cached := c.readDeadlineCache.Load()
 	if idle > 0 {
-		if cached != nil && cached.conn == conn && cached.idle == idle && !cached.deadline.IsZero() {
-			if time.Until(cached.deadline) >= idle/2 {
-				return
-			}
-		}
 		deadline := time.Now().Add(idle)
 		_ = conn.SetReadDeadline(deadline)
 		c.storeReadDeadline(conn, deadline, idle)
 		return
 	}
+	cached := c.readDeadlineCache.Load()
 	if cached != nil && cached.conn == conn && cached.idle <= 0 && cached.deadline.IsZero() {
 		return
 	}
@@ -4254,13 +4263,9 @@ func (c *Client) handleMessageWithScope(messageType int, data []byte, conn *webs
 		default:
 			var handler func(messageType uint32, client *Client, message *[]byte) error
 			if s != nil {
-				if snap := s.callbackOnBinary.Load(); snap != nil {
-					handler = snap.handler
-				} else {
-					s.callbackCfgMu.RLock()
-					handler = s.OnBinaryMessage
-					s.callbackCfgMu.RUnlock()
-				}
+				s.callbackCfgMu.RLock()
+				handler = s.OnBinaryMessage
+				s.callbackCfgMu.RUnlock()
 			}
 			if handler != nil {
 				c.runInboundCallback("Server.OnBinaryMessage", scope.goroutineID(), func() error {

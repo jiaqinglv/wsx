@@ -297,20 +297,21 @@ func (c *ClientConnect) clearClosingGID(gid uint64) {
 	}
 }
 
-// syncClientClosingGID 以客户端当前 closingGID 为准增量刷新服务器 GID 索引。
-func (s *WebSocketClientServer) syncClientClosingGID(client *ClientConnect) {
+// claimClientOwner 在客户端尚未归属其他 Server 时绑定 owner 为当前 Server。
+// 同一客户端被手工加入多个 Server 时保留既有归属，不抢占其他 Server 的索引记录。
+func (s *WebSocketClientServer) claimClientOwner(client *ClientConnect) bool {
 	if s == nil || client == nil {
-		return
+		return false
 	}
-	s.closingGIDMu.Lock()
-	defer s.closingGIDMu.Unlock()
-	// 客户端可能已被移除/解绑：确保从索引删除且不再回加。
-	s.removeClosingGIDIndexLocked(client)
-	if client.ownerServer.Load() != s {
-		return
+	if client.ownerServer.Load() == s {
+		return true
 	}
-	gid := client.closingGID.Load()
-	if gid == 0 {
+	return client.ownerServer.CompareAndSwap(nil, s)
+}
+
+// indexClosingGIDLocked 将客户端以 gid 登记到本 Server 的 GID 索引；调用方需持有 closingGIDMu。
+func (s *WebSocketClientServer) indexClosingGIDLocked(client *ClientConnect, gid uint64) {
+	if client == nil || gid == 0 {
 		return
 	}
 	if s.closingGIDIndex == nil {
@@ -328,6 +329,25 @@ func (s *WebSocketClientServer) syncClientClosingGID(client *ClientConnect) {
 	s.closingGIDByClient[client] = gid
 }
 
+// syncClientClosingGID 以客户端当前 closingGID 为准增量刷新服务器 GID 索引。
+func (s *WebSocketClientServer) syncClientClosingGID(client *ClientConnect) {
+	if s == nil || client == nil {
+		return
+	}
+	s.closingGIDMu.Lock()
+	defer s.closingGIDMu.Unlock()
+	// 客户端可能已被移除/解绑：确保从索引删除且不再回加。
+	s.removeClosingGIDIndexLocked(client)
+	if client.ownerServer.Load() != s {
+		return
+	}
+	gid := client.closingGID.Load()
+	if gid == 0 {
+		return
+	}
+	s.indexClosingGIDLocked(client, gid)
+}
+
 // removeClosingGIDIndexLocked 从 GID 索引移除客户端；调用方需持有 closingGIDMu。
 func (s *WebSocketClientServer) removeClosingGIDIndexLocked(client *ClientConnect) {
 	gid, ok := s.closingGIDByClient[client]
@@ -343,6 +363,7 @@ func (s *WebSocketClientServer) removeClosingGIDIndexLocked(client *ClientConnec
 }
 
 // rebuildClosingGIDIndexLocked 依据当前 Clients 重建 GID 索引；调用方需持有 closingGIDMu。
+// 同时校正空归属客户端的 owner（不抢占其他 Server 归属），保证后续增量更新命中本 Server。
 func (s *WebSocketClientServer) rebuildClosingGIDIndexLocked() {
 	idx := make(map[uint64]map[*ClientConnect]struct{})
 	byClient := make(map[*ClientConnect]uint64)
@@ -354,6 +375,7 @@ func (s *WebSocketClientServer) rebuildClosingGIDIndexLocked() {
 		if gid == 0 {
 			continue
 		}
+		s.claimClientOwner(client)
 		set := idx[gid]
 		if set == nil {
 			set = make(map[*ClientConnect]struct{})
@@ -398,8 +420,40 @@ func (s *WebSocketClientServer) clientRegistryChangedLocked() bool {
 	return s.Clients[0] != s.registryFirst || s.Clients[n-1] != s.registryLast
 }
 
+// clientInRegistryLocked 返回客户端是否仍在当前公开 Clients 列表中；调用方需持有 RWMutex 读锁或写锁。
+func (s *WebSocketClientServer) clientInRegistryLocked(client *ClientConnect) bool {
+	if client == nil {
+		return false
+	}
+	for _, cur := range s.Clients {
+		if cur == client {
+			return true
+		}
+	}
+	return false
+}
+
+// dropClosingGIDCandidateLocked 从指定 gid 索引移除失效候选，避免陈旧/错配条目残留。
+// 调用方需持有 closingGIDMu。
+func (s *WebSocketClientServer) dropClosingGIDCandidateLocked(client *ClientConnect, gid uint64) {
+	if client == nil {
+		return
+	}
+	if indexed, ok := s.closingGIDByClient[client]; ok && indexed == gid {
+		s.removeClosingGIDIndexLocked(client)
+		return
+	}
+	if set := s.closingGIDIndex[gid]; set != nil {
+		delete(set, client)
+		if len(set) == 0 {
+			delete(s.closingGIDIndex, gid)
+		}
+	}
+}
+
 // hasClientClosingByGIDLocked 返回当前 goroutine 是否正在执行某个已跟踪客户端的关闭回调。
-// 调用方需持有 s.mu；按 GID 集合 O(1) 查询，公开 Clients 被直接修改时按需重建索引。
+// 调用方需持有 s.mu；索引作为加速结构，命中时校验候选仍属于当前 Clients 且 GID 一致，
+// 未命中/签名变化/owner 缺失（公开 Clients 被直接修改）时回退扫描当前 Clients 保持旧语义。
 func (s *WebSocketClientServer) hasClientClosingByGIDLocked(gid uint64) bool {
 	if s == nil || gid == 0 {
 		return false
@@ -415,11 +469,30 @@ func (s *WebSocketClientServer) hasClientClosingByGIDLocked(gid uint64) bool {
 		s.rebuildClosingGIDIndexLocked()
 		s.noteClientRegistrySignatureLocked()
 	}
-	set := s.closingGIDIndex[gid]
-	for client := range set {
-		if client != nil && client.closingGID.Load() == gid {
+	for client := range s.closingGIDIndex[gid] {
+		if client != nil && client.closingGID.Load() == gid && s.clientInRegistryLocked(client) {
+			// 命中有效成员：校正空 owner（不抢占其他 Server），后续增量更新可继续生效。
+			s.claimClientOwner(client)
 			return true
 		}
+		if client != nil && client.closingGID.Load() == gid {
+			// 外部已从 Clients 移除但 owner 仍指向本 Server：清理索引与归属，避免假阳性。
+			s.dropClosingGIDCandidateLocked(client, gid)
+			if client.ownerServer.Load() == s {
+				client.ownerServer.CompareAndSwap(s, nil)
+			}
+			continue
+		}
+		s.dropClosingGIDCandidateLocked(client, gid)
+	}
+	// 索引未命中或候选全部失效：回退扫描当前 Clients 保证兼容语义。
+	for _, client := range s.Clients {
+		if client == nil || client.closingGID.Load() != gid {
+			continue
+		}
+		s.claimClientOwner(client)
+		s.indexClosingGIDLocked(client, gid)
+		return true
 	}
 	return false
 }
@@ -780,8 +853,11 @@ func (s *WebSocketClientServer) removeClient(client *ClientConnect) {
 		rw.Lock()
 		defer rw.Unlock()
 	}
-	// 先解绑并清理 GID 索引，后续即使重建索引也不会回加已移除客户端。
-	client.ownerServer.Store(nil)
+	// 仅解绑归属于本 Server 的 owner，避免同一客户端被多个 Server 共享时破坏其他 Server 索引；
+	// 并清理本 Server 的 GID 索引，后续即使重建索引也不会回加已移除客户端。
+	if client.ownerServer.Load() == s {
+		client.ownerServer.CompareAndSwap(s, nil)
+	}
 	s.closingGIDMu.Lock()
 	s.removeClosingGIDIndexLocked(client)
 	s.closingGIDMu.Unlock()
@@ -955,7 +1031,8 @@ func (s *WebSocketClientServer) bindCloseCallback(clientConnect *ClientConnect) 
 	if s == nil || clientConnect == nil {
 		return
 	}
-	clientConnect.ownerServer.Store(s)
+	// 新客户端通常无 owner；若已被其他 Server 绑定则不抢占归属，本 Server 仍可通过 Clients 扫描兼容。
+	clientConnect.ownerServer.CompareAndSwap(nil, s)
 	hook := func() {
 		s.removeClient(clientConnect)
 	}

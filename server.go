@@ -121,12 +121,6 @@ func (e *stopClientError) Error() string { return e.err.Error() }
 // Unwrap 返回 stopClientError 包装的底层错误，保留 errors.Is/As 链。
 func (e *stopClientError) Unwrap() error { return e.err }
 
-// binaryMessageHandlerConfig 是 Start 时发布的 OnBinaryMessage 不可变快照，
-// 使已启动服务器的入站二进制分发无需每消息读取 callbackCfgMu。
-type binaryMessageHandlerConfig struct {
-	handler func(messageType uint32, client *Client, message *[]byte) error
-}
-
 // Server WebSocket 服务器。
 // 字段按职责混合存放公开兼容字段与内部状态：公开回调和配置字段由调用方在启动前设置；
 // 注册表/生命周期/心跳/Stop 通知/异步广播等私有字段由各自锁保护（详见各字段注释与
@@ -165,8 +159,7 @@ type Server struct {
 	spacesMu                  sync.RWMutex                               // 保护 spaces 注册表（锁序：serverMutex -> spacesMu -> Space.spaceMutex）
 	addrMu                    sync.RWMutex                               // 保护 addr（锁序：serverMutex -> addrMu）
 	heartbeatIndexMu          sync.RWMutex                               // 保护 heartbeatIdx/heartbeatCompat（锁序：serverMutex -> heartbeatIndexMu -> heartbeatShard.mu）
-	callbackCfgMu             sync.RWMutex                               // 保护 OnBinaryMessage 发布/读取（叶子锁；手工 Server 回退路径）
-	callbackOnBinary          atomic.Pointer[binaryMessageHandlerConfig] // Start 发布的 OnBinaryMessage 只读快照（入站分发热路径无锁）
+	callbackCfgMu             sync.RWMutex                               // 保护 OnBinaryMessage 发布/读取（叶子锁；启动后更新与热路径读取均经此锁）
 	task                      *pool.Pool                                 // 当前任务池-接受消息,事件监听（taskMu 保护，首次使用时惰性创建）
 	taskMu                    sync.Mutex                                 // 保护 task/taskExplicit/任务池租约登记与 Stop 冻结切点
 	taskExplicit              bool                                       // SetTaskChecked 显式设置或清空后禁用惰性创建（taskMu 保护）
@@ -1979,9 +1972,6 @@ func (ws *Server) Start(ctx context.Context) error {
 			return NewError(ErrorCategoryServer, ErrorCodeState, "server state invalid", err)
 		}
 	}
-	// Start 成功后在 serverLock 内发布 OnBinaryMessage 只读快照（与 BindServer 串行），
-	// 此后入站二进制分发走 atomic.Pointer 无锁快路径；未启动的手工 Server 仍回退 callbackCfgMu 读锁。
-	ws.callbackOnBinary.Store(&binaryMessageHandlerConfig{handler: ws.OnBinaryMessage})
 	lock.Unlock()
 	faultpoint.Trigger(faultpoint.PointStateTransition)
 

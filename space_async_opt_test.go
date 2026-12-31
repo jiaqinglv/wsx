@@ -2,6 +2,7 @@ package ws
 
 import (
 	"context"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -26,6 +27,26 @@ func TestSpaceBroadcastQueueHeadIndexHelpers(t *testing.T) {
 		t.Fatal("missing heads slice should fall back to head 0")
 	}
 	hNoHeads.setQueueHeadLocked(0, hNoHeads.shardQueues[0], 0)
+
+	// heads 缺失时推进队首必须扩容补零并可读回，避免重复处理已清空槽位。
+	hMissing := &spaceBroadcastHub{shardQueues: make([][]broadcastJob, 1)}
+	hMissing.shardQueues[0] = append(hMissing.shardQueues[0], broadcastJob{}, broadcastJob{})
+	qMissing := hMissing.shardQueues[0]
+	hMissing.setQueueHeadLocked(0, qMissing, 1)
+	if len(hMissing.shardQueueHeads) != 1 || hMissing.queueHeadLocked(0) != 1 || hMissing.queuePendingLocked(0) != 1 {
+		t.Fatalf("missing heads expand: heads=%v head=%d pending=%d", hMissing.shardQueueHeads, hMissing.queueHeadLocked(0), hMissing.queuePendingLocked(0))
+	}
+	// heads 比 shards 短时，仅扩容到目标 shard 且已有前缀保持不变。
+	hShort := &spaceBroadcastHub{
+		shardQueues:     make([][]broadcastJob, 2),
+		shardQueueHeads: []int{3},
+	}
+	hShort.shardQueues[1] = append(hShort.shardQueues[1], broadcastJob{}, broadcastJob{})
+	qShort := hShort.shardQueues[1]
+	hShort.setQueueHeadLocked(1, qShort, 1)
+	if len(hShort.shardQueueHeads) != 2 || hShort.shardQueueHeads[0] != 3 || hShort.queueHeadLocked(1) != 1 || hShort.queuePendingLocked(1) != 1 {
+		t.Fatalf("short heads expand: heads=%v head1=%d pending1=%d", hShort.shardQueueHeads, hShort.queueHeadLocked(1), hShort.queuePendingLocked(1))
+	}
 
 	// head 超过 len 时 pending 负值保护。
 	h.shardQueueHeads[0] = 5
@@ -225,5 +246,119 @@ func TestSpaceBroadcastAuthSubmitPreAborted(t *testing.T) {
 	h.completeBatch(task)
 	if _, err := task.Wait(context.Background()); err != nil {
 		t.Fatalf("pre-aborted Wait err=%v", err)
+	}
+}
+
+// recordingCanceledCtx 在首次 Err 查询时记录标签并返回 context.Canceled，
+// 用于验证 worker 在缺失/短 shardQueueHeads 下按 FIFO 顺序消费多任务且不忙循环。
+type recordingCanceledCtx struct {
+	once  sync.Once
+	rec   func(string)
+	label string
+}
+
+func (c *recordingCanceledCtx) Deadline() (time.Time, bool) { return time.Time{}, false }
+func (c *recordingCanceledCtx) Done() <-chan struct{}       { return nil }
+func (c *recordingCanceledCtx) Value(any) any               { return nil }
+func (c *recordingCanceledCtx) Err() error {
+	c.once.Do(func() { c.rec(c.label) })
+	return context.Canceled
+}
+
+// 验证手工构造缺失/短 shardQueueHeads 且队列长度>=2 时 worker 仍推进队首、
+// 不重复处理已清空槽位，任务按 FIFO 顺序执行并正常收敛退出。
+func TestSpaceBroadcastWorkerShortHeadsDrainsInOrder(t *testing.T) {
+	cases := []struct {
+		name  string
+		shard int
+		heads func() []int
+	}{
+		{name: "missing-heads", shard: 0, heads: func() []int { return nil }},
+		{name: "short-heads", shard: 1, heads: func() []int { return []int{0} }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			w := 1
+			if tc.shard > 0 {
+				w = 2
+			}
+			h := &spaceBroadcastHub{
+				cfg: spaceBroadcastConfig{workers: w, batchSize: 1},
+				hub: broadcaststate.NewHub[*Space](broadcaststate.Config{
+					Workers: w, QueueSize: 8, QueueBytes: 1 << 20, MaxSpaces: 8,
+					MaxErrorSamples: 4, AuthWorkers: 1, AuthTimeout: time.Second,
+				}),
+			}
+			h.mu.Lock()
+			h.startWorkersLocked()
+			h.mu.Unlock()
+
+			var orderMu sync.Mutex
+			var order []string
+			record := func(label string) {
+				orderMu.Lock()
+				order = append(order, label)
+				orderMu.Unlock()
+			}
+			sp := &Space{name: "short-heads-space"}
+			tasks := make([]*broadcastTask, 0, 2)
+			for _, label := range []string{"A", "B"} {
+				task := newDirectTask(&recordingCanceledCtx{rec: record, label: label}, sp)
+				task.hub = h
+				ht, err := h.hub.SubmitWithValue(sp, 0, task)
+				if err != nil {
+					t.Fatalf("submit %s: %v", label, err)
+				}
+				task.mu.Lock()
+				task.hubTask = ht
+				task.mu.Unlock()
+				tasks = append(tasks, task)
+			}
+
+			h.mu.Lock()
+			h.shardQueueHeads = tc.heads()
+			h.shardQueues[tc.shard] = append(h.shardQueues[tc.shard],
+				broadcastJob{space: sp}, broadcastJob{space: sp})
+			wake := h.wakes[tc.shard]
+			h.mu.Unlock()
+			wakeNonBlocking(wake)
+
+			waitForCondition(t, 2*time.Second, func() bool {
+				for _, task := range tasks {
+					select {
+					case <-task.done:
+					default:
+						return false
+					}
+				}
+				h.mu.Lock()
+				defer h.mu.Unlock()
+				depth := 0
+				for i := range h.shardQueues {
+					depth += h.queuePendingLocked(i)
+				}
+				return depth == 0
+			}, "worker did not drain jobs in order with missing/short heads")
+
+			orderMu.Lock()
+			got := append([]string(nil), order...)
+			orderMu.Unlock()
+			if len(got) != 2 || got[0] != "A" || got[1] != "B" {
+				t.Fatalf("execution order = %v, want [A B]", got)
+			}
+
+			h.mu.Lock()
+			h.stoppingFlag.Store(true)
+			wakes := append([]chan struct{}(nil), h.wakes...)
+			h.mu.Unlock()
+			for _, ch := range wakes {
+				wakeNonBlocking(ch)
+			}
+			waitForCondition(t, 2*time.Second, func() bool {
+				h.mu.Lock()
+				defer h.mu.Unlock()
+				return h.workersRunning == 0
+			}, "worker did not exit")
+		})
 	}
 }
