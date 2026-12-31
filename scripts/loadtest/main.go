@@ -1081,25 +1081,41 @@ func (c *counters) broadcastRounds() uint64 {
 	return maxSeq - minSeq + 1
 }
 
-// latencyStore 使用有界直方图统计延迟，避免长稳测试按样本数线性增长内存。
+// latencyStore 使用有界分片直方图统计延迟，避免长稳测试按样本数线性增长内存。
 // 1s 以内按 10µs 桶精确；超过 1s 按 100ms 桶（最多 600 个，覆盖到约 61s），
 // 超出范围的值归入最后一个溢出桶；max 单独精确记录。分位值为桶下界近似值
 // （低延迟误差 <10µs，超过 1s 的尾部误差 <100ms），足以用于负载/回归观测。
+//
+// 并发模型：固定 latencyStoreShards 个分片，每个分片独立加锁；add 通过原子
+// 计数轮询选择分片以降低高并发采样时的锁争用（driver 侧多个回调/worker 分摊），
+// percentiles/summary/reset 按固定顺序锁全部分片后再合并/清空，保持与旧版
+// 单锁直方图相同的聚合统计语义与 JSON 输出字段。内存仍为常数上界：每分片
+// 按需懒分配 exact+overflow 桶（约 0.8MB），8 分片满配约 6.4MB/store；相对旧
+// 版单桶内存增加是固定常量，不随样本数增长。
+// 兼容性说明：桶边界、分位 rank 计算、溢出钳制与 max 记录规则均与旧实现一致，
+// 因此同一组样本的分位/摘要结果（在桶精度内）与历史报告可直接对比。
 const (
 	latencyExactBucketUS    = 10
 	latencyExactMaxUS       = 1_000_000 // 1s
 	latencyExactBuckets     = latencyExactMaxUS/latencyExactBucketUS + 1
 	latencyOverflowBucketUS = 100_000 // 100ms
 	latencyOverflowBuckets  = 600     // 1s..61s
+	latencyStoreShards      = 8
 )
 
-// latencyStore 是并发安全的延迟样本存储。
-type latencyStore struct {
+// latencyShard 是单个分片的直方图状态。
+type latencyShard struct {
 	mu       sync.Mutex
 	exact    []uint64
 	overflow []uint64
 	calls    uint64
 	maxUS    int64
+}
+
+// latencyStore 是并发安全的延迟样本存储。
+type latencyStore struct {
+	shards [latencyStoreShards]latencyShard
+	next   atomic.Uint64
 }
 
 // add 记录一项观测/样本。
@@ -1108,74 +1124,127 @@ func (l *latencyStore) add(d time.Duration) {
 		return
 	}
 	us := d.Microseconds()
-	l.mu.Lock()
-	defer l.mu.Unlock()
+	drop := l.next.Add(1) - 1
+	sh := &l.shards[drop%latencyStoreShards]
+	sh.mu.Lock()
+	defer sh.mu.Unlock()
 	if us <= latencyExactMaxUS {
-		if l.exact == nil {
-			l.exact = make([]uint64, latencyExactBuckets)
+		if sh.exact == nil {
+			sh.exact = make([]uint64, latencyExactBuckets)
 		}
-		l.exact[int(us/latencyExactBucketUS)]++
+		sh.exact[int(us/latencyExactBucketUS)]++
 	} else {
-		if l.overflow == nil {
-			l.overflow = make([]uint64, latencyOverflowBuckets)
+		if sh.overflow == nil {
+			sh.overflow = make([]uint64, latencyOverflowBuckets)
 		}
 		idx := int((us - latencyExactMaxUS) / latencyOverflowBucketUS)
-		if idx >= len(l.overflow) {
-			idx = len(l.overflow) - 1
+		if idx >= len(sh.overflow) {
+			idx = len(sh.overflow) - 1
 		}
-		l.overflow[idx]++
+		sh.overflow[idx]++
 	}
-	l.calls++
-	if us > l.maxUS {
-		l.maxUS = us
+	sh.calls++
+	if us > sh.maxUS {
+		sh.maxUS = us
 	}
 }
 
-// reset 重置当前对象状态。
+// reset 重置当前对象状态；锁全部分片保证与并发 summary/percentiles 的原子视图。
 func (l *latencyStore) reset() {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	clear(l.exact)
-	clear(l.overflow)
-	l.calls = 0
-	l.maxUS = 0
+	for i := range l.shards {
+		l.shards[i].mu.Lock()
+	}
+	for i := range l.shards {
+		sh := &l.shards[i]
+		clear(sh.exact)
+		clear(sh.overflow)
+		sh.calls = 0
+		sh.maxUS = 0
+	}
+	for i := range l.shards {
+		l.shards[i].mu.Unlock()
+	}
+	l.next.Store(0)
+}
+
+// snapshot 在全部 分片锁保护下合并直方图计数；返回值与旧版单锁实现聚合结果一致。
+func (l *latencyStore) snapshot() (calls uint64, maxUS int64, exact, overflow []uint64) {
+	for i := range l.shards {
+		l.shards[i].mu.Lock()
+	}
+	defer func() {
+		for i := range l.shards {
+			l.shards[i].mu.Unlock()
+		}
+	}()
+	hasExact := false
+	hasOverflow := false
+	for i := range l.shards {
+		sh := &l.shards[i]
+		calls += sh.calls
+		if sh.maxUS > maxUS {
+			maxUS = sh.maxUS
+		}
+		if sh.exact != nil {
+			hasExact = true
+		}
+		if sh.overflow != nil {
+			hasOverflow = true
+		}
+	}
+	if hasExact {
+		exact = make([]uint64, latencyExactBuckets)
+		for i := range l.shards {
+			for j, count := range l.shards[i].exact {
+				exact[j] += count
+			}
+		}
+	}
+	if hasOverflow {
+		overflow = make([]uint64, latencyOverflowBuckets)
+		for i := range l.shards {
+			for j, count := range l.shards[i].overflow {
+				overflow[j] += count
+			}
+		}
+	}
+	return calls, maxUS, exact, overflow
 }
 
 // percentiles 计算当前延迟分位数。
 func (l *latencyStore) percentiles() (int64, int64, int64) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if l.calls == 0 {
-		return 0, 0, 0
-	}
-	return l.percentileLocked(50), l.percentileLocked(95), l.percentileLocked(99)
+	s := l.summary()
+	return s.p50US, s.p95US, s.p99US
 }
 
-// percentileLocked 在持锁状态下从直方图累计计数定位分位桶；调用方已持有 l.mu。
-func (l *latencyStore) percentileLocked(p int) int64 {
-	rank := uint64((int64(p)*int64(l.calls) + 99) / 100)
+// percentileFromHistogram 从合并后的直方图累计计数定位分位桶。
+func percentileFromHistogram(calls uint64, maxUS int64, exact, overflow []uint64, p int) int64 {
+	if calls == 0 {
+		return 0
+	}
+	rank := uint64((int64(p)*int64(calls) + 99) / 100)
 	if rank < 1 {
 		rank = 1
 	}
-	if rank > l.calls {
-		rank = l.calls
+	if rank > calls {
+		rank = calls
 	}
 	rank--
 	var cum uint64
-	for i, count := range l.exact {
+	for i, count := range exact {
 		cum += count
 		if cum > rank {
 			return int64(i) * latencyExactBucketUS
 		}
 	}
-	for i, count := range l.overflow {
+	for i, count := range overflow {
 		cum += count
 		if cum > rank {
 			return int64(latencyExactMaxUS + i*latencyOverflowBucketUS)
 		}
 	}
 	// 理论上不可达（calls 与桶计数一致）；返回精确 max 作为兜底。
-	return l.maxUS
+	return maxUS
 }
 
 // latencySummary 返回延迟统计摘要。
@@ -1189,15 +1258,14 @@ type latencySummary struct {
 
 // summary 返回统计摘要。
 func (l *latencyStore) summary() latencySummary {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	s := latencySummary{calls: int64(l.calls), maxUS: l.maxUS}
-	if l.calls == 0 {
+	calls, maxUS, exact, overflow := l.snapshot()
+	s := latencySummary{calls: int64(calls), maxUS: maxUS}
+	if calls == 0 {
 		return s
 	}
-	s.p50US = l.percentileLocked(50)
-	s.p95US = l.percentileLocked(95)
-	s.p99US = l.percentileLocked(99)
+	s.p50US = percentileFromHistogram(calls, maxUS, exact, overflow, 50)
+	s.p95US = percentileFromHistogram(calls, maxUS, exact, overflow, 95)
+	s.p99US = percentileFromHistogram(calls, maxUS, exact, overflow, 99)
 	return s
 }
 

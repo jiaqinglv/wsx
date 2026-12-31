@@ -6,6 +6,7 @@ import (
 	"os"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -707,17 +708,105 @@ func TestLatencyStoreHistogramOverflowAndClamp(t *testing.T) {
 		t.Fatalf("overflow percentiles = %+v", s)
 	}
 	// 覆盖 rank 下限/上限钳制；百分位 0 与 >100 不 panic。
-	if got := l.percentileLocked(0); got <= 0 {
+	calls, maxUS, exact, overflow := l.snapshot()
+	if got := percentileFromHistogram(calls, maxUS, exact, overflow, 0); got <= 0 {
 		t.Fatalf("p0 = %d", got)
 	}
-	if got := l.percentileLocked(101); got <= 0 {
+	if got := percentileFromHistogram(calls, maxUS, exact, overflow, 101); got <= 0 {
 		t.Fatalf("p101 = %d", got)
+	}
+	if got := percentileFromHistogram(0, 999, nil, nil, 50); got != 0 {
+		t.Fatalf("empty histogram percentile = %d, want 0", got)
 	}
 
 	// 构造异常状态（calls>0 但无桶计数）覆盖防御性 max 兜底。
-	forced := &latencyStore{calls: 1}
-	if got := forced.summary(); got.calls != 1 || got.p50US != 0 || got.maxUS != 0 {
-		t.Fatalf("forced fallback summary = %+v", got)
+	if got := percentileFromHistogram(3, 123, nil, nil, 50); got != 123 {
+		t.Fatalf("forced fallback percentile = %d, want 123", got)
+	}
+}
+
+func TestLatencyStoreShardsAndConcurrentStats(t *testing.T) {
+	// 仅精确桶、仅溢出桶与空快照分别覆盖分片合并分支。
+	var exactOnly latencyStore
+	exactOnly.add(15 * time.Microsecond)
+	calls, maxUS, exact, overflow := exactOnly.snapshot()
+	if calls != 1 || maxUS != 15 || exact == nil || overflow != nil {
+		t.Fatalf("exact-only snapshot = calls:%d max:%d exact:%v overflow:%v", calls, maxUS, exact != nil, overflow != nil)
+	}
+	var overflowOnly latencyStore
+	overflowOnly.add(1500 * time.Millisecond)
+	calls, maxUS, exact, overflow = overflowOnly.snapshot()
+	if calls != 1 || maxUS != 1_500_000 || exact != nil || overflow == nil {
+		t.Fatalf("overflow-only snapshot = calls:%d max:%d exact:%v overflow:%v", calls, maxUS, exact != nil, overflow != nil)
+	}
+	if calls, maxUS, exact, overflow := (&latencyStore{}).snapshot(); calls != 0 || maxUS != 0 || exact != nil || overflow != nil {
+		t.Fatalf("empty snapshot = calls:%d max:%d exact:%v overflow:%v", calls, maxUS, exact != nil, overflow != nil)
+	}
+
+	// 多 goroutine 并发写入与读取：总数/最大值必须精确，分位值在桶精度内。
+	var l latencyStore
+	const workers = 8
+	const perWorker = 250
+	var wg sync.WaitGroup
+	for w := 0; w < workers; w++ {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			for i := 0; i < perWorker; i++ {
+				l.add(time.Duration(10+i*10+id) * time.Microsecond)
+				if i%50 == 0 {
+					_, _, _ = l.percentiles()
+					_ = l.summary()
+				}
+			}
+		}(w)
+	}
+	wg.Wait()
+	s := l.summary()
+	if s.calls != workers*perWorker {
+		t.Fatalf("concurrent summary calls = %d, want %d", s.calls, workers*perWorker)
+	}
+	if s.maxUS != int64(10+(perWorker-1)*10+(workers-1)) {
+		t.Fatalf("concurrent summary maxUS = %d, want %d", s.maxUS, 10+(perWorker-1)*10+(workers-1))
+	}
+	if s.p50US < 0 || s.p50US > s.p95US || s.p95US > s.p99US || s.p99US > s.maxUS {
+		t.Fatalf("concurrent percentiles out of order: %+v", s)
+	}
+	p50, p95, p99 := l.percentiles()
+	if p50 != s.p50US || p95 != s.p95US || p99 != s.p99US {
+		t.Fatalf("percentiles() = %d/%d/%d, summary = %d/%d/%d", p50, p95, p99, s.p50US, s.p95US, s.p99US)
+	}
+
+	// 并发 add/reset/summary 只验证竞态安全与状态合法，不依赖调度顺序断言计数。
+	stop := make(chan struct{})
+	var rw sync.WaitGroup
+	for i := 0; i < 4; i++ {
+		rw.Add(1)
+		go func() {
+			defer rw.Done()
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+					l.add(25 * time.Microsecond)
+					_ = l.summary()
+					l.reset()
+					_, _, _ = l.percentiles()
+				}
+			}
+		}()
+	}
+	for i := 0; i < 32; i++ {
+		l.add(time.Duration(i) * time.Microsecond)
+		_, _, _ = l.percentiles()
+		l.reset()
+	}
+	close(stop)
+	rw.Wait()
+	l.reset()
+	if got := l.summary(); got.calls != 0 || got.maxUS != 0 {
+		t.Fatalf("summary after concurrent reset = %+v, want zero", got)
 	}
 }
 

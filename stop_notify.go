@@ -81,7 +81,10 @@ type stopNotifier struct {
 	mu               sync.Mutex
 	cond             *sync.Cond
 	terminalQueue    []*stopNotifyTerminalTask
-	errorQueue       []*stopNotifyErrorTask
+	errorQueue       []*stopNotifyErrorTask // 环形缓冲区（len 为容量，空时置 nil）
+	errorHead        int                    // 环形缓冲区首个槽位下标
+	errorSpan        int                    // 从 errorHead 起占用的槽位数（含被淘汰的 nil 槽）
+	errorLive        int                    // 仍在队列中的有效错误任务数
 	activeErrClients map[*Client]int
 	slotsInUse       int
 	stopping         bool
@@ -390,6 +393,100 @@ func outcomeFinalError(o *closeOutcome) error {
 	return joinNonNilErrors(o.baseErr, o.callbackErr, o.panicErr)
 }
 
+// normalizeErrorRingLocked 处理 errorQueue 被直接置 nil（复位）时的元数据一致性。
+func (n *stopNotifier) normalizeErrorRingLocked() {
+	if n.errorQueue == nil {
+		n.errorHead = 0
+		n.errorSpan = 0
+		n.errorLive = 0
+	}
+}
+
+// errorSlotLocked 返回逻辑下标 i 对应的环形物理槽位；调用方需持有 n.mu。
+func (n *stopNotifier) errorSlotLocked(i int) int {
+	idx := n.errorHead + i
+	if idx >= len(n.errorQueue) {
+		idx -= len(n.errorQueue)
+	}
+	return idx
+}
+
+// errorAtLocked 返回逻辑下标 i 对应的错误任务；调用方需持有 n.mu。
+func (n *stopNotifier) errorAtLocked(i int) *stopNotifyErrorTask {
+	return n.errorQueue[n.errorSlotLocked(i)]
+}
+
+// trimErrorHeadLocked 跳过队首已淘汰的 nil 槽并回收空队列存储。
+func (n *stopNotifier) trimErrorHeadLocked() {
+	for n.errorSpan > 0 && n.errorAtLocked(0) == nil {
+		n.errorHead++
+		if n.errorHead == len(n.errorQueue) {
+			n.errorHead = 0
+		}
+		n.errorSpan--
+	}
+	if n.errorLive == 0 {
+		n.errorQueue = nil
+		n.errorHead = 0
+		n.errorSpan = 0
+	}
+}
+
+// ensureErrorRingSpaceLocked 在环形缓冲区占满容量时压缩 nil 槽或按需扩容。
+func (n *stopNotifier) ensureErrorRingSpaceLocked() {
+	if n.errorSpan < len(n.errorQueue) {
+		return
+	}
+	oldCap := len(n.errorQueue)
+	newCap := oldCap
+	if n.errorLive == oldCap {
+		newCap = oldCap * 2
+	}
+	buf := make([]*stopNotifyErrorTask, newCap)
+	j := 0
+	for i := 0; i < n.errorSpan; i++ {
+		if task := n.errorAtLocked(i); task != nil {
+			buf[j] = task
+			j++
+		}
+	}
+	n.errorQueue = buf
+	n.errorHead = 0
+	n.errorSpan = j
+}
+
+// appendErrorLocked 将任务追加到错误环形队列尾部；调用方需持有 n.mu。
+func (n *stopNotifier) appendErrorLocked(task *stopNotifyErrorTask) {
+	if n.errorLive == 0 {
+		n.errorQueue = []*stopNotifyErrorTask{task}
+		n.errorHead = 0
+		n.errorSpan = 1
+		n.errorLive = 1
+		return
+	}
+	n.ensureErrorRingSpaceLocked()
+	idx := n.errorHead + n.errorSpan
+	if idx >= len(n.errorQueue) {
+		idx -= len(n.errorQueue)
+	}
+	n.errorQueue[idx] = task
+	n.errorSpan++
+	n.errorLive++
+}
+
+// removeErrorAtLocked 删除逻辑下标 i 的任务并以 nil 槽占位；
+// 队首删除后立即前移，后续出队均摊 O(1)。
+func (n *stopNotifier) removeErrorAtLocked(i int) *stopNotifyErrorTask {
+	slot := n.errorSlotLocked(i)
+	task := n.errorQueue[slot]
+	n.errorQueue[slot] = nil
+	n.errorLive--
+	if i == 0 {
+		n.trimErrorHeadLocked()
+	}
+	return task
+}
+
 // enqueueStopNotifyError 将错误通知放入有界错误队列；满时淘汰非关键错误并计数，关键错误优先保留。
 func (s *Server) enqueueStopNotifyError(c *Client, handler func(EventError, error), event EventError, err error, cfg stopNotifyConfig) bool {
 	if s == nil || c == nil || handler == nil || err == nil {
@@ -404,14 +501,19 @@ func (s *Server) enqueueStopNotifyError(c *Client, handler func(EventError, erro
 		notify.mu.Unlock()
 		return false
 	}
-	if len(notify.errorQueue) >= notify.errorQueueSize {
+	notify.normalizeErrorRingLocked()
+	if notify.errorLive >= notify.errorQueueSize {
 		if !isCriticalReportEvent(event) {
 			s.stopNotifyDropped.Add(1)
 			notify.mu.Unlock()
 			return true
 		}
 		dropIdx := -1
-		for i, queued := range notify.errorQueue {
+		for i := 0; i < notify.errorSpan; i++ {
+			queued := notify.errorAtLocked(i)
+			if queued == nil {
+				continue
+			}
 			if !isCriticalReportEvent(queued.event) {
 				dropIdx = i
 				break
@@ -422,12 +524,10 @@ func (s *Server) enqueueStopNotifyError(c *Client, handler func(EventError, erro
 			notify.mu.Unlock()
 			return true
 		}
-		copy(notify.errorQueue[dropIdx:], notify.errorQueue[dropIdx+1:])
-		notify.errorQueue[len(notify.errorQueue)-1] = nil
-		notify.errorQueue = notify.errorQueue[:len(notify.errorQueue)-1]
+		notify.removeErrorAtLocked(dropIdx)
 		s.stopNotifyDropped.Add(1)
 	}
-	notify.errorQueue = append(notify.errorQueue, &stopNotifyErrorTask{
+	notify.appendErrorLocked(&stopNotifyErrorTask{
 		client:  c,
 		handler: handler,
 		event:   event,
@@ -441,7 +541,12 @@ func (s *Server) enqueueStopNotifyError(c *Client, handler func(EventError, erro
 // pickErrorLocked 选择首个所属客户端未在派发中的错误任务，保证同客户端错误串行且保持顺序。
 // 调用方需持有 n.mu。
 func (n *stopNotifier) pickErrorLocked() int {
-	for i, task := range n.errorQueue {
+	n.normalizeErrorRingLocked()
+	for i := 0; i < n.errorSpan; i++ {
+		task := n.errorAtLocked(i)
+		if task == nil {
+			continue
+		}
 		if n.activeErrClients[task.client] == 0 {
 			return i
 		}
@@ -455,6 +560,7 @@ func (n *stopNotifier) worker() {
 	gid := scope.goroutineID()
 	for {
 		n.mu.Lock()
+		n.normalizeErrorRingLocked()
 		var term *stopNotifyTerminalTask
 		var errTask *stopNotifyErrorTask
 		if len(n.terminalQueue) > 0 {
@@ -465,16 +571,10 @@ func (n *stopNotifier) worker() {
 				n.terminalQueue = nil
 			}
 		} else if idx := n.pickErrorLocked(); idx >= 0 {
-			errTask = n.errorQueue[idx]
-			copy(n.errorQueue[idx:], n.errorQueue[idx+1:])
-			n.errorQueue[len(n.errorQueue)-1] = nil
-			n.errorQueue = n.errorQueue[:len(n.errorQueue)-1]
-			if len(n.errorQueue) == 0 {
-				n.errorQueue = nil
-			}
+			errTask = n.removeErrorAtLocked(idx)
 			n.activeErrClients[errTask.client]++
 		} else {
-			if n.stopping && len(n.terminalQueue) == 0 && len(n.errorQueue) == 0 {
+			if n.stopping && len(n.terminalQueue) == 0 && n.errorLive == 0 {
 				n.workersLeft--
 				if n.workersLeft == 0 {
 					close(n.exitCh)

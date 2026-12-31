@@ -35,6 +35,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jiaqinglv/wsx/internal/clock"
 )
@@ -240,22 +241,98 @@ func hasKeepAttr(r slog.Record) bool {
 	return keep
 }
 
-// isSecurityRecord 识别安全审计类日志（认证/鉴权/拒绝/TLS/Origin/安全事件），
-// 这些记录不参与采样配额，避免被同名洪泛日志挤出。
-func isSecurityRecord(r slog.Record) bool {
-	lower := strings.ToLower(r.Message)
-	for _, marker := range []string{
-		"security", "auth", "unauthorized", "forbidden", "denied", "reject",
-		"tls required", "origin", "未经过认证", "认证", "鉴权", "拒绝",
-	} {
+// securityMarkers 是安全审计日志标记，均以小写形式保存；ASCII 标记通过
+// 不分配内存的大小写折叠匹配，非 ASCII 标记直接做字节子串匹配。
+var securityMarkers = [...]string{
+	"security", "auth", "unauthorized", "forbidden", "denied", "reject",
+	"tls required", "origin", "未经过认证", "认证", "鉴权", "拒绝",
+}
+
+// securityMarkerCountASCII 是 securityMarkers 中纯 ASCII 标记的数量。
+const securityMarkerCountASCII = 8
+
+// isASCIIString reports whether s contains only ASCII bytes.
+func isASCIIString(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= utf8.RuneSelf {
+			return false
+		}
+	}
+	return true
+}
+
+// asciiContainsFold reports whether lowerNeedle (ASCII lowercase) occurs in s
+// ignoring ASCII letter case. Both inputs must be ASCII for equivalence with
+// strings.Contains(strings.ToLower(s), lowerNeedle).
+func asciiContainsFold(s, lowerNeedle string) bool {
+	n := len(lowerNeedle)
+	if n == 0 {
+		return true
+	}
+	last := len(s) - n
+	for i := 0; i <= last; i++ {
+		matched := true
+		for j := 0; j < n; j++ {
+			c := s[i+j]
+			if c >= 'A' && c <= 'Z' {
+				c += 'a' - 'A'
+			}
+			if c != lowerNeedle[j] {
+				matched = false
+				break
+			}
+		}
+		if matched {
+			return true
+		}
+	}
+	return false
+}
+
+// containsSecurityMarker reports whether msg contains any security marker while
+// preserving the lowercase Contains semantics of the original implementation.
+func containsSecurityMarker(msg string) bool {
+	if isASCIIString(msg) {
+		for _, marker := range securityMarkers[:securityMarkerCountASCII] {
+			if asciiContainsFold(msg, marker) {
+				return true
+			}
+		}
+		return false
+	}
+	// Non-ASCII messages are rare; keep exact Unicode-aware semantics via
+	// strings.ToLower, and check CJK markers directly first.
+	for _, marker := range securityMarkers[securityMarkerCountASCII:] {
+		if strings.Contains(msg, marker) {
+			return true
+		}
+	}
+	lower := strings.ToLower(msg)
+	for _, marker := range securityMarkers {
 		if strings.Contains(lower, marker) {
 			return true
 		}
 	}
+	return false
+}
+
+// isSecurityAttrKey reports whether key lowercases to "security".
+func isSecurityAttrKey(key string) bool {
+	if isASCIIString(key) {
+		return len(key) == len("security") && asciiContainsFold(key, "security")
+	}
+	return strings.ToLower(key) == "security"
+}
+
+// isSecurityRecord 识别安全审计类日志（认证/鉴权/拒绝/TLS/Origin/安全事件），
+// 这些记录不参与采样配额，避免被同名洪泛日志挤出。
+func isSecurityRecord(r slog.Record) bool {
+	if containsSecurityMarker(r.Message) {
+		return true
+	}
 	keep := false
 	r.Attrs(func(a slog.Attr) bool {
-		key := strings.ToLower(a.Key)
-		if key == "security" && a.Value.Kind() == slog.KindBool && a.Value.Bool() {
+		if isSecurityAttrKey(a.Key) && a.Value.Kind() == slog.KindBool && a.Value.Bool() {
 			keep = true
 			return false
 		}

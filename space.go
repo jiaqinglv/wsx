@@ -910,18 +910,46 @@ func (p spaceSendPolicy) verifyWithAuth(c *Client, auth bool) error {
 	return nil
 }
 
+// jsonMarshaler 读取实例级 JSON 编码入口快照（未注入时返回 nil）。
+func (s *Space) jsonMarshaler() func(any) ([]byte, error) {
+	if s == nil {
+		return nil
+	}
+	mu := s.spaceLock()
+	mu.RLock()
+	fn := s.jsonMarshal
+	mu.RUnlock()
+	return fn
+}
+
 // marshalJSON 使用实例级编码入口（未注入时回退标准库 json.Marshal）。
 func (s *Space) marshalJSON(v any) ([]byte, error) {
-	if s != nil {
-		mu := s.spaceLock()
-		mu.RLock()
-		fn := s.jsonMarshal
-		mu.RUnlock()
-		if fn != nil {
-			return fn(v)
-		}
+	if fn := s.jsonMarshaler(); fn != nil {
+		return fn(v)
 	}
 	return json.Marshal(v)
+}
+
+// encodeJSONWithHeader 先将 v 编码到预留 protocol.MaxFrameHeaderSize 字节帧头的缓冲，
+// 供后续按协议版本原位 SealFrame；未注入 jsonMarshal 时走 AppendJSON 避免临时
+// payload 与二次拷贝，注入入口保持自定义编码/测试语义。返回 buf 与 payload 均共享
+// 同一底层数组，payload 为 buf[MaxFrameHeaderSize:]。
+func (s *Space) encodeJSONWithHeader(v any) (buf, payload []byte, err error) {
+	if fn := s.jsonMarshaler(); fn != nil {
+		encoded, err := fn(v)
+		if err != nil {
+			return nil, nil, err
+		}
+		buf = make([]byte, protocol.MaxFrameHeaderSize, protocol.MaxFrameHeaderSize+len(encoded))
+		buf = append(buf, encoded...)
+		return buf, buf[protocol.MaxFrameHeaderSize:], nil
+	}
+	buf = make([]byte, protocol.MaxFrameHeaderSize, protocol.MaxFrameHeaderSize+32)
+	buf, err = protocol.AppendJSON(buf, v)
+	if err != nil {
+		return nil, nil, err
+	}
+	return buf, buf[protocol.MaxFrameHeaderSize:], nil
 }
 
 // 构造统一的“空间已删除”发送错误。
@@ -1075,6 +1103,10 @@ const maxMemberBufs = 4
 // 避免空间长期占用超大数组。
 const maxMemberBufCap = 16384
 
+// memberBufShrinkSlack 归还时容量超过 2*len+slack 视为成员数已明显收缩，
+// 清理后丢弃以释放常驻内存（保留稳定成员规模下的常规增长余量）。
+const memberBufShrinkSlack = 64
+
 // borrowMemberBuf 借出空间复用快照缓冲；无可用槽位时返回 nil 由调用方自行分配。
 func (s *Space) borrowMemberBuf() []spaceMember {
 	s.memberBufMu.Lock()
@@ -1091,13 +1123,14 @@ func (s *Space) borrowMemberBuf() []spaceMember {
 }
 
 // returnMemberBuf 清理完整可见容量（含容量尾部旧引用）后归还复用缓冲；
-// 超过单缓冲容量上限或槽位上限时清理后丢弃，避免池中保留客户端指针或超大数组。
+// 超过单缓冲容量上限、槽位上限或容量相对当前 len 明显过大时清理后丢弃，
+// 避免池中保留客户端指针或高并发/成员收缩后的超大数组。
 func (s *Space) returnMemberBuf(buf []spaceMember) {
 	if buf == nil {
 		return
 	}
 	clear(buf[:cap(buf)])
-	if cap(buf) > maxMemberBufCap {
+	if cap(buf) > maxMemberBufCap || cap(buf) > 2*len(buf)+memberBufShrinkSlack {
 		return
 	}
 	s.memberBufMu.Lock()
@@ -1179,13 +1212,15 @@ func (s *Space) sendAll(id int64, excludeID bool, Type ClientMessageType, data a
 	if Type == 0 {
 		return []error{ErrInvalidMessage}
 	}
-	sendM, err := s.marshalJSON(data)
+	frameBuf, payload, err := s.encodeJSONWithHeader(data)
 	if err != nil {
 		return []error{err}
 	}
-	m, err := NewSendMessage(Type, &sendM)
-	if err != nil {
-		return []error{err}
+	if len(payload) == 0 {
+		// 复用 NewSendMessage 校验语义：控制类型允许空 payload，其余返回 ErrInvalidMessage。
+		if _, err := NewSendMessage(Type, &payload); err != nil {
+			return []error{err}
+		}
 	}
 	owner := s.ownerServer()
 	var snapStart time.Time
@@ -1211,16 +1246,18 @@ func (s *Space) sendAll(id int64, excludeID bool, Type ClientMessageType, data a
 	if owner != nil {
 		fanStart = time.Now()
 	}
-	errs := s.broadcastTyped(members, excludeID, id, policy, Type, sendM, *m.Message)
+	errs := s.broadcastEncoded(members, excludeID, id, policy, Type, frameBuf)
 	if owner != nil {
 		owner.broadcastObs.recordSync(snapshotDur, time.Since(fanStart))
 	}
 	return errs
 }
 
-// broadcastTyped 按成员连接协议版本分组编码并广播有类型 payload。
-// 全 v1 成员保持既有共享帧路径不变；v2 成员使用 CodecV2 编码并共享各自分组帧。
-func (s *Space) broadcastTyped(members []spaceMember, excludeID bool, exclude int64, policy spaceSendPolicy, typ ClientMessageType, payload, v1Frame []byte) []error {
+// broadcastEncoded 按成员连接协议版本分组封帧并广播已编码 JSON payload。
+// frameBuf 已预留 MaxFrameHeaderSize 字节帧头；全 v1 成员原位封 v1 帧保持既有共享帧路径；
+// 全 v2 成员原位封 v2 帧避免额外拷贝；混合成员先原位封 v1 帧再从其 payload 编码 v2 帧
+// （保持 v2 超限错误先于任何成员发送），两分组共享各自帧。
+func (s *Space) broadcastEncoded(members []spaceMember, excludeID bool, exclude int64, policy spaceSendPolicy, typ ClientMessageType, frameBuf []byte) []error {
 	hasV2 := false
 	for _, m := range members {
 		if m.client != nil && m.client.protocolState().outboundVersion() == protocol.CodecVersionV2 {
@@ -1229,6 +1266,10 @@ func (s *Space) broadcastTyped(members []spaceMember, excludeID bool, exclude in
 		}
 	}
 	if !hasV2 {
+		v1Frame, err := protocol.SealFrame(frameBuf, protocol.MaxFrameHeaderSize, protocol.CodecV1{}, typ)
+		if err != nil {
+			return []error{err}
+		}
 		return s.broadcastMembers(members, excludeID, exclude, policy, false, v1Frame)
 	}
 	v1Members := make([]spaceMember, 0, len(members))
@@ -1240,15 +1281,23 @@ func (s *Space) broadcastTyped(members []spaceMember, excludeID bool, exclude in
 			v1Members = append(v1Members, m)
 		}
 	}
-	v2Frame, err := protocol.CodecV2{}.EncodeFrame(typ, payload)
-	if err != nil {
-		return []error{err}
-	}
 	var errs broadcastErrors
 	if len(v1Members) > 0 {
+		v1Frame, err := protocol.SealFrame(frameBuf, protocol.MaxFrameHeaderSize, protocol.CodecV1{}, typ)
+		if err != nil {
+			return []error{err}
+		}
+		v2Frame, err := protocol.CodecV2{}.EncodeFrame(typ, v1Frame[protocol.FrameHeaderSize:])
+		if err != nil {
+			return []error{err}
+		}
 		s.broadcastMembersInto(&errs, v1Members, excludeID, exclude, policy, false, v1Frame, nil)
-	}
-	if len(v2Members) > 0 {
+		s.broadcastMembersInto(&errs, v2Members, excludeID, exclude, policy, false, v2Frame, nil)
+	} else {
+		v2Frame, err := protocol.SealFrame(frameBuf, protocol.MaxFrameHeaderSize, protocol.CodecV2{}, typ)
+		if err != nil {
+			return []error{err}
+		}
 		s.broadcastMembersInto(&errs, v2Members, excludeID, exclude, policy, false, v2Frame, nil)
 	}
 	return errs.result(s.isDeleted())
@@ -1820,12 +1869,13 @@ func (s *Space) SendData(id int64, Type ClientMessageType, data any) error {
 	if err != nil {
 		return wrapRecipientError(id, err)
 	}
-	// 保持原单播编码顺序：先完成目标/状态/权限前置校验，再执行 JSON 编码。
-	sendM, err := s.marshalJSON(data)
+	// 保持原单播编码顺序：先完成目标/状态/权限前置校验，再执行 JSON 编码与单次封帧。
+	frameBuf, _, err := s.encodeJSONWithHeader(data)
 	if err != nil {
 		return wrapRecipientError(id, err)
 	}
-	frame, err := client.protocolState().encodeFrame(Type, sendM)
+	st := client.protocolState().lockedState()
+	frame, err := protocol.SealFrame(frameBuf, protocol.MaxFrameHeaderSize, st.codec, Type)
 	if err != nil {
 		return wrapRecipientError(id, err)
 	}

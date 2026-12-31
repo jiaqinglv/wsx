@@ -90,8 +90,12 @@ func validateEventName(name string) error {
 	if !utf8.ValidString(name) {
 		return fmt.Errorf("%w: event name is not valid utf-8", ErrInvalidMessage)
 	}
-	if strings.IndexFunc(name, func(r rune) bool { return r < 0x20 || r == 0x7f }) >= 0 {
-		return fmt.Errorf("%w: event name contains control characters", ErrInvalidMessage)
+	// After UTF-8 validation, control runes (ASCII <0x20 or 0x7f) appear only
+	// as single bytes, so a byte scan is equivalent to scanning runes.
+	for i := 0; i < len(name); i++ {
+		if c := name[i]; c < 0x20 || c == 0x7f {
+			return fmt.Errorf("%w: event name contains control characters", ErrInvalidMessage)
+		}
 	}
 	return nil
 }

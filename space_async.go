@@ -142,8 +142,11 @@ type BroadcastTask struct {
 	authFunc    SpaceAuth
 	authVersion uint64
 
+	// authCallbacksMu 保护 authCallbacks（执行中回调 gid 计数）与 authReqs（未决认证请求登记）；
+	// 两表仅做短临界区映射操作，不嵌套其他锁。
 	authCallbacksMu sync.Mutex
 	authCallbacks   map[uint64]int
+	authReqs        map[*broadcastAuthRequest]struct{}
 
 	mu                 sync.Mutex
 	finished           bool
@@ -243,7 +246,8 @@ func (t *BroadcastTask) hasAuthCallbacks() bool {
 	return has
 }
 
-// 请求中止广播任务：通过 sync.Once 关闭 abortCh，唤醒等待中的认证/派发路径。
+// 请求中止广播任务：通过 sync.Once 关闭 abortCh，唤醒等待中的认证/派发路径；
+// 同步收敛本任务所有未决认证请求（调用方均不持有 task.mu/authCallbacksMu）。
 func (t *BroadcastTask) requestAbort() {
 	if t == nil {
 		return
@@ -253,6 +257,7 @@ func (t *BroadcastTask) requestAbort() {
 			close(t.abortCh)
 		}
 	})
+	t.abortAuthRequests()
 }
 
 // 记录单收件人发送结果并在线程安全的 task 状态中聚合。
@@ -504,6 +509,7 @@ type spaceBroadcastHub struct {
 	workerGen         uint64
 	retirePending     bool
 	shardQueues       [][]broadcastJob
+	shardQueueHeads   []int
 	wakes             []chan struct{}
 	dispatchNextShard int
 	workersRunning    int
@@ -807,6 +813,7 @@ func (h *spaceBroadcastHub) startWorkersLocked() {
 	h.workersRunning += w
 	h.workersDone = make(chan struct{})
 	h.shardQueues = make([][]broadcastJob, w)
+	h.shardQueueHeads = make([]int, w)
 	h.wakes = make([]chan struct{}, w)
 	for i := 0; i < w; i++ {
 		h.wakes[i] = make(chan struct{}, 1)
@@ -830,7 +837,11 @@ func (h *spaceBroadcastHub) retireWorkersLocked() []chan struct{} {
 	h.retirePending = false
 	h.workerGen++
 	for i := range h.shardQueues {
+		clear(h.shardQueues[i])
 		h.shardQueues[i] = nil
+	}
+	for i := range h.shardQueueHeads {
+		h.shardQueueHeads[i] = 0
 	}
 	wakes := make([]chan struct{}, 0, len(h.wakes))
 	for _, ch := range h.wakes {
@@ -847,6 +858,50 @@ func (h *spaceBroadcastHub) pushJobLocked(shard int, job broadcastJob) {
 		shard = 0
 	}
 	h.shardQueues[shard] = append(h.shardQueues[shard], job)
+}
+
+// queueHeadLocked 返回分片队列的逻辑队首偏移；兼容测试手工构造的更短/缺失 heads。
+func (h *spaceBroadcastHub) queueHeadLocked(shard int) int {
+	if shard < 0 || shard >= len(h.shardQueueHeads) {
+		return 0
+	}
+	return h.shardQueueHeads[shard]
+}
+
+// queuePendingLocked 返回分片队列逻辑待处理任务数（不含已出队但未压缩的前缀）。
+func (h *spaceBroadcastHub) queuePendingLocked(shard int) int {
+	if shard < 0 || shard >= len(h.shardQueues) {
+		return 0
+	}
+	pending := len(h.shardQueues[shard]) - h.queueHeadLocked(shard)
+	if pending < 0 {
+		return 0
+	}
+	return pending
+}
+
+// setQueueHeadLocked 更新分片逻辑队首；队空时复位底层切片与偏移，前缀过大时摊还压缩，
+// 保持 FIFO、clear-on-remove 与均摊 O(1) 出队。
+func (h *spaceBroadcastHub) setQueueHeadLocked(shard int, q []broadcastJob, head int) {
+	if head >= len(q) {
+		h.shardQueues[shard] = q[:0]
+		if shard < len(h.shardQueueHeads) {
+			h.shardQueueHeads[shard] = 0
+		}
+		return
+	}
+	if head >= 64 && head*2 >= len(q) {
+		n := copy(q, q[head:])
+		clear(q[n:])
+		h.shardQueues[shard] = q[:n]
+		if shard < len(h.shardQueueHeads) {
+			h.shardQueueHeads[shard] = 0
+		}
+		return
+	}
+	if shard < len(h.shardQueueHeads) {
+		h.shardQueueHeads[shard] = head
+	}
 }
 
 // 非阻塞唤醒目标 channel（已有信号则跳过）。
@@ -873,7 +928,9 @@ func (h *spaceBroadcastHub) workerLoop(id int, gen uint64) {
 			return
 		}
 		q := h.shardQueues[id]
-		if len(q) == 0 {
+		head := h.queueHeadLocked(id)
+		pending := len(q) - head
+		if pending <= 0 {
 			if h.stoppingFlag.Load() {
 				h.mu.Unlock()
 				return
@@ -887,21 +944,15 @@ func (h *spaceBroadcastHub) workerLoop(id int, gen uint64) {
 		if limit < 1 {
 			limit = 1
 		}
-		n := len(q)
+		n := pending
 		if n > limit {
 			n = limit
 		}
 		if n == 1 {
-			// 默认 batchSize=1 快路径：直接从队首取出一个任务，避免临时切片搬运。
-			job := q[0]
-			if len(q) > 1 {
-				copy(q, q[1:])
-				q[len(q)-1] = broadcastJob{}
-				h.shardQueues[id] = q[:len(q)-1]
-			} else {
-				q[0] = broadcastJob{}
-				h.shardQueues[id] = q[:0]
-			}
+			// 默认 batchSize=1 快路径：队首偏移前移 O(1)，提取任务并清理槽位引用。
+			job := q[head]
+			q[head] = broadcastJob{}
+			h.setQueueHeadLocked(id, q, head+1)
 			h.mu.Unlock()
 			if h.hub != nil {
 				h.hub.RecordBatchDrain(1)
@@ -909,12 +960,9 @@ func (h *spaceBroadcastHub) workerLoop(id int, gen uint64) {
 			h.runJob(job)
 			continue
 		}
-		drained = append(drained[:0], q[:n]...)
-		copy(q, q[n:])
-		for i := len(q) - n; i < len(q); i++ {
-			q[i] = broadcastJob{}
-		}
-		h.shardQueues[id] = q[:len(q)-n]
+		drained = append(drained[:0], q[head:head+n]...)
+		clear(q[head : head+n])
+		h.setQueueHeadLocked(id, q, head+n)
 		h.mu.Unlock()
 		if h.hub != nil {
 			h.hub.RecordBatchDrain(n)
@@ -1887,8 +1935,8 @@ func (h *spaceBroadcastHub) observabilitySnapshot() (queueDepth, batchSize int) 
 		return 0, 0
 	}
 	h.mu.Lock()
-	for _, q := range h.shardQueues {
-		queueDepth += len(q)
+	for i := range h.shardQueues {
+		queueDepth += h.queuePendingLocked(i)
 	}
 	batchSize = h.cfg.batchSize
 	if batchSize < 1 {

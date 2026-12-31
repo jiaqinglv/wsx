@@ -483,6 +483,7 @@ type Client struct {
 	hbClock                   clock.Clock                               // 创建时绑定的实例级 clock
 	hbOrigin                  time.Time                                 // 创建时绑定的固定 monoOrigin
 	readScope                 atomic.Pointer[callbackScope]             // 读协程回调 scope 缓存
+	readDeadlineCache         atomic.Pointer[clientReadDeadlineState]   // 最近一次已下发 socket 读截止缓存（读热路径复用）
 	callbackControlMu         sync.Mutex                                // 保护入站回调 Sequencer 惰性创建/关闭标记
 	callbackSeq               *callbackcontrol.Sequencer                // 入站消息回调顺序控制（仅 opt-in 启用时创建）
 	callbackSeqClosed         bool                                      // 入站回调 Sequencer 是否已关闭
@@ -1094,15 +1095,12 @@ func (c *Client) getStatus() ClientStatus {
 	return status
 }
 
-// isAuth 获取客户端是否已认证。
+// isAuth 获取客户端是否已认证；认证状态由 ConnState 自身锁保护，无需再持 Client.rwMutex。
 func (c *Client) isAuth() bool {
 	if c == nil || c.rwMutex == nil {
 		return false
 	}
-	c.rwMutex.RLock()
-	auth := c.connState.IsAuth()
-	c.rwMutex.RUnlock()
-	return auth
+	return c.connState.IsAuth()
 }
 
 // getConn 获取连接与状态。
@@ -1113,6 +1111,19 @@ func (c *Client) getConn() (*websocket.Conn, ClientStatus) {
 	c.rwMutex.RLock()
 	defer c.rwMutex.RUnlock()
 	return c.conn, clientStatusFromConn(c.connState.Status())
+}
+
+// getConnStatusAuth 在单次 rwMutex 读锁内快照连接、状态与认证标志，供读热路径复用。
+func (c *Client) getConnStatusAuth() (*websocket.Conn, ClientStatus, bool) {
+	if c == nil || c.rwMutex == nil {
+		return nil, CLOSED, false
+	}
+	c.rwMutex.RLock()
+	conn := c.conn
+	status := clientStatusFromConn(c.connState.Status())
+	auth := c.connState.IsAuth()
+	c.rwMutex.RUnlock()
+	return conn, status, auth
 }
 
 // isClosedStatus 是否为关闭中或已关闭。
@@ -1452,6 +1463,46 @@ func (c *Client) claimInFlight(msg outboundMessage) bool {
 	c.inFlight = msg
 	c.inFlightBusy = true
 	c.inFlightMu.Unlock()
+	return true
+}
+
+// finishAndClaimInFlight 在单次 inFlightMu 临界区内完成上一在途条目的释放与新条目的认领，
+// 供默认写循环在连续批量出队时减少每消息加锁次数；预算释放/租约中止均在锁外执行，
+// 语义与先 finishInFlight 再 claimInFlight 一致（已 finalized 时拒绝新条目并释放其记录）。
+func (c *Client) finishAndClaimInFlight(next outboundMessage) bool {
+	if c == nil {
+		return false
+	}
+	var (
+		releaseMsg outboundMessage
+		release    bool
+	)
+	c.inFlightMu.Lock()
+	if c.inFlightFinalized {
+		c.inFlightMu.Unlock()
+		c.releaseMessageBudget(next)
+		abortMessageLease(next.lease)
+		return false
+	}
+	if c.inFlightBusy {
+		releaseMsg = c.inFlight
+		release = true
+		c.inFlight = outboundMessage{}
+		c.inFlightBusy = false
+	}
+	if !next.budgeted {
+		c.inFlightMu.Unlock()
+		if release {
+			c.releaseMessageBudget(releaseMsg)
+		}
+		return true
+	}
+	c.inFlight = next
+	c.inFlightBusy = true
+	c.inFlightMu.Unlock()
+	if release {
+		c.releaseMessageBudget(releaseMsg)
+	}
 	return true
 }
 
@@ -2105,6 +2156,8 @@ func (c *Client) writeLoop() {
 	scope := &callbackScope{}
 	c.writerGoroutine.Store(scope.goroutineID())
 	defer func() {
+		// 退出/panic 路径统一归还当前在途预算（幂等；无在途条目时为 no-op）。
+		c.finishInFlight()
 		c.recoverWriteLoop(recover())
 		c.writerGoroutine.Store(0)
 		c.signalWriterDone()
@@ -2114,18 +2167,23 @@ func (c *Client) writeLoop() {
 	for {
 		select {
 		case <-c.closedCh:
+			c.finishInFlight()
 			c.drainSendQueue()
 			return
 		default:
 		}
-		// 非阻塞快路径：队列已有消息时避免每消息进入两路 selectgo。
+		// 非阻塞快路径：连续出队时在单次 inFlightMu 临界区内完成上一条释放与当前条认领。
 		if msg, ok := c.sendCh.TryDequeue(); ok {
 			faultpoint.Trigger(faultpoint.PointWorkerWake)
-			if !c.writeQueuedMessageTarget(msg, &target) {
+			if !c.finishAndClaimInFlight(msg) {
+				return
+			}
+			if !c.writeMessageTarget(msg, &target) {
 				return
 			}
 			continue
 		}
+		c.finishInFlight()
 		if c.sendCh.Closed() {
 			return
 		}
@@ -2200,12 +2258,9 @@ func (c *Client) writeMessage(msg outboundMessage) bool {
 }
 
 // writeMessageTarget 在可选 writeLoop 缓存目标下写入一条消息；target 为 nil 时逐消息快照。
+// 零截止时间交由 writeRawWithTimeout 在计算写超时时统一合并 drainDeadline，避免重复读取原子值。
 func (c *Client) writeMessageTarget(msg outboundMessage, target *writerWriteTarget) bool {
-	var deadline time.Time
-	if nano := c.drainDeadline.Load(); nano > 0 {
-		deadline = time.Unix(0, nano)
-	}
-	return c.writeMessageWithDeadlineOn(msg, deadline, target)
+	return c.writeMessageWithDeadlineOn(msg, time.Time{}, target)
 }
 
 // writeRaw 在 SendMutex 下写入一条原始消息；不调用任何用户回调。
@@ -3007,11 +3062,20 @@ func (c *Client) runOnClosed(server *Server) (error, error) {
 	return cbErr, panicErr
 }
 
-// finishCloseAfterPanicLocked 在持有 Client.rwMutex 期间推进关闭状态并退出空间，
-// 返回需要在锁外清理的连接与所属服务器信息。
+// clientSpaceCloseExit 是 panic 关闭路径下待退出空间的锁内快照项；
+// run 在释放 Client.rwMutex 后执行，避免持客户端锁做空间成员退出。
+type clientSpaceCloseExit struct {
+	space  *Space
+	token  uint64
+	exists bool
+	shadow bool
+	run    func()
+}
+
+// finishCloseAfterPanicLocked 推进关闭状态并快照待退出空间，释放 Client.rwMutex 后再退出空间，
+// 返回需要在锁外清理的连接与所属服务器信息。退出前按快照成员 token 复核，避免误删同 ID 新成员关系。
 func (c *Client) finishCloseAfterPanicLocked(mutex *sync.RWMutex) (*websocket.Conn, int64, *Server, []*Space) {
 	mutex.Lock()
-	defer mutex.Unlock()
 	if c.drainDeadline.Load() == 0 {
 		c.drainDeadline.Store(time.Now().Add(clientDrainTimeout).UnixNano())
 	}
@@ -3020,7 +3084,7 @@ func (c *Client) finishCloseAfterPanicLocked(mutex *sync.RWMutex) (*websocket.Co
 	if c.connState.Status() != clientstate.ConnClosed {
 		c.connState.MarkClosing()
 	}
-	var shadowSpaces []*Space
+	var exits []clientSpaceCloseExit
 	spaces := c.spaceRefs
 	if spaces != nil {
 		spaceNames := make([]string, 0, spaces.Len())
@@ -3035,30 +3099,57 @@ func (c *Client) finishCloseAfterPanicLocked(mutex *sync.RWMutex) (*websocket.Co
 				continue
 			}
 			_, token, exists := space.getMember(c.ID)
-			func() {
+			// 闭包在锁内快照、锁外执行；defer 内仅做成员版本校验退出与反向指针清理。
+			exitRun := func() {
 				defer func() {
-					if r := recover(); r != nil {
-						args := []any{"error", r, "stack", string(debug.Stack())}
-						safeLogError(c.logger(), "[Close] exit space panic recovered", appendClientTraceLogArgs(args, c)...)
-						if exists {
-							// 复用成员版本校验，避免 panic 清理误删同 ID 的新成员关系。
-							space.removeMemberIfMatch(c.ID, c, token)
-						}
-						space.removeClientSpaceKeys(c)
+					if exists {
+						// 复用成员版本校验，避免退出/panic 清理误删同 ID 的新成员关系。
+						space.removeMemberIfMatch(c.ID, c, token)
 					}
+					space.removeClientSpaceKeys(c)
 				}()
-				_ = c.exitSpaceLocked(spaceName)
-			}()
-			if space.shadowEnabled() {
-				shadowSpaces = append(shadowSpaces, space)
 			}
+			exits = append(exits, clientSpaceCloseExit{
+				space:  space,
+				token:  token,
+				exists: exists,
+				shadow: space.shadowEnabled(),
+				run:    exitRun,
+			})
 		}
 	}
+	mutex.Unlock()
+
+	var shadowSpaces []*Space
+	for _, exit := range exits {
+		exit := exit
+		func() {
+			defer func() {
+				if r := recover(); r != nil {
+					args := []any{"error", r, "stack", string(debug.Stack())}
+					safeLogError(c.logger(), "[Close] exit space panic recovered", appendClientTraceLogArgs(args, c)...)
+					if exit.exists {
+						// 复用成员版本校验，避免 panic 清理误删同 ID 的新成员关系。
+						exit.space.removeMemberIfMatch(c.ID, c, exit.token)
+					}
+					exit.space.removeClientSpaceKeys(c)
+				}
+			}()
+			c.logger().Info("客户端退出空间", "client_id", c.ID)
+			exit.run()
+		}()
+		if exit.shadow {
+			shadowSpaces = append(shadowSpaces, exit.space)
+		}
+	}
+
+	mutex.Lock()
 	conn := c.conn
 	c.conn = nil
 	c.connState.MarkClosed()
 	id := c.ID
 	server := c.WSServer
+	mutex.Unlock()
 	return conn, id, server, shadowSpaces
 }
 
@@ -3683,16 +3774,58 @@ func (c *Client) authReadDeadline() time.Time {
 	return time.Now().Add(remaining)
 }
 
+// clientReadDeadlineState 缓存最近一次已下发的 socket 读截止，避免每消息重复系统调用；
+// idle>0 表示该截止由空闲超时管理，idle<=0 表示认证绝对截止或显式清除。
+type clientReadDeadlineState struct {
+	conn     *websocket.Conn
+	deadline time.Time
+	idle     time.Duration
+}
+
+// storeReadDeadline 记录已下发给 conn 的读截止（nil 客户端忽略）。
+func (c *Client) storeReadDeadline(conn *websocket.Conn, deadline time.Time, idle time.Duration) {
+	if c == nil {
+		return
+	}
+	c.readDeadlineCache.Store(&clientReadDeadlineState{conn: conn, deadline: deadline, idle: idle})
+}
+
 // refreshReadDeadline 应用读空闲超时；空闲超时禁用时清除读截止时间。
+// 仅当缓存缺失、连接/超时配置变化或临近旧截止（剩余不足 idle/2）时才重新设置，
+// 避免高吞吐读路径每消息触发 SetReadDeadline；空闲超时精度保持在 idle~1.5*idle 窗口内。
 func (c *Client) refreshReadDeadline(conn *websocket.Conn) {
 	if conn == nil {
 		return
 	}
-	if idle := c.idleTimeout(); idle > 0 {
-		_ = conn.SetReadDeadline(time.Now().Add(idle))
-	} else {
-		_ = conn.SetReadDeadline(time.Time{})
+	idle := c.idleTimeout()
+	cached := c.readDeadlineCache.Load()
+	if idle > 0 {
+		if cached != nil && cached.conn == conn && cached.idle == idle && !cached.deadline.IsZero() {
+			if time.Until(cached.deadline) >= idle/2 {
+				return
+			}
+		}
+		deadline := time.Now().Add(idle)
+		_ = conn.SetReadDeadline(deadline)
+		c.storeReadDeadline(conn, deadline, idle)
+		return
 	}
+	if cached != nil && cached.conn == conn && cached.idle <= 0 && cached.deadline.IsZero() {
+		return
+	}
+	_ = conn.SetReadDeadline(time.Time{})
+	c.storeReadDeadline(conn, time.Time{}, 0)
+}
+
+// applyAuthReadDeadline 应用未认证阶段的绝对认证读截止；同一连接/截止去重。
+func (c *Client) applyAuthReadDeadline(conn *websocket.Conn) {
+	deadline := c.authReadDeadline()
+	cached := c.readDeadlineCache.Load()
+	if cached != nil && cached.conn == conn && cached.idle <= 0 && !cached.deadline.IsZero() && cached.deadline.Equal(deadline) {
+		return
+	}
+	_ = conn.SetReadDeadline(deadline)
+	c.storeReadDeadline(conn, deadline, 0)
 }
 
 // refreshReadDeadlineAfterControl 在收到 Ping/Pong 控制帧后刷新读截止：
@@ -3705,7 +3838,7 @@ func (c *Client) refreshReadDeadlineAfterControl(conn *websocket.Conn) {
 		c.refreshReadDeadline(conn)
 		return
 	}
-	_ = conn.SetReadDeadline(c.authReadDeadline())
+	c.applyAuthReadDeadline(conn)
 }
 
 // applyReadDeadlineBeforeRead 在每次读取前应用认证/空闲读截止时间。
@@ -3713,12 +3846,20 @@ func (c *Client) applyReadDeadlineBeforeRead(conn *websocket.Conn) {
 	if conn == nil {
 		return
 	}
-	if c.isAuth() {
+	c.applyReadDeadlineBeforeReadAuth(conn, c.isAuth())
+}
+
+// applyReadDeadlineBeforeReadAuth 使用调用方已快照的认证状态应用读截止（避免重复读取认证状态）。
+func (c *Client) applyReadDeadlineBeforeReadAuth(conn *websocket.Conn, auth bool) {
+	if conn == nil {
+		return
+	}
+	if auth {
 		c.refreshReadDeadline(conn)
 		return
 	}
 	// 未认证阶段使用独立绝对截止时间，成功读取/畸形帧/AUTH 未成功均不续期。
-	_ = conn.SetReadDeadline(c.authReadDeadline())
+	c.applyAuthReadDeadline(conn)
 }
 
 // reciveData 接受。
@@ -3739,11 +3880,11 @@ func (c *Client) reciveData() {
 	}()
 
 	for {
-		conn, status := c.getConn()
+		conn, status, auth := c.getConnStatusAuth()
 		if c.isClosedStatus(status) || conn == nil {
 			return
 		}
-		c.applyReadDeadlineBeforeRead(conn)
+		c.applyReadDeadlineBeforeReadAuth(conn, auth)
 
 		// 循环读取数据
 		messageType, data, err := conn.ReadMessage()

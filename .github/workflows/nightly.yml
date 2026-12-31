@@ -247,6 +247,12 @@ jobs:
       # - RSS 峰值上界：基线每连接约 90–116KB、200 连接约 36MB 含基线进程，给 512MB 保守上界；
       # - load alloc 上界：基线 16 客户端 10s 约 2.35GB / 98,587 次发送（约 24.9KB/发送），
       #   本次 8 客户端 3s 2k msg/s（约 6,000 发送）按同比例约 150MB，阈值 512MB 捕获大幅回归。
+      # PRF-1 默认/池双路径 1k smoke 对照（同配置仅写模型不同，固定小规模避免 runner 噪声）：
+      # - 默认路径：example/config.json（legacy 心跳/同步广播/单分片/默认配置）+ -write-model perconn；
+      # - 池路径：同配置 + -write-model pool -write-workers 4；
+      # - 硬门禁仅检查退出码/完整性/0 错误/队列与 shadow 归零/清理 server_clients+spaces=0/
+      #   goroutine 与 FD 回落/资源峰值上界；不做延迟或单样本时间断言（延迟基线由周期/自托管任务承接）。
+      # - 1k 档 goroutine 峰值上界 30000、RSS 1GiB、收尾 goroutine 回落 slack 64、FD<=128 为保守预算。
       - name: Loadtest nightly smoke - fixed load/ramp gate
         run: |
           set -euo pipefail
@@ -290,6 +296,18 @@ jobs:
             -mode ramp -stages 20,40 -hold 2s \
             -send-interval 500ms -broadcast-interval 1s -ramp-workers 8 \
             -out artifacts/loadtest/nightly-ramp-security.json
+          run_loadtest artifacts/loadtest/nightly-ramp-default-1k.rc \
+            -profile performance -config example/config.json \
+            -write-model perconn \
+            -mode ramp -stages 1000 -hold 2s \
+            -send-interval 500ms -broadcast-interval 1s -ramp-workers 32 \
+            -out artifacts/loadtest/nightly-ramp-default-1k.json
+          run_loadtest artifacts/loadtest/nightly-ramp-pool4-1k.rc \
+            -profile performance -config example/config.json \
+            -write-model pool -write-workers 4 \
+            -mode ramp -stages 1000 -hold 2s \
+            -send-interval 500ms -broadcast-interval 1s -ramp-workers 32 \
+            -out artifacts/loadtest/nightly-ramp-pool4-1k.json
 
           status=0
           check() {
@@ -313,6 +331,16 @@ jobs:
             --report artifacts/loadtest/nightly-ramp-security.json --label ramp-security \
             --expected-stages 20,40 --min-completeness 99.9 \
             --max-goroutines-peak 5000 --max-rss-peak-kb 524288
+          check artifacts/loadtest/nightly-ramp-default-1k.rc --kind ramp \
+            --report artifacts/loadtest/nightly-ramp-default-1k.json --label ramp-default-1k \
+            --expected-stages 1000 --min-completeness 99.9 \
+            --max-goroutines-peak 30000 --max-rss-peak-kb 1048576 \
+            --max-goroutines-after-slack 64 --max-fds-after 128
+          check artifacts/loadtest/nightly-ramp-pool4-1k.rc --kind ramp \
+            --report artifacts/loadtest/nightly-ramp-pool4-1k.json --label ramp-pool4-1k \
+            --expected-stages 1000 --min-completeness 99.9 \
+            --max-goroutines-peak 30000 --max-rss-peak-kb 1048576 \
+            --max-goroutines-after-slack 64 --max-fds-after 128
 
           if [ "$status" -ne 0 ]; then
             echo "ERROR: loadtest nightly smoke thresholds failed; see artifacts/loadtest/nightly-*.json" >&2

@@ -11,6 +11,9 @@ It only reads documented JSON fields from main.go:
           load.resources.*, load.server_stats.*
   ramp:   stages[].{target,connected,auth_ok,auth_errors,...},
           stages[].resources.*, stages[].server_stats.*, final.*
+  ramp cleanup (optional, enabled by flags):
+          final.{goroutines_base,goroutines_after,fds} rollback checks and
+          final.server_clients/server_spaces zero checks.
 """
 
 import argparse
@@ -236,6 +239,27 @@ def check_ramp(c, report, args):
     stop_reason = c.get(final, "stop_reason", default="", required=False)
     c.require(not stop_reason, f"final stop_reason {stop_reason!r} is non-empty")
     c.require_zero(final, "server_clients", "server clients after stop")
+    if "server_spaces" in final:
+        c.require_zero(final, "server_spaces", "server spaces after stop")
+    if args.max_goroutines_after_slack > 0:
+        gbase = c.get(final, "goroutines_base")
+        gafter = c.get(final, "goroutines_after")
+        if isinstance(gafter, (int, float)) and gafter > 0:
+            base = gbase if isinstance(gbase, (int, float)) else 16
+            limit = max(base + args.max_goroutines_after_slack, 16)
+            c.require(
+                gafter <= limit,
+                f"final goroutines_after {gafter} did not roll back "
+                f"(limit {limit} = base {base} + slack {args.max_goroutines_after_slack})",
+            )
+        else:
+            c.fail(f"final goroutines_after invalid: {gafter!r}")
+    if args.max_fds_after > 0:
+        fds = c.get(final, "fds")
+        c.require(
+            isinstance(fds, (int, float)) and not isinstance(fds, bool) and 0 < fds <= args.max_fds_after,
+            f"final fds {fds!r} did not roll back (expected 1..{args.max_fds_after})",
+        )
     if expected is not None:
         clients_total = c.get(final, "clients_total")
         if clients_total is not None:
@@ -255,6 +279,18 @@ def main():
     parser.add_argument("--max-goroutines-peak", type=int, required=True)
     parser.add_argument("--max-rss-peak-kb", type=int, default=0)
     parser.add_argument("--max-total-alloc-kb", type=int, default=0)
+    parser.add_argument(
+        "--max-goroutines-after-slack",
+        type=int,
+        default=0,
+        help="ramp 收尾 goroutine 回落检查：要求 final.goroutines_after <= max(base+slack,16)；0 表示关闭",
+    )
+    parser.add_argument(
+        "--max-fds-after",
+        type=int,
+        default=0,
+        help="ramp 收尾 FD 回落检查：要求 1 <= final.fds <= 该上限；0 表示关闭",
+    )
     parser.add_argument("--expected-stages", default="")
     args = parser.parse_args()
 

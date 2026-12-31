@@ -4,6 +4,7 @@ package ws
 // 超时/panic/容量不足 fail-closed，以及任务级认证请求计数收敛。
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"sync"
@@ -54,12 +55,14 @@ type broadcastAuthRequest struct {
 	member        spaceMember
 	auth          SpaceAuth
 	policyVersion uint64
-	resultCh      chan broadcastAuthResult
 	deadline      time.Time
 
 	mu               sync.Mutex
 	callbackReturned bool
 	abandoned        bool
+	settled          bool
+	timer            *time.Timer
+	stopCtx          func() bool
 }
 
 // inAuthCallback 检查 gid 是否正在执行本任务的活动认证回调。
@@ -100,6 +103,104 @@ func (t *BroadcastTask) unregisterAuthCallback(gid uint64) {
 	t.authCallbacksMu.Unlock()
 }
 
+// trackAuthRequest 登记未决认证请求，供任务中止/取消/停止/删除时同步收敛。
+func (t *broadcastTask) trackAuthRequest(req *broadcastAuthRequest) {
+	if t == nil || req == nil {
+		return
+	}
+	t.authCallbacksMu.Lock()
+	if t.authReqs == nil {
+		t.authReqs = make(map[*broadcastAuthRequest]struct{}, 4)
+	}
+	t.authReqs[req] = struct{}{}
+	t.authCallbacksMu.Unlock()
+}
+
+// untrackAuthRequest 移除已收敛的认证请求登记。
+func (t *broadcastTask) untrackAuthRequest(req *broadcastAuthRequest) {
+	if t == nil || req == nil {
+		return
+	}
+	t.authCallbacksMu.Lock()
+	delete(t.authReqs, req)
+	t.authCallbacksMu.Unlock()
+}
+
+// abortAuthRequests 在任务中止路径同步收敛所有未决认证请求（锁外逐一 settle）。
+func (t *broadcastTask) abortAuthRequests() {
+	if t == nil {
+		return
+	}
+	t.authCallbacksMu.Lock()
+	if len(t.authReqs) == 0 {
+		t.authCallbacksMu.Unlock()
+		return
+	}
+	reqs := make([]*broadcastAuthRequest, 0, len(t.authReqs))
+	for req := range t.authReqs {
+		reqs = append(reqs, req)
+	}
+	t.authCallbacksMu.Unlock()
+	for _, req := range reqs {
+		if req != nil && req.hub != nil {
+			req.hub.finishAuthAborted(req)
+		}
+	}
+}
+
+// claimSettle 原子声明单次 settle 归属并同步清理请求登记；重复路径返回 false。
+func (req *broadcastAuthRequest) claimSettle() bool {
+	if req == nil {
+		return false
+	}
+	req.mu.Lock()
+	if req.settled {
+		req.mu.Unlock()
+		return false
+	}
+	req.settled = true
+	task := req.task
+	req.mu.Unlock()
+	if task != nil {
+		task.untrackAuthRequest(req)
+	}
+	return true
+}
+
+// setStopCtx 登记 ctx 取消监听；若请求已 settle 则立即注销回调避免泄漏。
+func (req *broadcastAuthRequest) setStopCtx(stopCtx func() bool) {
+	if req == nil || stopCtx == nil {
+		return
+	}
+	req.mu.Lock()
+	if req.settled {
+		req.mu.Unlock()
+		stopCtx()
+		return
+	}
+	req.stopCtx = stopCtx
+	req.mu.Unlock()
+}
+
+// stopAux 停止并释放该请求的超时 timer 与 ctx 取消监听。
+func (req *broadcastAuthRequest) stopAux() {
+	if req == nil {
+		return
+	}
+	req.mu.Lock()
+	timer := req.timer
+	stopCtx := req.stopCtx
+	req.timer = nil
+	req.stopCtx = nil
+	req.mu.Unlock()
+	if timer != nil {
+		timer.Stop()
+	}
+	if stopCtx != nil {
+		stopCtx()
+	}
+}
+
 // markAbandoned 在请求已 settled 但回调尚未真实返回时登记有界残留。
 func (req *broadcastAuthRequest) markAbandoned() {
 	req.mu.Lock()
@@ -113,6 +214,8 @@ func (req *broadcastAuthRequest) markAbandoned() {
 }
 
 // submitAuthRequest 尝试占用固定认证槽位并异步派发一次认证回调；槽位耗尽立即失败关闭。
+// 单请求仅启动一个回调 goroutine；超时由 time.AfterFunc 触发，任务中止/取消/停止/删除
+// 经 task.abortAuthRequests 同步收敛，ctx 取消经 context.AfterFunc 监听。
 func (h *spaceBroadcastHub) submitAuthRequest(task *broadcastTask, auth SpaceAuth, policyVersion uint64, member spaceMember) {
 	if h == nil || task == nil {
 		return
@@ -131,11 +234,32 @@ func (h *spaceBroadcastHub) submitAuthRequest(task *broadcastTask, auth SpaceAut
 		member:        member,
 		auth:          auth,
 		policyVersion: policyVersion,
-		resultCh:      make(chan broadcastAuthResult, 1),
 		deadline:      time.Now().Add(h.cfg.authTimeout),
 	}
+	task.trackAuthRequest(req)
+	// 安装超时与 ctx 监听后再启动回调，确保回调返回时 timer 已就绪；
+	// 超时/取消回调均通过 claimSettle 保证与结果路径互斥单次 settle。
+	timer := time.AfterFunc(time.Until(req.deadline), func() {
+		h.finishAuthTimeout(req)
+	})
+	req.mu.Lock()
+	req.timer = timer
+	req.mu.Unlock()
+	if ctx := task.ctx; ctx != nil && ctx.Done() != nil {
+		req.setStopCtx(context.AfterFunc(ctx, func() {
+			h.finishAuthAborted(req)
+		}))
+	}
+	// 若中止在登记前已发生，requestAbort 未看到该请求，此处补判并立即收敛；
+	// 回调 goroutine 仍按既有语义启动，其迟回结果由 claimSettle 忽略并释放残留/槽位。
+	if task.abortCh != nil {
+		select {
+		case <-task.abortCh:
+			h.finishAuthAborted(req)
+		default:
+		}
+	}
 	go h.runAuthCallback(req)
-	go h.settleAuthRequest(req)
 }
 
 // runAuthCallback 在独立 goroutine 中锁外执行用户回调并隔离 panic；
@@ -152,6 +276,7 @@ func (h *spaceBroadcastHub) runAuthCallback(req *broadcastAuthRequest) {
 	req.mu.Lock()
 	req.callbackReturned = true
 	abandoned := req.abandoned
+	timer := req.timer
 	req.mu.Unlock()
 	if abandoned && h.hub != nil {
 		h.hub.ReleaseAuthResidual()
@@ -159,32 +284,12 @@ func (h *spaceBroadcastHub) runAuthCallback(req *broadcastAuthRequest) {
 	if h.hub != nil {
 		h.hub.ReleaseAuthSlot()
 	}
-	req.resultCh <- broadcastAuthResult{allowed: allowed, panicErr: panicErr}
-}
-
-// settleAuthRequest 等待回调结果/超时/任务终止，只执行一次 settle 决策。
-func (h *spaceBroadcastHub) settleAuthRequest(req *broadcastAuthRequest) {
-	timer := time.NewTimer(time.Until(req.deadline))
-	defer timer.Stop()
-	var ctxDone <-chan struct{}
-	if req.task.ctx != nil {
-		ctxDone = req.task.ctx.Done()
-	}
-	select {
-	case res := <-req.resultCh:
-		h.handleAuthCallbackResult(req, res, timer)
-	case <-timer.C:
-		h.finishAuthTimeout(req)
-	case <-req.task.abortCh:
-		h.finishAuthAborted(req)
-	case <-ctxDone:
-		h.finishAuthAborted(req)
-	}
+	h.handleAuthCallbackResult(req, broadcastAuthResult{allowed: allowed, panicErr: panicErr}, timer)
 }
 
 // handleAuthCallbackResult 处理回调结果并在 timer 已到期时按超时 fail-closed。
 func (h *spaceBroadcastHub) handleAuthCallbackResult(req *broadcastAuthRequest, res broadcastAuthResult, timer *time.Timer) {
-	if !timer.Stop() {
+	if timer != nil && !timer.Stop() {
 		h.finishAuthTimeout(req)
 		return
 	}
@@ -193,6 +298,10 @@ func (h *spaceBroadcastHub) handleAuthCallbackResult(req *broadcastAuthRequest, 
 
 // 认证回调超时后按 fail-closed 标记残留、记录失败结果并调用 completeAuth 收敛任务。
 func (h *spaceBroadcastHub) finishAuthTimeout(req *broadcastAuthRequest) {
+	if !req.claimSettle() {
+		return
+	}
+	req.stopAux()
 	req.markAbandoned()
 	if h.hub != nil {
 		h.hub.RecordAuthTimeout()
@@ -203,6 +312,10 @@ func (h *spaceBroadcastHub) finishAuthTimeout(req *broadcastAuthRequest) {
 
 // 任务中止/取消时结束未决认证请求，记录取消/删除结果并调用 completeAuth 收敛任务。
 func (h *spaceBroadcastHub) finishAuthAborted(req *broadcastAuthRequest) {
+	if !req.claimSettle() {
+		return
+	}
+	req.stopAux()
 	req.markAbandoned()
 	status, aborted, sampleErr := req.task.abortedOutcome()
 	if !aborted {
@@ -215,6 +328,10 @@ func (h *spaceBroadcastHub) finishAuthAborted(req *broadcastAuthRequest) {
 
 // 按认证执行结果（中止/拒绝/panic/策略版本失配/允许后最终入队）记录结果并收敛请求。
 func (h *spaceBroadcastHub) finishAuthResult(req *broadcastAuthRequest, res broadcastAuthResult) {
+	if !req.claimSettle() {
+		return
+	}
+	req.stopAux()
 	task := req.task
 	if status, aborted, sampleErr := task.abortedOutcome(); aborted {
 		task.recordOutcome(status, req.member.id, sampleErr)

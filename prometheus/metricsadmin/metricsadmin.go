@@ -1,7 +1,8 @@
 // Package metricsadmin 提供应用侧独立内部 /metrics HTTP 服务的可选实现：
-// 配置化监听地址/路径、默认指标与 WriterPool opt-in 指标合并输出，并支持
-// 服务端 TLS/mTLS 与 HTTP Basic Auth 保护。它不自动启动、不注册到 ws.Server
-// 或 Kratos 路由，调用方需显式 LoadConfig/Start，并在退出时 Shutdown。
+// 配置化监听地址/路径、默认指标与 WriterPool/SpaceManagerShadow opt-in 指标、
+// 广播阶段耗时 opt-in 指标合并输出，并支持服务端 TLS/mTLS 与 HTTP Basic
+// Auth 保护。它不自动启动、不注册到 ws.Server 或 Kratos 路由，调用方需显式
+// LoadConfig/Start，并在退出时 Shutdown。
 package metricsadmin
 
 import (
@@ -47,6 +48,8 @@ type Config struct {
 	BasicAuthPassEnv string `json:"basic_auth_password_env"`
 	// WriterPoolMetrics 是否附加 WriterPool/SpaceManagerShadow 指标；nil 默认开启。
 	WriterPoolMetrics *bool `json:"writer_pool_metrics,omitempty"`
+	// BroadcastMetrics 是否附加广播阶段耗时/队列指标；nil 默认开启。
+	BroadcastMetrics *bool `json:"broadcast_metrics,omitempty"`
 }
 
 // LoadConfig 严格加载 JSON 配置（拒绝未知字段与尾随数据）；path 为空时默认 "/metrics"。
@@ -74,6 +77,12 @@ func LoadConfig(path string) (*Config, error) {
 // 未显式配置时默认开启。
 func (c *Config) IncludeWriterPoolMetrics() bool {
 	return c == nil || c.WriterPoolMetrics == nil || *c.WriterPoolMetrics
+}
+
+// IncludeBroadcastMetrics 返回是否追加广播阶段耗时/队列 opt-in 指标；
+// 未显式配置时默认开启。
+func (c *Config) IncludeBroadcastMetrics() bool {
+	return c == nil || c.BroadcastMetrics == nil || *c.BroadcastMetrics
 }
 
 // validate 校验 metricsadmin 配置字段与 TLS/认证组合。
@@ -194,6 +203,9 @@ func buildHandler(cfg *Config, source prometheus.StatsSource) http.Handler {
 		body := prometheus.MetricsText(stats)
 		if cfg.IncludeWriterPoolMetrics() {
 			body += prometheus.WriterPoolMetricsText(stats)
+		}
+		if cfg.IncludeBroadcastMetrics() {
+			body += prometheus.BroadcastMetricsText(stats)
 		}
 		w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
 		w.Header().Set("Content-Length", strconv.Itoa(len(body)))

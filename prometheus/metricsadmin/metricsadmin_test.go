@@ -13,6 +13,7 @@ import (
 	"math/big"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -161,6 +162,13 @@ func TestLoadConfig(t *testing.T) {
 	if cfg.Path != "/custom" {
 		t.Fatalf("custom path = %q", cfg.Path)
 	}
+	cfg, err = LoadConfig(writeFile(t, "switches.json", `{"enabled":true,"addr":"127.0.0.1:0","writer_pool_metrics":false,"broadcast_metrics":true}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.IncludeWriterPoolMetrics() || !cfg.IncludeBroadcastMetrics() {
+		t.Fatalf("switch parse writer=%v broadcast=%v", cfg.IncludeWriterPoolMetrics(), cfg.IncludeBroadcastMetrics())
+	}
 }
 
 func TestIncludeWriterPoolMetrics(t *testing.T) {
@@ -175,6 +183,22 @@ func TestIncludeWriterPoolMetrics(t *testing.T) {
 		t.Fatal("explicit true should include")
 	}
 	if (&Config{WriterPoolMetrics: &no}).IncludeWriterPoolMetrics() {
+		t.Fatal("explicit false should exclude")
+	}
+}
+
+func TestIncludeBroadcastMetrics(t *testing.T) {
+	if !((*Config)(nil).IncludeBroadcastMetrics()) {
+		t.Fatal("nil config should default to include broadcast metrics")
+	}
+	if !(&Config{}).IncludeBroadcastMetrics() {
+		t.Fatal("unset option should include broadcast metrics")
+	}
+	yes, no := true, false
+	if !(&Config{BroadcastMetrics: &yes}).IncludeBroadcastMetrics() {
+		t.Fatal("explicit true should include")
+	}
+	if (&Config{BroadcastMetrics: &no}).IncludeBroadcastMetrics() {
 		t.Fatal("explicit false should exclude")
 	}
 }
@@ -247,7 +271,7 @@ func TestPlainHTTPHandlerAndLifecycle(t *testing.T) {
 	}
 
 	no := false
-	cfg := &Config{Enabled: true, Addr: "127.0.0.1:0", Path: "/metrics", WriterPoolMetrics: &no}
+	cfg := &Config{Enabled: true, Addr: "127.0.0.1:0", Path: "/metrics", WriterPoolMetrics: &no, BroadcastMetrics: &no}
 	srv, err := Start(cfg, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -261,8 +285,11 @@ func TestPlainHTTPHandlerAndLifecycle(t *testing.T) {
 	body, _ := io.ReadAll(resp.Body)
 	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), "ws_server_clients 0") ||
-		strings.Contains(string(body), "ws_server_writer_pool_workers") {
-		t.Fatalf("GET plain status=%d containsWriterPool=%v", resp.StatusCode, strings.Contains(string(body), "ws_server_writer_pool_workers"))
+		strings.Contains(string(body), "ws_server_writer_pool_workers") ||
+		strings.Contains(string(body), "ws_server_space_broadcast_sync_calls_total") {
+		t.Fatalf("GET plain status=%d containsWriterPool=%v containsBroadcast=%v", resp.StatusCode,
+			strings.Contains(string(body), "ws_server_writer_pool_workers"),
+			strings.Contains(string(body), "ws_server_space_broadcast_sync_calls_total"))
 	}
 	// HEAD 无 body 且 Content-Length 与 GET 一致
 	headReq, _ := http.NewRequest(http.MethodHead, base+"/metrics", nil)
@@ -350,6 +377,59 @@ func tlsHTTPClient(t *testing.T, caPEM []byte, clientCert, clientKey string) *ht
 		tlsCfg.Certificates = []tls.Certificate{cert}
 	}
 	return &http.Client{Transport: &http.Transport{TLSClientConfig: tlsCfg}, Timeout: 5 * time.Second}
+}
+
+func TestDefaultMergedMetricsOutput(t *testing.T) {
+	handler := buildHandler(&Config{Path: "/metrics"}, fakeSource{stats: ws.ServerStats{
+		Clients:                        1,
+		WriterPoolWorkers:              4,
+		SpaceBroadcastSyncCalls:        7,
+		SpaceBroadcastQueueWaitNanos:   11,
+		SpaceBroadcastWorkerQueueDepth: 2,
+	}})
+	req := httptest.NewRequest(http.MethodGet, "/metrics", nil)
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d", rec.Code)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{
+		"ws_server_clients 1\n",
+		"ws_server_writer_pool_workers 4\n",
+		"ws_server_space_broadcast_sync_calls_total 7\n",
+		"ws_server_space_broadcast_queue_wait_nanoseconds_total 11\n",
+		"ws_server_space_broadcast_worker_queue_depth 2\n",
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("body missing %q", want)
+		}
+	}
+	if !strings.HasSuffix(body, "\n") {
+		t.Fatal("merged metrics should end with newline")
+	}
+	seen := make(map[string]bool)
+	for _, line := range strings.Split(body, "\n") {
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		name := strings.Fields(line)[0]
+		if seen[name] {
+			t.Fatalf("duplicate metric %q", name)
+		}
+		seen[name] = true
+	}
+
+	// 显式关闭广播指标但保留 WriterPool 指标
+	no := false
+	handler = buildHandler(&Config{Path: "/metrics", BroadcastMetrics: &no}, fakeSource{stats: ws.ServerStats{Clients: 1, WriterPoolWorkers: 4}})
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	body = rec.Body.String()
+	if !strings.Contains(body, "ws_server_writer_pool_workers 4\n") ||
+		strings.Contains(body, "ws_server_space_broadcast_sync_calls_total") {
+		t.Fatalf("broadcast-disabled body = %q", body)
+	}
 }
 
 func TestTLSBasicAuth(t *testing.T) {

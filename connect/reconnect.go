@@ -162,6 +162,12 @@ type ReconnectClient struct {
 	cancel    context.CancelFunc
 	conf      ReconnectConfig
 
+	// 会话配置不可变快照：首次建连时校验/归一化并克隆 Dialer/TLS/握手头，后续重连复用；
+	// 边界：ReconnectConfig 构造后视为不可变，配置/证书热更新需重建 ReconnectClient。
+	sessionConfigOnce sync.Once
+	sessionConfig     *preparedClientConfig
+	sessionConfigErr  error
+
 	mu                     sync.Mutex
 	current                *ClientConnect
 	events                 map[string]ws.ClientEvent
@@ -251,6 +257,14 @@ func normalizeReconnectConfig(conf *ReconnectConfig) {
 		conf.Client.HandshakeHeader = conf.Client.HandshakeHeader.Clone()
 	}
 	conf.Client.TLSClientConfig = cloneTLSConfig(conf.Client.TLSClientConfig)
+	if conf.Client.Dialer != nil {
+		dialer := *conf.Client.Dialer
+		if dialer.Subprotocols != nil {
+			dialer.Subprotocols = append([]string(nil), dialer.Subprotocols...)
+		}
+		dialer.TLSClientConfig = cloneTLSConfig(dialer.TLSClientConfig)
+		conf.Client.Dialer = &dialer
+	}
 	applyClientLogSampleDefaults(&conf.Client)
 	wrapReconnectLoggers(conf)
 }
@@ -420,6 +434,19 @@ func (c *ReconnectClient) doStart() error {
 	return nil
 }
 
+// preparedSessionConfig 返回跨重连续航的不可变会话配置快照；配置在 ReconnectClient
+// 构造后不可变（可变字段已深拷贝），证书/URL 等变更需构造新的 ReconnectClient。
+func (c *ReconnectClient) preparedSessionConfig() (*preparedClientConfig, error) {
+	c.sessionConfigOnce.Do(func() {
+		base := c.conf.Client
+		if base.Logger == nil && c.conf.Logger != nil {
+			base.Logger = c.conf.Logger
+		}
+		c.sessionConfig, c.sessionConfigErr = prepareClientSessionConfig(&base)
+	})
+	return c.sessionConfig, c.sessionConfigErr
+}
+
 // connectSession 创建一个底层连接、绑定回调并发送认证，但不启动读取循环；
 // 异步发送队列会在返回前预留启动单写 worker（就绪），调用方安装当前会话并通过 Listen
 // 启动读取循环，避免事件在安装前到达丢失且保证 current 可见后可立即 Send。
@@ -440,12 +467,12 @@ func (c *ReconnectClient) connectSession() (*ClientConnect, <-chan error, error)
 		return nil, nil, err
 	}
 	sessionClosed := make(chan error, 1)
-	clientConf := c.conf.Client
-	clientConf.NoAuth = clientConf.NoAuth || len(auth) == 0
-	if clientConf.Logger == nil && c.conf.Logger != nil {
-		clientConf.Logger = c.conf.Logger
+	prep, err := c.preparedSessionConfig()
+	if err != nil {
+		c.releaseUnboundTerminalSlot()
+		return nil, nil, err
 	}
-	client, err := NewWebSocketClientWithContext(c.ctx, &clientConf, nil)
+	client, err := newWebSocketClientWithPrepared(c.ctx, prep, c.conf.Client.NoAuth || len(auth) == 0, nil)
 	if err != nil {
 		c.releaseUnboundTerminalSlot()
 		return nil, nil, err

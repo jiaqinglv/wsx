@@ -21,7 +21,6 @@ import (
 	"github.com/jiaqinglv/wsx/internal/faultpoint"
 	"github.com/jiaqinglv/wsx/internal/logsample"
 	"github.com/jiaqinglv/wsx/internal/pkg/pool"
-	"github.com/jiaqinglv/wsx/internal/protocol"
 )
 
 // ClientConnect 客户端连接。
@@ -114,6 +113,9 @@ type ClientConnect struct {
 	asyncLifecycleMu     sync.Mutex                      // 保护异步日志/错误通知 worker 生命周期计数
 	asyncLifecycleActive int                             // 正在运行的异步日志/错误通知 worker 数
 	asyncLifecycleIdle   chan struct{}                   // 活跃 worker 归零时关闭的通知通道
+
+	// ownerServer 所属客户端服务器（关闭 GID 索引增量维护；未登记为 nil）。
+	ownerServer atomic.Pointer[WebSocketClientServer]
 }
 
 const (
@@ -398,61 +400,6 @@ func (c *ClientConnect) messageLimit() int64 {
 	return defaultMaxMessageSize
 }
 
-// dialWebSocket 使用配置的拨号器与上下文建立连接；拨号/握手受 ConnectTimeout 与 ctx 取消约束。
-func dialWebSocket(ctx context.Context, conf *ClientConfig) (*websocket.Conn, *http.Response, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	timeout := conf.ConnectTimeout
-	if timeout <= 0 {
-		timeout = defaultConnectTimeout
-		if conf.Dialer != nil && conf.Dialer.HandshakeTimeout > 0 && conf.Dialer.HandshakeTimeout < timeout {
-			timeout = conf.Dialer.HandshakeTimeout
-		}
-	}
-	dialCtx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	rawURL := conf.ConnectUrl
-	dialContext := conf.dialContext
-	var dialer *websocket.Dialer
-	var header http.Header
-	if dialContext == nil {
-		dialer = cloneDialerForConfig(conf)
-		header = applyTraceparentHeader(cloneHandshakeHeader(conf.HandshakeHeader), conf.Traceparent)
-	}
-	type dialResult struct {
-		conn *websocket.Conn
-		resp *http.Response
-		err  error
-	}
-	resultCh := make(chan dialResult, 1)
-	go func() {
-		var res dialResult
-		if dialContext != nil {
-			res.conn, res.resp, res.err = dialContext(dialCtx, rawURL)
-		} else {
-			res.conn, res.resp, res.err = dialer.DialContext(dialCtx, rawURL, header)
-		}
-		resultCh <- res
-	}()
-	select {
-	case res := <-resultCh:
-		return res.conn, res.resp, res.err
-	case <-dialCtx.Done():
-		// 取消/超时后回收迟到的连接与响应，避免资源泄漏。
-		go func() {
-			res := <-resultCh
-			if res.conn != nil {
-				_ = res.conn.Close()
-			}
-			if res.resp != nil && res.resp.Body != nil {
-				_ = res.resp.Body.Close()
-			}
-		}()
-		return nil, nil, dialCtx.Err()
-	}
-}
-
 // NewWebSocketClient 新建ws连接。
 // 构造只完成拨号与默认回调初始化，不启动读循环/心跳/上下文监听；
 // 调用方应在设置完回调与事件后再调用 Start/Listen。
@@ -470,175 +417,11 @@ func NewWebSocketClientWithContext(
 	conf *ClientConfig,
 	task *pool.Pool,
 ) (*ClientConnect, error) {
-	if conf == nil {
-		return nil, configError(ws.ConfigErrorCodeNil, "config is nil")
-	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
-
-	readLimit := conf.MaxMessageSize
-	if readLimit <= 0 {
-		readLimit = defaultMaxMessageSize
-	}
-	if readLimit < minMessageFrameSize {
-		return nil, configError(ws.ConfigErrorCodeMaxMessageSize, fmt.Sprintf("max message size must be at least %d bytes, got %d", minMessageFrameSize, readLimit))
-	}
-	eventNameWhitelist, err := normalizeEventNameWhitelist(conf.EventNameWhitelist)
+	prep, err := prepareClientSessionConfig(conf)
 	if err != nil {
 		return nil, err
 	}
-	writeTimeout := conf.WriteTimeout
-	if writeTimeout <= 0 {
-		writeTimeout = defaultWriteTimeout
-	}
-	sendQueueCfg, err := normalizeSendQueueConfig(conf.SendQueue, writeTimeout)
-	if err != nil {
-		return nil, err
-	}
-	if err := validateRequireTLS(conf); err != nil {
-		return nil, err
-	}
-	if err := validateTraceparent(conf); err != nil {
-		return nil, err
-	}
-	if err := validateMalformedFramePolicy(conf); err != nil {
-		return nil, err
-	}
-	if err := validateProtocolConfig(conf); err != nil {
-		return nil, err
-	}
-	if err := validateClientLogSampleConfig(conf); err != nil {
-		return nil, err
-	}
-
-	configuredLogger := conf.Logger
-	if conf.LogSampleEnabled && !conf.logSampleApplied {
-		configuredLogger = wrapClientLogger(configuredLogger, clientLogSampleConfig(conf))
-	}
-	logger := loggerOr(configuredLogger)
-
-	// 连接到 WebSocket 服务
-	conn, res, err := dialWebSocket(ctx, conf)
-	if err != nil {
-		args := []any{"url", redactURL(conf.ConnectUrl), "error", redactLogError(err, conf.ConnectUrl)}
-		args = append(args, clientConfigTraceArgs(conf)...)
-		logger.Error("connect WebSocket service failed", args...)
-		if res != nil && res.Body != nil {
-			res.Body.Close()
-		}
-		return nil, redactError(err, conf.ConnectUrl)
-	}
-
-	if res == nil || res.StatusCode != 101 {
-		if res != nil && res.Body != nil {
-			res.Body.Close()
-		}
-		if conn != nil {
-			conn.Close()
-		}
-		return nil, ws.NewError(ws.ErrorCategoryClient, ws.ErrorCodeState, "connect WebSocket service failed", ws.ErrClientNotConnected)
-	}
-
-	wsReadLimit := readLimit
-	if conf.MalformedFramePolicy == "default" || conf.MalformedFramePolicy == "lenient" {
-		// 放宽 gorilla 读上限，让略超限帧进入 handleMessage 的 malformed 策略处理；
-		// 逻辑 messageLimit 仍按 readLimit 判定（strict 保持原上限）。
-		wsReadLimit += protocol.ReadLimitOverhead
-	}
-	conn.SetReadLimit(wsReadLimit)
-
-	events := ws.ClientEvents{}
-	var sendQueue *sendQueue
-	var onAsyncSendError func(SendFailure)
-	errorNotifyQueueSize := 0
-	if sendQueueCfg.Enabled {
-		sendQueue = newSendQueue(sendQueueCfg)
-		onAsyncSendError = sendQueueCfg.OnAsyncSendError
-		errorNotifyQueueSize = sendQueueCfg.ErrorNotifyQueueSize
-	}
-	traceID, spanID, traceFlags := "", "", byte(0)
-	if tc, ok := effectiveTraceparent(conf); ok {
-		traceID = tc.TraceIDString()
-		spanID = tc.ParentIDString()
-		traceFlags = tc.Flags
-	}
-	client := &ClientConnect{
-		id:                   conf.ID,
-		name:                 conf.Name,
-		status:               ws.CONNECTED,
-		conn:                 conn,
-		heartbeatTimeStamp:   conf.HeartbeatTime,
-		connectTime:          time.Now(),
-		heartbeatTime:        time.Now(),
-		rwMutex:              new(sync.RWMutex),
-		sendMutex:            new(sync.Mutex),
-		baseContext:          ctx,
-		Task:                 task,
-		Logger:               configuredLogger,
-		authReady:            false,
-		event:                &events,
-		closed:               make(chan struct{}),
-		writeTimeout:         writeTimeout,
-		readLimit:            readLimit,
-		authCh:               make(chan struct{}),
-		eventNameWhitelist:   eventNameWhitelist,
-		malformedFramePolicy: conf.MalformedFramePolicy,
-		rawURL:               conf.ConnectUrl,
-		traceID:              traceID,
-		spanID:               spanID,
-		traceFlags:           traceFlags,
-		logSampleEnabled:     conf.LogSampleEnabled,
-		sendQueue:            sendQueue,
-		onAsyncSendError:     onAsyncSendError,
-		errorNotifyQueueSize: errorNotifyQueueSize,
-	}
-
-	// 认证
-	client.OnAuth = func(_ *[]byte) error {
-		return nil
-	}
-
-	// 心跳
-	client.OnHeartbeat = func(_ *[]byte) error {
-		return nil
-	}
-
-	// 错误处理
-	client.OnError = func(et ws.EventError, err error) {
-		safeLogError(client.logger(), "client event error", "event", et, "error", err)
-	}
-
-	// ping
-	client.OnPing = func(message *[]byte) error {
-		if message == nil {
-			return errors.New("message is nil")
-		}
-		return client.Pong(string(*message))
-	}
-
-	// pong
-	client.OnPong = func(_ *[]byte) error {
-		return nil
-	}
-
-	// 重连机制
-	client.OnReConnect = func(_ *[]byte) error {
-		return nil
-	}
-
-	// 关闭
-	client.OnClose = func(_ int64, _ string) error {
-		return nil
-	}
-
-	if conf.NoAuth {
-		client.markAuthReady()
-	}
-	client.proto.Store(connectProtocolForConfig(conf.ProtocolVersion, conf.MapLegacyType7ToSYS))
-	client.installControlHandlers(conn)
-
-	return client, nil
+	return newWebSocketClientWithPrepared(ctx, prep, conf.NoAuth, task)
 }
 
 // contextDoneForStart 锁外捕获 ctx.Done() 并报告是否发生 panic；
@@ -1473,7 +1256,7 @@ func (c *ClientConnect) beginCloseContext(ctx context.Context) (bool, closeState
 	gid := currentGoroutineID()
 	// 先登记 closingGID：锁外 onRelease 等回调内重入 Close 时返回 ErrCloseInProgress，
 	// 而不是等待自身 closeDone 直至 1s 超时。
-	c.closingGID.Store(gid)
+	c.storeClosingGID(gid)
 	conn := c.conn
 	if q == nil {
 		c.conn = nil
@@ -1524,7 +1307,7 @@ func (c *ClientConnect) beginCloseContext(ctx context.Context) (bool, closeState
 	}
 	// 先关闭 closed 通道并保持 closingGID 生效，再在锁外执行 onRelease 等用户回调，
 	// 避免回调内 Close 阻塞 owner。返回前清除临时标记，由 runCloseContext 重新登记执行者 gid。
-	defer c.closingGID.CompareAndSwap(gid, 0)
+	defer c.clearClosingGID(gid)
 	c.signalClosed(closedCh)
 	if ctxWatchStop != nil {
 		// 锁外注销 AfterFunc；若回调已启动则由回调在 Close 完成后释放监听计数。
@@ -1554,7 +1337,7 @@ func (c *ClientConnect) runClose(st closeState) (retErr error) {
 // runCloseContext 执行关闭清理流程并记录/收敛关闭结果。
 func (c *ClientConnect) runCloseContext(ctx context.Context, st closeState) (retErr error) {
 	gid := currentGoroutineID()
-	c.closingGID.Store(gid)
+	c.storeClosingGID(gid)
 	errs := make([]error, 0, 4)
 	finishNow := true
 	defer func() {
@@ -1567,7 +1350,7 @@ func (c *ClientConnect) runCloseContext(ctx context.Context, st closeState) (ret
 		if finishNow {
 			retErr = c.finishClose(st, errs)
 		}
-		c.closingGID.CompareAndSwap(gid, 0)
+		c.clearClosingGID(gid)
 	}()
 	if c.sendQueue != nil {
 		var workerExited bool
@@ -1606,9 +1389,9 @@ func (c *ClientConnect) scheduleAsyncFinish(st closeState, errs []error) {
 				}
 			}
 			gid := currentGoroutineID()
-			c.closingGID.Store(gid)
+			c.storeClosingGID(gid)
 			_ = c.finishClose(st, snapshot)
-			c.closingGID.CompareAndSwap(gid, 0)
+			c.clearClosingGID(gid)
 		}()
 	})
 }

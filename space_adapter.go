@@ -84,6 +84,18 @@ type spaceManagerAdapter struct {
 
 	checks     atomic.Uint64
 	mismatches atomic.Uint64
+
+	// modeCache 固化最近一次解析的 space_manager_mode；键为配置快照指针与
+	// 原始字符串（覆盖配置替换与同一配置对象原地修改两类动态变化），
+	// 命中时避免重复解析/分支匹配且无需额外加锁。
+	modeCache atomic.Pointer[spaceModeSnapshot]
+}
+
+// spaceModeSnapshot 是 spaceManagerMode 解析结果的不可变快照。
+type spaceModeSnapshot struct {
+	cfg  *WSConfig
+	raw  string
+	mode spaceManagerMode
 }
 
 // specialClientIDBase 为非正客户端 ID（如测试/历史路径的 ID=0）提供与 Manager 正数约束隔离的内部编码基址。
@@ -170,6 +182,8 @@ func unregisteredSpaceAdapterForShadow() *spaceManagerAdapter {
 }
 
 // spaceManagerMode 返回 Server 当前生效的诊断模式；nil/未配置默认 manager。
+// 适配器存在时使用其原子模式缓存；缓存按配置快照指针与原始字符串失效，
+// 覆盖配置替换、手工 Server 配置切换以及同一配置对象原地修改。
 func (ws *Server) spaceManagerMode() spaceManagerMode {
 	if ws == nil {
 		return spaceManagerModeOff
@@ -178,7 +192,26 @@ func (ws *Server) spaceManagerMode() spaceManagerMode {
 	if cfg == nil {
 		return spaceManagerModeManager
 	}
+	if a := ws.spaceMgr.Load(); a != nil {
+		return a.cachedMode(cfg)
+	}
 	return parseSpaceManagerMode(cfg.SpaceManagerMode)
+}
+
+// cachedMode 返回 cfg 对应的诊断模式，命中模式缓存时不做字符串解析。
+func (a *spaceManagerAdapter) cachedMode(cfg *WSConfig) spaceManagerMode {
+	if cfg == nil {
+		return spaceManagerModeManager
+	}
+	if a == nil {
+		return parseSpaceManagerMode(cfg.SpaceManagerMode)
+	}
+	if snap := a.modeCache.Load(); snap != nil && snap.cfg == cfg && snap.raw == cfg.SpaceManagerMode {
+		return snap.mode
+	}
+	mode := parseSpaceManagerMode(cfg.SpaceManagerMode)
+	a.modeCache.Store(&spaceModeSnapshot{cfg: cfg, raw: cfg.SpaceManagerMode, mode: mode})
+	return mode
 }
 
 // spaceAdapter 返回 Server 实例级适配器；任何模式下 Manager 均为权威，首次使用时懒创建。
@@ -217,8 +250,8 @@ func (s *Space) spaceShadowAdapterLocked() (*spaceManagerAdapter, string) {
 	return adapterForOwner(s.owner), s.name
 }
 
-// spaceShadowAdapterAndName 在锁外解析空间适配器与名称快照。
-func (s *Space) spaceShadowAdapterAndName() (*spaceManagerAdapter, string) {
+// spaceOwnerAndName 在锁外一次性快照空间所属 Server 与名称。
+func (s *Space) spaceOwnerAndName() (*Server, string) {
 	if s == nil {
 		return nil, ""
 	}
@@ -227,6 +260,15 @@ func (s *Space) spaceShadowAdapterAndName() (*spaceManagerAdapter, string) {
 	owner := s.owner
 	name := s.name
 	mu.RUnlock()
+	return owner, name
+}
+
+// spaceShadowAdapterAndName 在锁外解析空间适配器与名称快照。
+func (s *Space) spaceShadowAdapterAndName() (*spaceManagerAdapter, string) {
+	owner, name := s.spaceOwnerAndName()
+	if s == nil {
+		return nil, ""
+	}
 	return adapterForOwner(owner), name
 }
 
@@ -242,24 +284,25 @@ func (s *Space) shadowEnabled() bool {
 	if s == nil {
 		return false
 	}
-	mu := s.spaceLock()
-	mu.RLock()
-	owner := s.owner
-	name := s.name
-	mu.RUnlock()
+	owner, name := s.spaceOwnerAndName()
 	if owner == nil || name == "" || owner.spaceManagerMode() != spaceManagerModeShadow {
 		return false
 	}
+	// owner 非空时适配器始终可解析；保留创建/加载调用以维持首次使用即初始化的语义。
 	return adapterForOwner(owner) != nil
 }
 
 // validateShadow 在锁外执行一次 Manager 不变量校验（仅 shadow 诊断模式累计统计）。
+// 单次读取空间 owner/name 后完成模式判断与适配器解析，避免重复获取空间锁与重复解析模式。
 func (s *Space) validateShadow() {
-	if s == nil || !s.shadowEnabled() {
+	if s == nil {
 		return
 	}
-	a, _ := s.spaceShadowAdapterAndName()
-	if a != nil {
+	owner, name := s.spaceOwnerAndName()
+	if owner == nil || name == "" || owner.spaceManagerMode() != spaceManagerModeShadow {
+		return
+	}
+	if a := adapterForOwner(owner); a != nil {
 		a.validateShadow(nil)
 	}
 }
@@ -897,12 +940,8 @@ func (a *spaceManagerAdapter) snapshotMembersFor(sp *Space, name string, dst []s
 	out := dst[:0]
 	version, ok := a.manager.WalkSpaceMembers(key, func(clientID int64, token uint64) bool {
 		rawID := decodeManagerClientID(clientID)
-		var client *Client
-		if memberClients != nil {
-			if pc, exists := memberClients[rawID]; exists {
-				client = pc
-			}
-		}
+		// nil map 读取返回 nil，与显式判空等价且减少每成员分支。
+		client := memberClients[rawID]
 		out = append(out, spaceMember{
 			id:     rawID,
 			client: client,

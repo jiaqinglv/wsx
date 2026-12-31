@@ -2102,25 +2102,37 @@ func (ws *Server) CheckHeartbeat() error {
 	return nil
 }
 
+// cleanupClosedClientsBatchSize 限制单次 ServerMutex 写锁内清理的条目数，
+// 避免大量关闭客户端一次性占用写锁阻塞注册/心跳事务。
+const cleanupClosedClientsBatchSize = 64
+
 // cleanupClosedClients 清理客户端注册表中已关闭/无效条目，确保 Stop/CheckHeartbeat
 // 成功返回前不会遗留 nil 或 CLOSED 客户端；按扫描时的指针身份执行 CompareAndDelete。
+// 扫描阶段仅持有读锁（不阻塞并发读路径），删除阶段按批持有写锁并在锁内复核 owner。
 func (ws *Server) cleanupClosedClients() {
 	if ws == nil || ws.clients == nil {
 		return
 	}
 	lock := ws.serverLock()
-	lock.Lock()
-	defer lock.Unlock()
 	cleanupTargets := make([]heartbeatTarget, 0)
+	lock.RLock()
 	ws.clients.Range(func(id int64, c *Client) bool {
 		if c == nil || c.getStatus() == CLOSED {
 			cleanupTargets = append(cleanupTargets, heartbeatTarget{id: id, client: c})
 		}
 		return true
 	})
-	for _, target := range cleanupTargets {
-		expected := target.client
-		ws.deleteClientOwnerLocked(target.id, expected)
+	lock.RUnlock()
+	for start := 0; start < len(cleanupTargets); start += cleanupClosedClientsBatchSize {
+		end := start + cleanupClosedClientsBatchSize
+		if end > len(cleanupTargets) {
+			end = len(cleanupTargets)
+		}
+		lock.Lock()
+		for _, target := range cleanupTargets[start:end] {
+			ws.deleteClientOwnerLocked(target.id, target.client)
+		}
+		lock.Unlock()
 	}
 }
 
