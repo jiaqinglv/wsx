@@ -45,7 +45,7 @@ Tier C 归一化口径补充：`每 1k 收件人广播 CPU-ms = hold 阶段 serv
 1. **旧 P1-2 数值目标（10k 广播 p99 ≤20ms、20k ≤100ms）已于 2026-12-29 正式撤销**：该目标设置时未区分 echo/广播、同进程/独立进程，且以 `Intel N100` 4 核同机 loopback 为环境时与 O(N) 逐收件人入队 + O(N) socket 写 syscall 的硬件下界矛盾（10k 次写按 25–38µs/次约 0.25–0.38s CPU 时间；20k 约 0.5–0.76s CPU 时间，4 核墙钟下界即超出 100ms 窗口，另计 driver 竞争）。结论为**目标不合理、不适用**，不再列为“未达成”阻塞项或下一阶段立项目标。历史评审记录保留于 [`p1_2_target_review_2026-12-27.md`](p1_2_target_review_2026-12-27.md)（含 2026-12-29 修订注记）。
 2. **当前验收目标改按 N100 4 核基线设置**（内部验收/观测口径，非对外 SLA）：
    - **Tier A（Server fanout/enqueue，N100 基准）**：10k p99 ≤100ms、20k p99 ≤300ms，且 p50 ≤10ms。依据 N100 实测：pool4 10k 67–70ms、20k 178–215ms；pool16 10k 105ms、20k 279ms。
-   - **Tier B（写完成/排队）**：维持单次写 p50 ≤50µs、p99 ≤5ms、max ≤50ms；排队等待 p99 ≤100ms、max ≤200ms（50k 样本超阈值项继续保留为待优化/待评审）。
+   - **Tier B（写完成/排队）**：维持单次写 p50 ≤50µs、p99 ≤5ms、max ≤50ms；排队等待 p99 ≤100ms、max ≤200ms（50k 容量档按 §2 参考阈值另记、非延迟承诺；≤20k 严格阈值保持不变）。
    - **Tier C（端到端同机记录门槛，N100 基准）**：10k echo p99 ≤80ms / 广播 p99 ≤150ms；20k echo p99 ≤120ms / 广播 p99 ≤300ms。正式对外 SLA 仍须独立 driver 主机/真实网络/目标硬件复测后签核，当前无对外承诺值。
    - **Tier D（50k 容量）**：仅功能/资源/回收硬门禁，无延迟阈值；N100 参考观测值（30m soak echo p99 648.8ms、广播 p99 900.7ms、server bcast 整轮 p99 504.5ms/稳定段约 511–538ms；1h 本地 50k soak 见 [`writer_pool_soak_50k_1h_2026-12-29.md`](writer_pool_soak_50k_1h_2026-12-29.md)）仅用于容量与回归对比。
 3. **功能与回收硬门禁保留并继续生效**：连接/认证 100%、echo/广播完整率 100%、0 错误、`SpaceBroadcastQueueFull/Failed`、`BudgetAnomalies`、`ForceSettledEntries`、`HeartbeatShadowMismatches`、`SpaceManagerShadowMismatches` 为 0、关闭后 `Clients=Spaces=0`、`WriterPoolPendingClients/OverflowWorkers` 收尾 0、goroutine/FD 回落基线。50k soak r3 与 30m soak 在这些硬门禁上通过（r2 的 11 次关闭窗口写错误已在 r3 分类修复后归零）。
@@ -122,7 +122,7 @@ python3 .github/scripts/check_loadtest.py --kind ramp \
 | 慢消费者完整矩阵（0/1/5/10% × workers 1/4/8/16）实测 | **已完成（16/16 PASS）** | 2026-12-29 本地 10k 连接/5s hold 实测全部通过，证据 `testdata/bench/writer-pool-slow-consumer-matrix-2026-12-29/`，明细见 [`writer_pool_slow_consumer_matrix_2026-12-29.md`](writer_pool_slow_consumer_matrix_2026-12-29.md) §5。 |
 | Tier B 50k 写等待/write max（原按 ≤20k 阈值判定超阈值） | **已处置（2026-12-29：50k 按 N100 容量档参考阈值达标，非延迟承诺）** | 50k 为 Tier D 容量证据，无生产延迟承诺；新增 N100 50k 参考阈值（write max≤500ms、wait p99≤500ms、wait max≤1.5s）。pool4 30m：write max 414.3ms、wait p99 436.2ms/max 946.2ms；pool16：write max 153.85ms、wait p99 218.10ms/max 404.72ms；1h r2：write max 225.85ms、wait p99 436.2ms/max 1,349.3ms，均在 1.5s 参考阈值内；原 ≤20k 严格阈值（write max≤50ms、wait p99≤100ms/max≤200ms）不变。 |
 | 5–10% 大消息慢消费者隔离边界 | **已处置（2026-12-29；模板已收紧，边界仍披露）** | 16 组受控实验（`slow_consumer_large_message_eval_2026-12-29.md`）：旧 performance 模板（128MiB/128 drops）5%/10% × pool4/16 × 128KiB/1MiB 8 组饱和（fast echo 26.95–72.38%）；小队列配置（2MiB/1 drop）8/8 组 fast echo/广播 100%、慢连接有界隔离并清理归零。**处置**：`example/config.performance.json`、`config.security.json`、`config.security-scale.json` 已统一收紧为 `max_queued_bytes=2MiB`、`slow_consumer_max_drops=1`；按新模板复跑 1MiB/10%/pool4 实测 fast echo 100%（8995/8995）、广播 100%（9000/9000）、fast p99 1.97s/bcast 1.92s。**边界**：隔离瞬态 fast p99 仍为 1.8–4.7s（512KiB 预算可降至 ~1.7s，但无法容纳单帧 ~1MiB；4MiB 预算升至 8.7s），且单帧体积超过队列预算时需同步提高 `max_queued_bytes`（建议 ≥2× 最大单帧/消息）；延迟 SLO 与独立 driver/目标硬件复核仍待外部环境。 |
-| 溢出/自适应 worker 策略默认值 | **默认不调整** | 16 组矩阵默认配置下未触发溢出/强制关闭且全部通过；有界溢出路径由 2 个压力用例验证；pool16 50k 容量通过但 Tier B wait 超阈值，候选默认仍 `workers=4`、`writer_pool_enabled=false`。 |
+| 溢出/自适应 worker 策略默认值 | **默认不调整** | 16 组矩阵默认配置下未触发溢出/强制关闭且全部通过；有界溢出路径由 2 个压力用例验证；pool16 50k 容量硬门禁通过并按 N100 50k 容量档参考阈值达标（非延迟承诺，≤20k 严格 Tier B 阈值不变），候选默认仍 `workers=4`、`writer_pool_enabled=false`。 |
 | 50k 对外承诺与长稳 | **30m + 1h 本地 loopback 均 PASS；真实生产网络仍未完成** | 2026-12-29 完成 50k/pool4 **30m** 与 **1h** 本地 loopback soak：1h r2（loadtest 内存修复后）结果 echo 100%（90,001,693/90,001,693）、广播 100%（180,000,000/180,000,000）、0 错误、写错误/强关/队列满/清理 0、server RSS 1.100–1.327GiB 稳定、server 收尾 Clients=Spaces=0；driver heap 峰值降至约 1.41GiB/RSS 2.18GiB；证据 `testdata/bench/writer-pool-soak-50k-1h-2026-12-29-r2-*`，详见 [`writer_pool_soak_50k_1h_2026-12-29.md`](writer_pool_soak_50k_1h_2026-12-29.md) §6。**真实生产网络/目标环境、TLS/Nginx 链路、独立 driver 主机与对外延迟承诺仍未完成**；本地 1h loopback 不替代生产网络签核。 |
 | 批处理收益验证（常规 10k/20k 负载下 `CoalescedWakes`/`BatchRequeues` 为 0；P3 50k/soak 有少量 coalesced/requeue 观测） | **已评估（2026-12-29，热点场景基准）** | 新增热点基准验证：异步广播 `SetSpaceBroadcastBatchSize` 在 workers=1 时 batch16/64 吞吐下降约 16–18%、p50 上升约 22–24%，workers=8 仅不稳定波动收益且无分配收益，默认保持 `1`；writer 池 `writer_pool_batch_size` 默认 `32` 相对 batch1 在零写耗时上界可降 wakes/requeues 并提升吞吐，但真实写成本主导时无吞吐收益且 poolwait p99 由 2.88ms 恶化到 10.8–48.7ms，默认保持 `32`、`writer_pool_enabled=false`；`CoalescedWakes` 为调度去重不随 batchSize 变化。证据 `testdata/bench/broadcast-batch-2026-12-29-linux-amd64-go1.27.5-n100.txt`，详见 [`broadcast_batch_validation_2026-12-29.md`](broadcast_batch_validation_2026-12-29.md)。 |
 | 默认化（生产模板启用 writer pool） | **已定案（2026-12-29）** | 代码默认 `writer_pool_enabled=false` 与三个生产模板（performance/security/security-scale）均保持 opt-in 关闭；50k 容量可手动以 `-write-model pool -write-workers 4` 验证/启用（30m soak PASS），但默认启用仍以独立 driver/目标硬件复核与外部签核为前提，不作为当前残余风险。 |
@@ -136,3 +136,28 @@ python3 .github/scripts/check_loadtest.py --kind ramp \
 - [`writer_pool_soak_50k_r3_2026-12-27.md`](writer_pool_soak_50k_r3_2026-12-27.md)
 - [`writer_pool_slow_consumer_matrix_2026-12-29.md`](writer_pool_slow_consumer_matrix_2026-12-29.md)
 - [`../design/observability_monitoring_2026-12-29.md`](../design/observability_monitoring_2026-12-29.md)
+
+## 8. 阈值冻结与变更记录（2026-12-30，PRF-1 口径治理）
+
+本节仅记录既有阈值口径与历史调整，不新增或修改任何 SLO 数值承诺，也不重新编造测量结果；所有数值与状态均引用前文及已归档证据。**冻结原则**：§2 冻结的 Tier A/B/C/D 阈值（含 ≤20k 严格 Tier B 与 50k 容量档参考阈值）作为当前内部验收/回归口径；任何阈值调整必须先留档（记录原因、证据、生效范围、是否影响对外承诺）并经评审，不得以单次样本或静态推断直接放宽；N100 内部口径与对外 SLA 相互独立，独立 driver/真实网络/目标硬件签核前不得对外宣称达标。
+
+| 日期 | 项 | 变更/冻结状态（仅记录，不改数值承诺） | 证据/说明 |
+|---|---|---|---|
+| 2026-12-27 | 旧 P1-2 数值目标（10k 广播 p99≤20ms / 20k≤100ms） | 2026-12-29 正式撤销，不再作为验收目标 | §4 与 [`p1_2_target_review_2026-12-27.md`](p1_2_target_review_2026-12-27.md)；与 N100 4 核 O(N) 写 syscall 下界矛盾。 |
+| 2026-12-29 | Tier A/B/C 内部基线 | **冻结**：10k/20k 阈值按 §2 表格与 §4 执行；≤20k 严格 Tier B 保持不变 | §2/§4；pool4/pool8/pool16 既有实测仅作基线依据，不改为对外 SLA。 |
+| 2026-12-29 | Tier B 50k 容量档参考阈值 | **记录（非生产延迟承诺）**：50k 按 N100 容量档参考阈值 write max≤500ms、wait p99≤500ms、wait max≤1.5s；≤20k 严格阈值不变 | §2（L30）/§6（L123）；pool4 30m、pool16 与 1h r2 证据见对应 soak 文档。 |
+| 2026-12-29 | 50k 参考 wait max 1.2s→1.5s | 沿用既有记录：仅容量回归参考，不改变 ≤20k 严格阈值或对外承诺 | [`writer_pool_soak_50k_1h_2026-12-29.md`](writer_pool_soak_50k_1h_2026-12-29.md) §6（L87-88；1h r2 wait max=1.349s 在 1.5s 参考内）。 |
+| 2026-12-30 | 既有阈值整体 | **冻结**：PRF-1 不修改任何数值；后续调整须按本节流程留档评审 | [`performance_architecture_fix_plan_2026-12-30.md`](performance_architecture_fix_plan_2026-12-30.md) PRF-1；§2/L30/L40/L123/L125 口径已统一。 |
+
+## 9. 未达标/边界项跟踪清单（既有已记录状态，PRF-1 归档）
+
+以下均为既有文档已记录的未闭环/边界项（引用 [`performance_architecture_review_2026-12-30.md`](performance_architecture_review_2026-12-30.md) PF-14 与 [`performance_architecture_fix_plan_2026-12-30.md`](performance_architecture_fix_plan_2026-12-30.md) PRF-1），**未新增测量、未改变冻结阈值/数值承诺，也不得用记录边界替代强制门禁**；后续专项整改/评审需在对应批次更新状态与证据。
+
+| 跟踪项 | 既有状态（已记录） | 处置边界 |
+|---|---|---|
+| Tier B pool4 20k 写等待 p99≈125.8ms 超 ≤20k 目标 100ms | **既有未达标记录**（review:103,157；证据 `writer_pool_workers_ab_2026-12-27.md:92`） | ≤20k 严格阈值不变；保持显式披露，待 PRF-5/专项优化后复测评审。 |
+| Tier A pool16 10k p99≈105ms 超 100ms、20k≈279ms 紧邻 300ms 边界 | **既有未达标/边界记录**（§2；L29/L47；review:157） | pool16 非默认候选；阈值冻结不变，不将边界记录视为达标。 |
+| Tier C pool4/pool16 同机记录门槛部分超界 | **既有记录**（§2；L31；review:157,184） | 同机数据不写成正式 SLA；对外值仍待独立 driver/目标硬件签核。 |
+| 慢消费者隔离瞬态 fast p99 1.8–4.7s（大消息） | **既有边界披露**（§6；L124；review:185；`slow_consumer_large_message_eval_2026-12-29.md`） | 新模板 fast cohort 完整率 100%，但瞬态延迟边界仍需专项优化/评审，不改为延迟承诺。 |
+| 50k 仅本地 loopback 容量证据、无延迟承诺 | **既有边界记录**（§2 Tier D；L32/L123/L126；review:157） | 仅功能/资源/回收硬门禁与容量回归参考；真实生产网络/独立 driver/目标硬件/外部签核未完成，不宣称生产 SLA。 |
+| 独立外部评审、Tier C 独立主机/真实网络/目标硬件复测、生产硬件基线登记 | **既有未完成项**（§6；L119–L121） | 保持未完成状态；签核材料与证据归档由 PRF-6c 独立轨承接，不作为代码批次完成门禁。 |
