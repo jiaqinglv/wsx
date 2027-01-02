@@ -2460,7 +2460,31 @@
     },
     {
       "file": "connect/client.go",
-      "line": 1353,
+      "line": 838,
+      "function": "ClientConnect.writeMessage",
+      "expr": "conn.SetWriteDeadline(time.Now().Add(c.writeTimeoutOrDefault()))",
+      "action": "call",
+      "reason": "unknown receiver type for method SetWriteDeadline while holding locks"
+    },
+    {
+      "file": "connect/client.go",
+      "line": 838,
+      "function": "ClientConnect.writeMessage",
+      "expr": "time.Now().Add(c.writeTimeoutOrDefault())",
+      "action": "call",
+      "reason": "unknown receiver type for method Add while holding locks"
+    },
+    {
+      "file": "connect/client.go",
+      "line": 839,
+      "function": "ClientConnect.writeMessage",
+      "expr": "conn.WriteMessage(messageType, data)",
+      "action": "call",
+      "reason": "unknown receiver type for method WriteMessage while holding locks"
+    },
+    {
+      "file": "connect/client.go",
+      "line": 1359,
       "function": "ClientConnect.beginCloseContext",
       "expr": "now.Add(q.closeDrainTimeout)",
       "action": "call",
@@ -2468,7 +2492,7 @@
     },
     {
       "file": "connect/client.go",
-      "line": 1371,
+      "line": 1377,
       "function": "ClientConnect.beginCloseContext",
       "expr": "q.cond.Broadcast()",
       "action": "call",
@@ -2476,7 +2500,7 @@
     },
     {
       "file": "connect/client.go",
-      "line": 1383,
+      "line": 1389,
       "function": "ClientConnect.beginCloseContext",
       "expr": "ctxWatchStop()",
       "action": "call",
@@ -2484,7 +2508,7 @@
     },
     {
       "file": "connect/client.go",
-      "line": 1384,
+      "line": 1390,
       "function": "ClientConnect.beginCloseContext",
       "expr": "ctxWatchRelease()",
       "action": "call",

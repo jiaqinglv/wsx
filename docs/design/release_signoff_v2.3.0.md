@@ -10,7 +10,7 @@
 - **2027-01-01 架构实现与默认化（用户授权）**：PF-01/02/03/04/05/07/08/09/10/11/12 本轮子项，包括 PF-02 完整 Option C（独立 `heartbeatCompatMu` / compat 不可变 COW 快照 / `heartbeatPublished` 成对发布）、PF-03/11 connect opt-in 模式（`single_writer`/`WritePool`/`TimerScheduler`/RCU 16 分片客户端集合/有界 outbox、`AuthGateMode`/`WriteBatchMode=single_frame`/`CloseOwnerIndexMode=owner_token`/`ReconnectSupervisorMode=supervisor`）、根包 `write_engine.go` P2、Round6 A1–A7 架构收敛、PRF-6c 模板 §4.6；默认化：`heartbeat_scan_mode=index`、`shared_payload_single_charge=true`、`server_clients_shards=16`/`ws.NewMap` 16 分片、`on_connect_combined_quota=true`、`client_error_report_mode=sync`（均保留显式回退）。
 - **消息路由 API**：`BinaryRouter.Handle`（`Use` 同语义别名）、`BinaryRouter.Merge`、`TextRouter`、`MessageRouter`（二进制按消息类型、文本按 `EventMessage.event_name` 路由，不引入 URL path 消息路由）。
 - **Kratos 设计规范对齐**：根包 `Server.StartHandlerOnly`（不绑定监听的 handler-only 生命周期；`Addr()` 为空、`Endpoint()` 返回状态错误）；`isTLSConfigured` 纳入自定义 TLS；`adapters/kratos` `MountedServer`/`StandaloneServer` 与 `Handler` 明确 WS 升级意图 Hijacker 预检查；`example/kratos-separate` 改为 `kratos.App` + `StandaloneServer`；新增 `example/kratos-http` 混合挂载示例；示例配置同步当前默认。
-- **P0/P4 本地证据与治理工具**：P0 状态机/差分/故障注入/线格式测试矩阵与 `connect/p0_*_test.go`；P0 基线/门禁脚本、10 轮短 hold/full-window 本地摘要与慢矩阵 pool/perconn 16/16；P4 候选清单/外部证据/灰度证据模板与只读校验器、旧开关回退演练、P4 本轮测试/非测试文档拆分；lockgraph 刷新为 **119 节点 / 103 边 / 200 未解析**（重构 `Server.start` 后重新生成）。
+- **P0/P4 本地证据与治理工具**：P0 状态机/差分/故障注入/线格式测试矩阵与 `connect/p0_*_test.go`；P0 基线/门禁脚本、10 轮短 hold/full-window 本地摘要与慢矩阵 pool/perconn 16/16；P4 候选清单/外部证据/灰度证据模板与只读校验器、旧开关回退演练、P4 本轮测试/非测试文档拆分；lockgraph 刷新为 **119 节点 / 103 边 / 203 未解析**（重构 `Server.start` 后重新生成）。
 - **文档/示例**：`docs/kratos_integration.md`、`docs/design/kratos_conformance_2027-01-01.md`、`README.md`、`docs/README.md`、`example/README.md` 等同步；修复旧文档/索引表述。
 
 ## 2. 默认值与兼容边界
@@ -34,6 +34,17 @@
 - **本地验证边界**：仓库内本地 loopback、单机短 hold/full-window 摘要、本地示例联调不能替代外部环境验证/签核；P0/P4 本地证据仅用于测试级/治理记录，不解除上述阻断。
 - **测试矩阵剩余缺口**：矩阵 §6 的无界/任意 goroutine 调度模型检查、全部 payload×偏移/TLS record 长度/超时重试组合、真实 pcap/真实网络丢包乱序重传矩阵等仍为测试类待办（见 `docs/performance/design_reviews/p4_round_test_tasks_2027-01-01.md`）。
 - **远端 Release Gate**：标签推送后在 GitHub Actions 运行（`lockgraph`/`coverage`/`leak`/`vulncheck`/`release-gate`）；若远端结果与本地不同，以远端结果为准。
+
+## 3.1 发布门禁首轮失败与修复（2027-01-02）
+
+首轮标签 Release Gate 失败（`release-gate` job 的 `Full ws_faultinject race regression`；同时 CI `bench-smoke-pr` 失败）：
+
+- `bench-smoke-pr`：`BenchmarkClientConnectSendData` allocs/op 由基线 4 回退到 5；根因为 legacy 同步写路径经 `lockWritePath` 返回释放闭包引入额外分配。已恢复 legacy 路径直接 `sendMutex` 加锁/defer 解锁，仅 unified writer opt-in 使用 `beginEngineWrite`，并将 `getConn` 快照移到写归属之前以消除锁图静态环；本地 5/5 次基准 4 allocs/op。lockgraph 基线随 `connect/client.go` 写路径调整刷新为 119 节点 / 103 边 / 203 未解析（中间 200/104 为修复过程记录）。
+- `release-gate` faultinject：`TestP0ServerStopFaultRealServerMultiClientFDAndGoroutines` 捕获跨用例 async `stopNotifier` worker 泄漏；泄漏源为 `TestStopNotifyAsyncResourcePanicAndCallbackErrorJoin` 只关闭客户端未 Stop Server，以及 `TestSpaceManagerAsyncBroadcastAndClose` 在 Stop 未完成时未排空 notifier。已增加测试清理（`newStopNotifyAsyncServer` cleanup + 显式 `shutdownStopNotifier`）；本地按 CI shuffle seed `1798857265200419236` 与 3 次随机 shuffle 的 root faultinject race 均通过。
+
+此外，P0 扩展测试使 connect 包 `-count=3` 压力耗时超过原 15m：CI `test-race`（5m→15m，job 35m）、race stress（10m→15m）、`faultinject-stress`（15m→25m，job 45m）与 Release Gate（full race 10m→15m、stress 15m→25m，job 60m）已调整超时，仅匹配现有测试规模，不降低断言。
+
+修复提交仍是 v2.3.0（标签在修复后重新指向发布提交）；远端 Release Gate 以修复后的标签运行结果为准。
 
 ## 4. 本地门禁执行记录（2027-01-02）
 

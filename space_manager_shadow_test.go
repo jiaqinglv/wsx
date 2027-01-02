@@ -615,6 +615,8 @@ func TestSpaceManagerAsyncBroadcastAndClose(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		_ = srv.Stop(ctx)
+		// Stop 若因客户端错误未能完成，不会自动 shutdown async notifier；测试隔离需显式排空 worker，避免跨用例 goroutine 泄漏。
+		srv.shutdownStopNotifier(time.Now().Add(5 * time.Second))
 	})
 	adapter := shadowServerAdapter(t, srv)
 	if st := srv.Stats(); st.SpaceManagerMode != "manager" {

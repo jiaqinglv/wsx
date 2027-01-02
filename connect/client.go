@@ -820,12 +820,18 @@ func (c *ClientConnect) writeMessage(messageType int, data []byte) error {
 	if c == nil || c.sendMutex == nil {
 		return errors.New("client is nil")
 	}
-	unlock := c.lockWritePath()
-	defer unlock()
-
+	// 先在 rwMutex 下取得连接快照，再进入写归属（sendMutex/engineWrite）；
+	// 避免 sendMutex -> rwMutex 的静态锁序边（与 Start 路径的 rwMutex -> sendMutex 形成静态环）。
 	conn, status := c.getConn()
 	if conn == nil || c.isClosedStatus(status) {
 		return errConnectionClosed
+	}
+	if c.unifiedWriterEnabled() {
+		unlock := c.beginEngineWrite()
+		defer unlock()
+	} else {
+		c.sendMutex.Lock()
+		defer c.sendMutex.Unlock()
 	}
 	// 每次写前刷新绝对截止时间，无需在成功后清空：下一次写会再次覆盖，
 	// 控制帧 WriteControl 使用独立 deadline，避免每帧额外一次 SetWriteDeadline。

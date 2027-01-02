@@ -17,7 +17,7 @@ jobs:
   release-gate:
     needs: [lockgraph, coverage, leak, vulncheck]
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     env:
       WS_PPROF_DIR: artifacts/pprof/release-gate
     steps:
@@ -62,7 +62,7 @@ jobs:
           fi
 
       - name: Full race compatibility regression
-        run: go test -race -count=1 -timeout=10m -shuffle=on ./...
+        run: go test -race -count=1 -timeout=15m -shuffle=on ./...
 
       - name: Full ws_faultinject race regression
         run: |
@@ -100,7 +100,7 @@ jobs:
         run: |
           set -euo pipefail
           echo "==> ws_faultinject race stress: count=3 shuffle=on (root, connect, internal/pkg/pool)"
-          go test -tags ws_faultinject -race -count=3 -timeout=15m -shuffle=on . ./connect ./internal/pkg/pool
+          go test -tags ws_faultinject -race -count=3 -timeout=25m -shuffle=on . ./connect ./internal/pkg/pool
 
       - name: Upload failure pprof
         if: failure()

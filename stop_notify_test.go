@@ -26,6 +26,10 @@ func newStopNotifyAsyncServer(t *testing.T, mutate func(*WSConfig)) *Server {
 	}
 	srv.config = cfg
 	srv.cfg = nil
+	t.Cleanup(func() {
+		// 测试可能只关闭客户端而未 Stop Server；显式排空 async notifier worker，避免跨用例泄漏。
+		srv.shutdownStopNotifier(time.Now().Add(5 * time.Second))
+	})
 	return srv
 }
 
