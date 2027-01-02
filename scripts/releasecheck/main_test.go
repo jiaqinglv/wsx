@@ -370,9 +370,14 @@ func TestCheckModuleFilesDiff(t *testing.T) {
 	}{
 		{"", ""},
 		{"diff --git a/go.mod b/go.mod\nindex 1..2\n--- a/go.mod\n+++ b/go.mod\n@@ -1 +1 @@\n go 1.24\n+toolchain go1.27.5\n", ""},
-		{"diff --git a/go.sum b/go.sum\n+x\n", "go.sum modified"},
-		{"diff --git a/go.mod b/go.mod\n+require example.com/x v1.0.0\n", "non-version change"},
-		{"diff --git a/go.mod b/go.mod\n+something\n", "non-version change"},
+		{"diff --git a/go.mod b/go.mod\n+\tgithub.com/gin-gonic/gin v1.9.1\n-\tgithub.com/gin-gonic/gin v1.8.1\n+\tgithub.com/bytedance/sonic v1.9.1 // indirect\n", ""},
+		{"diff --git a/go.sum b/go.sum\n+github.com/gin-gonic/gin v1.9.1 h1:4idEAncQnU5cB7BeOkPtxjfCSye0AAm1R0RVIqJ+Jmg=\n-github.com/gin-gonic/gin v1.8.1/go.mod h1:ji8BvRH1azfM+SYow9zQ6SZMvR8qOMZHmsCuWR9tTTk=\n", ""},
+		{"diff --git a/go.sum b/go.sum\n+x\n", "go.sum has unsupported change"},
+		{"diff --git a/go.mod b/go.mod\n+require example.com/x v1.0.0\n", "go.mod has unsupported change"},
+		{"diff --git a/go.mod b/go.mod\n+something\n", "go.mod has unsupported change"},
+		{"diff --git a/go.mod b/go.mod\n+replace example.com/x => ./local\n", "go.mod has unsupported change"},
+		{"diff --git a/go.mod b/go.mod\n+module example.com/y\n", "go.mod has unsupported change"},
+		{"diff --git a/go.work b/go.work\n+use ./x\n", "only go.mod/go.sum dependency updates are allowed"},
 	}
 	for _, tc := range diffCases {
 		stubRunCmd(t, func(root, name string, args ...string) (string, error) {

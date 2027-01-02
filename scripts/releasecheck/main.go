@@ -13,8 +13,9 @@
 //	go run scripts/releasecheck/main.go -base <git-commit>
 //
 // 检查项：README/CHANGELOG/v2 文档基线一致性与相对链接可解析、B23 状态标记、
-// gofmt、go mod verify、go.mod/go.sum 未被修改（仅允许 go/toolchain 版本声明变更，
-// 覆盖工作区/暂存区/与 -base 的提交范围）、
+// gofmt、go mod verify、go.mod/go.sum 变更受控（允许 go/toolchain 版本声明、
+// require 依赖版本行与 go.sum 校验和行更新，拒绝 module 路径、replace/exclude/retract
+// 等结构性变更，覆盖工作区/暂存区/与 -base 的提交范围）、
 // go vet、关键契约测试（go test -json 断言每个前缀至少一个 PASS，含 internal/apierror
 // 同名契约用例）、以及工作区/提交范围 git diff --check。lockgraph 语义检查由 CI 的独立步骤执行（本脚本仅校验基线 JSON 可解析）。
 package main
@@ -40,6 +41,11 @@ var goOfflineEnv = []string{
 	"GOFLAGS=-mod=readonly",
 	"GIT_PAGER=cat",
 }
+
+var (
+	goModDependencyLineRe = regexp.MustCompile(`^\S+ v\S+(?: // indirect)?$`)
+	goSumChecksumLineRe   = regexp.MustCompile(`^\S+ v\S+ h1:[A-Za-z0-9+/=]+$`)
+)
 
 // zeroSHA 是 GitHub Actions 在新建分支/标签等场景下 before 字段可能出现的全零 SHA。
 const zeroSHA = "0000000000000000000000000000000000000000"
@@ -554,8 +560,9 @@ func checkGoMod(root, base string) error {
 	return nil
 }
 
-// checkModuleFilesDiff 校验 go.mod/go.sum 变更范围：允许 go/toolchain 版本声明行变更，
-// 拒绝 go.sum 变更或其他 go.mod 依赖/内容变更。
+// checkModuleFilesDiff 校验 go.mod/go.sum 变更范围：允许 go/toolchain 版本声明行、
+// require 依赖版本行（module version [// indirect]）及 go.sum 校验和行更新，
+// 拒绝 module 路径、replace/exclude/retract 或其他 go.mod/go.sum 内容变更。
 func checkModuleFilesDiff(root string, gitArgs ...string) error {
 	args := append([]string{}, gitArgs[1:]...)
 	args = append(args, "--", "go.mod", "go.sum")
@@ -585,14 +592,20 @@ func checkModuleFilesDiff(root string, gitArgs ...string) error {
 		if !strings.HasPrefix(line, "+") && !strings.HasPrefix(line, "-") {
 			continue
 		}
-		if file != "b/go.mod" {
-			return fmt.Errorf("%s modified (only go.mod go/toolchain version declaration may change)", strings.TrimPrefix(file, "b/"))
+		if file != "b/go.mod" && file != "b/go.sum" {
+			return fmt.Errorf("%s modified (only go.mod/go.sum dependency updates are allowed)", strings.TrimPrefix(file, "b/"))
 		}
 		content := strings.TrimSpace(line[1:])
-		if strings.HasPrefix(content, "go ") || strings.HasPrefix(content, "toolchain ") {
-			continue
+		if file == "b/go.mod" {
+			if strings.HasPrefix(content, "go ") || strings.HasPrefix(content, "toolchain ") ||
+				goModDependencyLineRe.MatchString(content) {
+				continue
+			}
+			return fmt.Errorf("go.mod has unsupported change: %q", content)
 		}
-		return fmt.Errorf("go.mod has non-version change: %q", content)
+		if !goSumChecksumLineRe.MatchString(content) {
+			return fmt.Errorf("go.sum has unsupported change: %q", content)
+		}
 	}
 	return nil
 }

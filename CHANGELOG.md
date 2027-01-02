@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+- **2027-01-02 依赖安全升级**：`github.com/gin-gonic/gin` 由 `v1.8.1` 升级至 `v1.9.1`（修复 GO-2023-1737 / CVE-2023-29401 `Context.FileAttachment` 文件名未净化导致的头注入），同步更新 `go.mod`/`go.sum` 间接依赖；`scripts/releasecheck` 的模块文件门禁调整为允许受控依赖版本/校验和更新（go/toolchain 声明、require 依赖版本行、go.sum `h1:` 校验和行），仍拒绝 module 路径、replace/exclude/retract 等结构性变更；`govulncheck` 0 漏洞，全量测试与 lint 通过。
+
 ## [v2.3.0] - 2027-01-02
 
 ### Changed
