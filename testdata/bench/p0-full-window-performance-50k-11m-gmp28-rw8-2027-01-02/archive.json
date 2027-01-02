@@ -1,0 +1,96 @@
+{
+  "archive_version": 1,
+  "created_at": "2027-01-02T10:16:22Z",
+  "disclaimer": "local loopback summary only, not external sign-off",
+  "disclaimers": [
+    "local loopback summary only, not external sign-off",
+    "sanitized copy of local run artifacts; measurements are not altered",
+    "not external review, certification, or sign-off evidence"
+  ],
+  "files": [
+    {
+      "path": "driver.json",
+      "sanitization": "sanitized-json",
+      "sha256": "d6d57c14bfda28c20370c90c642f1841f0b6a9ec2004ca64523ee15592c46e8e",
+      "size": 1851
+    },
+    {
+      "path": "driver.rc",
+      "sanitization": "sanitized-text",
+      "sha256": "7e1cd69fab85528649b3c67810caed1f9db026f90623c7d226ea1477c93b6a46",
+      "size": 5
+    },
+    {
+      "path": "driver.stderr.log",
+      "sanitization": "sanitized-text",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0
+    },
+    {
+      "path": "driver.txt",
+      "sanitization": "sanitized-text",
+      "sha256": "518b4b107367cf5cc51b389ba6fcad55659d083f984f67f410c8c840b2e7a28e",
+      "size": 1597
+    },
+    {
+      "path": "hardware.json",
+      "sanitization": "sanitized-json",
+      "sha256": "41512b42a46b93204717004379a468243b1134d53e7da8cd3fc243e17321b7b6",
+      "size": 609
+    },
+    {
+      "path": "hardware.txt",
+      "sanitization": "sanitized-text",
+      "sha256": "439951d2029ba31b0ee4de4a7d1570e66f033b67a7cc486136aa89da61548001",
+      "size": 483
+    },
+    {
+      "path": "metrics.csv",
+      "sanitization": "sanitized-text",
+      "sha256": "7374cd9b66bc9fcadb3b8c590ad1142591cb8b8fb5c5ddd57a53f205f20f9c3b",
+      "size": 410
+    },
+    {
+      "path": "report.md",
+      "sanitization": "sanitized-text",
+      "sha256": "f4960e2d24d380f88e5b40eca51903f658685dd74364043e9d019e5a7cc01d94",
+      "size": 588
+    },
+    {
+      "path": "server.json",
+      "sanitization": "sanitized-json",
+      "sha256": "41c103771532a2b33b767bac8037c467b549f1fa36a0d48236673401dfc6d623",
+      "size": 1446271
+    },
+    {
+      "path": "server.stderr.log",
+      "sanitization": "sanitized-text",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0
+    },
+    {
+      "path": "server.txt",
+      "sanitization": "sanitized-text",
+      "sha256": "bcdc7d1c6e3b86b4e7091ac415828d4db0ccb637360f1cb4f82f342fe8c12941",
+      "size": 353700
+    },
+    {
+      "path": "summary.json",
+      "sanitization": "sanitized-json",
+      "sha256": "4e9e64ec1569a250d8235a501e08ee9453199cbf6afa7ce7aaaf2f4a79bc6e52",
+      "size": 6478
+    }
+  ],
+  "include_raw": true,
+  "kind": "gate",
+  "manifest": "manifest.sha256",
+  "sanitization": {
+    "home_dir": "<HOME_DIR>",
+    "hostname": "<HOST>",
+    "measurements_altered": false,
+    "repo_root": "<REPO_ROOT>",
+    "source_dir": "<SOURCE_DIR>",
+    "tmp_paths": "<TMP_PATH>/..."
+  },
+  "source_label": "p0-full-window-performance-50k-11m-gmp28-rw8-2027-01-02"
+}

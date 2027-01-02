@@ -1,0 +1,22 @@
+{
+  "generated_at": "2027-01-02T10:00:29Z",
+  "platform": "Linux-6.6.98-38.oc9.x86_64-x86_64-with-glibc2.38",
+  "system": "Linux",
+  "machine": "x86_64",
+  "cpu_model": "Intel(R) Xeon(R) CPU E5-2683 v3 @ 2.00GHz",
+  "cpu_count": 56,
+  "kernel_release": "6.6.98-38.oc9.x86_64",
+  "kernel_version": "#1 SMP PREEMPT_DYNAMIC Tue Aug  5 00:24:57 CST 2025",
+  "mem_total_kb": 65255636,
+  "go_version": "go1.27.5",
+  "runner": {
+    "github_actions": "",
+    "runner_os": "",
+    "runner_arch": "",
+    "runner_environment": "",
+    "runner_name": "",
+    "image_os": "",
+    "image_version": "",
+    "ci": ""
+  }
+}
