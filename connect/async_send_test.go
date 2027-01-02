@@ -119,6 +119,7 @@ type asyncWriteGateConn struct {
 	proceed     chan struct{}
 	closed      chan struct{}
 	closeOnce   sync.Once
+	closeErr    error
 	proceedOnce sync.Once
 
 	deadlineMu sync.Mutex
@@ -161,8 +162,11 @@ func (c *asyncWriteGateConn) releaseAll() {
 }
 
 func (c *asyncWriteGateConn) Close() error {
-	c.closeOnce.Do(func() { close(c.closed) })
-	return c.Conn.Close()
+	c.closeOnce.Do(func() {
+		close(c.closed)
+		c.closeErr = c.Conn.Close()
+	})
+	return c.closeErr
 }
 
 func (c *asyncWriteGateConn) SetWriteDeadline(t time.Time) error {
