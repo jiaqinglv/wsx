@@ -52,7 +52,8 @@
 
 - **v2.3.0 发布门禁修复**：`ClientConnect.SendData`/`writeMessage` legacy 同步写路径恢复直接的 `sendMutex` 加锁 + `defer Unlock`，避免 `lockWritePath` 返回闭包导致的 `BenchmarkClientConnectSendData` allocs/op 由 4 回退到 5（仅 unified writer opt-in 路径使用 `beginEngineWrite`，并将 `getConn` 快照移到写归属之前以消除 `sendMutex -> rwMutex` 静态环；本地 5/5 次基准恢复 4 allocs/op）。
 - **异步 Stop notifier 测试隔离修复**：`TestStopNotifyAsyncResourcePanicAndCallbackErrorJoin` 只关闭客户端未 Stop Server 导致 async `stopNotifier` worker 泄漏；`newStopNotifyAsyncServer` 增加 `t.Cleanup` 显式 `shutdownStopNotifier`，并修复 `TestSpaceManagerAsyncBroadcastAndClose` 在 Stop 未完成时未排空 notifier 的清理，消除 faultinject 随机 shuffle 下的跨用例 goroutine 泄漏（Release Gate 首轮 failure 的根因）。
-- **CI/Release Gate 超时调整（匹配 P0 扩展测试规模）**：CI `test-race` 的 `go test -race ./...` 5m→15m（job 35m）、race stress 10m→15m；`faultinject-stress` command 15m→25m（job 30m→45m）；Release Gate `release-gate` full race 10m→15m、faultinject stress 15m→25m（job 45m→60m）。仅提高超时以容纳既有扩展测试，不降低断言/覆盖率/lockgraph/Hijacker 等门禁。
+- **CI/Release Gate 超时调整（匹配 P0 扩展测试规模）**：CI `test-race` 的 `go test -race ./...` 5m→15m（job 35m）、race stress 10m→15m；`faultinject-stress` command 15m→25m（job 30m→45m）；Release Gate `release-gate` full race 10m→15m、faultinject stress 15m→25m（job 45m→60m）。仅提高超时并让全量 race/关键包 stress 以 `-p 1` 串行包执行以减少资源竞争导致的时序假失败，不降低断言/覆盖率/lockgraph/Hijacker 等门禁。
+- **writer_pool owned 预算测试时序修复**：`TestP2WritePathLegacyPoolEquivalence/pool/success_owned_budget_lease` 在 race stress 下 `released` 回调先于预算归零即断言，偶发 `budget leak local=10 global=0`；改为在 2s 内等待 local/global 预算收敛后再断言，仍保留泄漏失败判定。
 
 ## [v2.2.1] - 2026-12-30
 

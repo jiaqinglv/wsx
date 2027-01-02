@@ -121,14 +121,14 @@ jobs:
           cache: true
 
       - name: Test with race detector
-        run: go test -race -count=1 -timeout=15m -shuffle=on ./...
+        run: go test -race -count=1 -timeout=15m -shuffle=on -p 1 ./...
 
       # 关键并发包多轮 race/stress：Go test 会在输出中打印 -test.shuffle seed，失败时可直接复现。
       - name: Race stress - critical concurrent packages
         run: |
           set -euo pipefail
           echo "==> race stress: count=3 shuffle=on (root, connect, internal/pkg/pool)"
-          go test -race -count=3 -timeout=15m -shuffle=on . ./connect ./internal/pkg/pool
+          go test -race -count=3 -timeout=15m -shuffle=on -p 1 . ./connect ./internal/pkg/pool
 
       - name: Upload failure pprof
         if: failure()
@@ -570,7 +570,7 @@ jobs:
             exit 1
           fi
           echo "==> ws_faultinject race stress: count=3 shuffle=on (root, connect, internal/pkg/pool)"
-          go test -tags ws_faultinject -race -count=3 -timeout=25m -shuffle=on . ./connect ./internal/pkg/pool
+          go test -tags ws_faultinject -race -count=3 -timeout=25m -shuffle=on -p 1 . ./connect ./internal/pkg/pool
 
       - name: Upload failure pprof
         if: failure()

@@ -271,6 +271,9 @@ func TestP2WritePathLegacyPoolEquivalence(t *testing.T) {
 			if calls.Load() != 1 {
 				t.Fatalf("release calls = %d, want 1", calls.Load())
 			}
+			waitForCondition(t, 2*time.Second, func() bool {
+				return c.localBudget.Used() == 0 && srv.GlobalQueuedBytes() == 0
+			}, "owned budget did not settle after lease release")
 			if c.localBudget.Used() != 0 || srv.GlobalQueuedBytes() != 0 {
 				t.Fatalf("budget leak local=%d global=%d", c.localBudget.Used(), srv.GlobalQueuedBytes())
 			}

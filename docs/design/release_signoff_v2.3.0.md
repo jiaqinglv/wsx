@@ -42,7 +42,7 @@
 - `bench-smoke-pr`：`BenchmarkClientConnectSendData` allocs/op 由基线 4 回退到 5；根因为 legacy 同步写路径经 `lockWritePath` 返回释放闭包引入额外分配。已恢复 legacy 路径直接 `sendMutex` 加锁/defer 解锁，仅 unified writer opt-in 使用 `beginEngineWrite`，并将 `getConn` 快照移到写归属之前以消除锁图静态环；本地 5/5 次基准 4 allocs/op。lockgraph 基线随 `connect/client.go` 写路径调整刷新为 119 节点 / 103 边 / 203 未解析（中间 200/104 为修复过程记录）。
 - `release-gate` faultinject：`TestP0ServerStopFaultRealServerMultiClientFDAndGoroutines` 捕获跨用例 async `stopNotifier` worker 泄漏；泄漏源为 `TestStopNotifyAsyncResourcePanicAndCallbackErrorJoin` 只关闭客户端未 Stop Server，以及 `TestSpaceManagerAsyncBroadcastAndClose` 在 Stop 未完成时未排空 notifier。已增加测试清理（`newStopNotifyAsyncServer` cleanup + 显式 `shutdownStopNotifier`）；本地按 CI shuffle seed `1798857265200419236` 与 3 次随机 shuffle 的 root faultinject race 均通过。
 
-此外，P0 扩展测试使 connect 包 `-count=3` 压力耗时超过原 15m：CI `test-race`（5m→15m，job 35m）、race stress（10m→15m）、`faultinject-stress`（15m→25m，job 45m）与 Release Gate（full race 10m→15m、stress 15m→25m，job 60m）已调整超时，仅匹配现有测试规模，不降低断言。
+此外，`TestP2WritePathLegacyPoolEquivalence/pool/success_owned_budget_lease` 在 race stress 下因 `released` 回调先于预算归零即断言而偶发失败，已改为有界等待预算收敛（仍保留泄漏断言）。P0 扩展测试使 connect 包 `-count=3` 压力耗时超过原 15m：CI `test-race`（5m→15m，job 35m）、race stress（10m→15m）、`faultinject-stress`（15m→25m，job 45m）与 Release Gate（full race 10m→15m、stress 15m→25m，job 60m）已调整超时，并让全量 race/关键包 stress 使用 `-p 1` 串行包执行以降低资源竞争导致的时序假失败，不降低断言。
 
 修复提交仍是 v2.3.0（标签在修复后重新指向发布提交）；远端 Release Gate 以修复后的标签运行结果为准。
 
