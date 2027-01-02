@@ -46,6 +46,14 @@
 
 修复提交仍是 v2.3.0（标签在修复后重新指向发布提交）；远端 Release Gate 以修复后的标签运行结果为准。
 
+### 3.2 发布门禁二轮失败与修复（2027-01-02）
+
+三轮标签 Release Gate/CI 仍发现两处测试时序问题（非生产代码缺陷），修复后标签再次指向修复提交：
+
+- **Release Gate `Full ws_faultinject race regression`**：`TestP0ServerStopFaultRealServerMultiClientFDAndGoroutines` 的 `goleak` 失败，泄漏 goroutine 为关闭 worker 阻塞在 `Client.waitCloseDone`；定位到 `TestCov100RemainingRootEdges` 的 `closeClients` 取消分支中 `prog2`（client id 308）状态已置 `CLOSEING` 且 `closeDone` 未关闭，ctx 取消使 `closeClients` 提前返回后 worker 仍等待至超时。修复为由测试关闭 `prog2.closeDone` 并显式等待 `srvCancel.closeTracker.wait` 收敛；按失败日志 shuffle seed `1798865781802948034` 本地复现由失败转为通过（`go test -tags ws_faultinject -race -count=1 -shuffle=1798865781802948034 .`）。
+- **CI `faultinject-stress`**：`TestShardedPoolRoutingAndTaskMethods` 断言 `IsTaskContext(escapedCtx)` 为 false 偶发失败；回调在返回前发送结果，主协程可能在 `guard.run` 的 `defer active.Store(false)` 执行前断言。修复为先等待该分片任务槽位归还（`waitState` 至 `Active()==0`）再断言；`go test -tags ws_faultinject -race -count=20 -run '^TestShardedPoolRoutingAndTaskMethods$' ./internal/pkg/pool` 通过。
+- **Nightly 时间门禁与 Bench baseline（基础设施/跨 CPU 噪声，未改生产代码）**：同轮 Nightly `BenchmarkClientConnectSendData` sec/op 较固定基线 +33.18%（allocs/op 仍为 4）；本地对比 HEAD 与 `v2.2.1` 同机 `N100` 多次采样为约 5.2µs 对 5.5µs（HEAD 更快），判定为跨 runner CPU/调度噪声或基线陈旧；`Bench baseline` job 失败为推送 `ci-bench-baseline` 非快进（该分支指向旧历史），属工作流基础设施问题，未在本次发布中改动门禁阈值或伪造基线。
+
 ## 4. 本地门禁执行记录（2027-01-02）
 
 以下为发布前在本机执行的本地门禁（工作树/提交 `v2.3.0` 前检查）：

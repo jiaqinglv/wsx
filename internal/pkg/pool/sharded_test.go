@@ -186,6 +186,10 @@ func TestShardedPoolRoutingAndTaskMethods(t *testing.T) {
 	if err := waitErrChan(t, guardedDone, time.Second, "SubmitGuarded result"); err != nil {
 		t.Fatalf("SubmitGuarded guarded checks err = %v", err)
 	}
+	// 回调在返回前发送结果，令牌在任务真正退出时清除；先等待任务槽位归还再断言逃逸 ctx 失效。
+	waitState(t, spNil.shards[0], time.Second, "SubmitGuarded task finished", func() bool {
+		return spNil.shards[0].Active() == 0
+	})
 	if spNil.IsTaskContext(escapedCtx) {
 		t.Fatal("escaped guarded ctx should not be task context after task ends")
 	}

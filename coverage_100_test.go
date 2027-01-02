@@ -1506,6 +1506,14 @@ func TestCov100RemainingRootEdges(t *testing.T) {
 	if err := <-doneC; !errors.Is(err, context.Canceled) {
 		t.Fatalf("closeClients cancel err = %v", err)
 	}
+	// ctx 取消使 closeClients 提前返回，但已启动的关闭 worker 仍在等待 prog2.closeDone；
+	// 释放并显式等待 worker 退出，避免 goroutine 泄漏污染后续测试的 goleak 校验。
+	close(prog2.closeDone)
+	waitCtx, waitCancel := context.WithTimeout(context.Background(), time.Second)
+	defer waitCancel()
+	if err := srvCancel.closeTracker.wait(waitCtx); err != nil {
+		t.Fatalf("closeClients canceled worker did not converge: %v", err)
+	}
 
 	// releaseTask nil ctx with task, Deadline past/Err nil, active ctx select success.
 	pNil, err := poolForTest()
