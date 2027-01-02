@@ -21,14 +21,14 @@ func TestRegistryReservationErrorAndCompatRelease(t *testing.T) {
 
 	// 无 registry 兼容路径：release 递减 pendingConns 投影。
 	manual := covManualServer()
-	manual.pendingConns = 1
+	manual.legacyPendingConns = 1
 	manual.releaseConnReservation()
-	if manual.pendingConns != 0 {
-		t.Fatalf("manual pendingConns = %d, want 0", manual.pendingConns)
+	if manual.legacyPendingConns != 0 {
+		t.Fatalf("manual pendingConns = %d, want 0", manual.legacyPendingConns)
 	}
 	manual.releaseConnReservation()
-	if manual.pendingConns != 0 {
-		t.Fatalf("manual pendingConns underflow = %d", manual.pendingConns)
+	if manual.legacyPendingConns != 0 {
+		t.Fatalf("manual pendingConns underflow = %d", manual.legacyPendingConns)
 	}
 }
 
@@ -122,8 +122,8 @@ func TestRegistryTokenExhaustedRebuildAndSync(t *testing.T) {
 	if !srv.heartbeatHealthCheck() {
 		t.Fatal("heartbeat health check after token rebuild failed")
 	}
-	if srv.registryEpoch.Load() != srv.registry.Epoch() || srv.registrationTokenSeq.Load() != srv.registry.TokenSequence() {
-		t.Fatalf("projection mismatch epoch=%d/%d seq=%d/%d", srv.registryEpoch.Load(), srv.registry.Epoch(), srv.registrationTokenSeq.Load(), srv.registry.TokenSequence())
+	if srv.registry.TokenSequence() == 0 || srv.registry.Epoch() == 0 {
+		t.Fatalf("registry owner state missing epoch=%d seq=%d", srv.registry.Epoch(), srv.registry.TokenSequence())
 	}
 	// 手动重建入口与兼容 helper。
 	nowInfo := srv.heartbeatNow()

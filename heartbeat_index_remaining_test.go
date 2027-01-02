@@ -102,14 +102,14 @@ func TestHeartbeatRemainingBranches(t *testing.T) {
 	setHBStatus(closing, CLOSEING)
 	reSrv.clients.Insert(closing.ID, closing)
 	reCfg := deriveHeartbeatConfig(newHBTestConfig("index", 4, 1000, 5, 5))
-	reSrv.heartbeatIndexMu.Lock()
-	err := reSrv.rebuildHeartbeatIndexLocked(reCfg, nowInfo, false)
-	reSrv.heartbeatIndexMu.Unlock()
+	idxRe, compatRe, err := reSrv.buildHeartbeatIndex(reCfg, nowInfo, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(reSrv.heartbeatCompat) != 2 {
-		t.Fatalf("rebuild compat count = %d", len(reSrv.heartbeatCompat))
+	setHeartbeatPublishedForTest(reSrv, idxRe, compatRe)
+	compatCount := len(reSrv.heartbeatPublished.Load().compat)
+	if compatCount != 2 {
+		t.Fatalf("rebuild compat count = %d", compatCount)
 	}
 
 	// initHeartbeatScanConfig success branch (manual uninitialized server).

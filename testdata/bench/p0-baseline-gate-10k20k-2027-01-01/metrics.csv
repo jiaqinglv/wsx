@@ -1,0 +1,5 @@
+id,target,mode,write_model,write_workers,status,driver_rc,server_rc,check_rc,duration_s,echo_p50_ms,echo_p95_ms,echo_p99_ms,bcast_p50_ms,bcast_p95_ms,bcast_p99_ms,server_bcast_p50_ms,server_bcast_p95_ms,server_bcast_p99_ms,driver_goroutines_peak,driver_goroutines_after,driver_rss_peak_kb,server_goroutines_peak,server_goroutines_after,server_rss_peak_kb,server_fds_after,errors
+default-10000,10000,default,perconn,0,PASS,0,0,0,8.37,0.29,24.9,49.75,73.77,115.01,125.24,80.2,94.46,94.46,30006,5,405244,20009,4,387828,7,
+pool4-10000,10000,pool4,pool,4,PASS,0,0,0,8.44,0.3,23.68,48.78,72.53,102.62,104.88,58.62,64.89,64.89,30006,5,394168,10014,4,295656,7,
+default-20000,20000,default,perconn,0,PASS,0,0,0,10.27,0.31,47.41,63.74,128.7,254.33,274.26,160.63,620.2,620.2,60006,5,724860,40009,4,761848,7,
+pool4-20000,20000,pool4,pool,4,PASS,0,0,0,10.08,0.36,55.6,78.15,125.86,214.22,251.38,93.55,380.46,380.46,60006,5,746888,20014,4,577556,7,

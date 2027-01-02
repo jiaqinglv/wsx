@@ -14,6 +14,19 @@ It only reads documented JSON fields from main.go:
   ramp cleanup (optional, enabled by flags):
           final.{goroutines_base,goroutines_after,fds} rollback checks and
           final.server_clients/server_spaces zero checks.
+
+For driver-only reports (`loadtest -role client`, which omit `server_stats`),
+pass `--role client` to explicitly skip server_stats and server-side cleanup
+fields while keeping all driver-side checks strict. The report must declare
+`role=client`. Without `--role`, all reports use the original strict checks.
+
+For server-only reports (`loadtest -role server`, which emit a top-level
+`server` object and omit driver `load`/`stages`/`final`), pass
+`--role server`. In that mode the checker requires `report.role=server` and
+validates the `server` section instead of driver load/stages: stop outcome,
+server-side error counters, `server_stats` cleanup/shadow/writer-pool fields
+and server resources (goroutine peak/rollback, RSS, FD rollback, alloc).
+`--kind` is not required for server-only reports.
 """
 
 import argparse
@@ -138,6 +151,14 @@ def check_common(c, report, rc):
     c.require(rc == 0, f"loadtest exit code {rc} != 0")
 
 
+def is_client_only(args):
+    return getattr(args, "role", None) == "client"
+
+
+def is_server_only(args):
+    return getattr(args, "role", None) == "server"
+
+
 def check_load(c, report, args):
     load = c.get(report, "load")
     if load is None:
@@ -169,7 +190,8 @@ def check_load(c, report, args):
     c.check_completeness(
         load, "broadcast_recv", "broadcast_expected", "broadcast", args.min_completeness
     )
-    c.check_server_stats(load, "server_stats")
+    if not is_client_only(args):
+        c.check_server_stats(load, "server_stats")
     c.check_goroutines(load, "resources.goroutines_peak", args.max_goroutines_peak)
     if args.max_total_alloc_kb:
         alloc = c.get(load, "resources.total_alloc_kb")
@@ -224,7 +246,8 @@ def check_ramp(c, report, args):
             f"{prefix} broadcast",
             args.min_completeness,
         )
-        c.check_server_stats(st, "server_stats", prefix=prefix)
+        if not is_client_only(args):
+            c.check_server_stats(st, "server_stats", prefix=prefix)
         c.check_goroutines(st, "resources.goroutines_peak", args.max_goroutines_peak)
         if args.max_rss_peak_kb:
             c.check_rss(st, "resources.rss_peak_kb", args.max_rss_peak_kb, required=True)
@@ -238,9 +261,10 @@ def check_ramp(c, report, args):
     c.require_stop_err_ok(final, "stop_err")
     stop_reason = c.get(final, "stop_reason", default="", required=False)
     c.require(not stop_reason, f"final stop_reason {stop_reason!r} is non-empty")
-    c.require_zero(final, "server_clients", "server clients after stop")
-    if "server_spaces" in final:
-        c.require_zero(final, "server_spaces", "server spaces after stop")
+    if not is_client_only(args):
+        c.require_zero(final, "server_clients", "server clients after stop")
+        if "server_spaces" in final:
+            c.require_zero(final, "server_spaces", "server spaces after stop")
     if args.max_goroutines_after_slack > 0:
         gbase = c.get(final, "goroutines_base")
         gafter = c.get(final, "goroutines_after")
@@ -269,12 +293,122 @@ def check_ramp(c, report, args):
             )
 
 
+def check_server(c, report, args):
+    c.require(
+        report.get("role") == "server",
+        f"report role {report.get('role')!r} != 'server'",
+    )
+    server = c.get(report, "server")
+    if server is None:
+        return
+    c.require(
+        server.get("role") == "server",
+        f"server object role {server.get('role')!r} != 'server'",
+    )
+    stop_reason = c.get(server, "stop_reason")
+    if stop_reason is not None:
+        c.require(
+            stop_reason in ("signal", "duration"),
+            f"server stop_reason {stop_reason!r} not in ('signal', 'duration')",
+        )
+    c.require_stop_err_ok(server, "stop_err")
+    c.require_zero(server, "auth_errors", "server auth errors")
+    c.require_zero(server, "server_echo_errors", "server echo errors")
+    c.require_zero(server, "callback_errors", "server callback errors")
+    c.require_zero(server, "broadcast_errors", "server broadcast errors")
+
+    stats = c.get(server, "server_stats")
+    if stats is not None:
+        zero_fields = (
+            ("Clients", "server clients after stop"),
+            ("Spaces", "server spaces after stop"),
+            ("StopRemainingClients", "stop remaining clients"),
+            ("SpaceBroadcastQueueFull", "broadcast queue full"),
+            ("SpaceBroadcastFailed", "broadcast queue failed"),
+            ("SpaceManagerShadowMismatches", "space manager shadow mismatches"),
+            ("HeartbeatShadowMismatches", "heartbeat shadow mismatches"),
+            ("BudgetAnomalies", "budget anomalies"),
+            ("ForceSettledEntries", "force settled entries"),
+            ("WriterPoolWriteErrors", "writer pool write errors"),
+            ("WriterPoolWriteCloseErrors", "writer pool write close errors"),
+            ("WriterPoolWriteTimeouts", "writer pool write timeouts"),
+            ("WriterPoolDrainTimeouts", "writer pool drain timeouts"),
+            ("WriterPoolForceClosed", "writer pool force closed"),
+            ("WriterPoolPanics", "writer pool panics"),
+            ("WriterPoolPendingClients", "writer pool pending clients"),
+            ("WriterPoolOverflowWorkers", "writer pool overflow workers"),
+        )
+        for field, desc in zero_fields:
+            c.require_zero(stats, field, desc)
+        for field in (
+            "GlobalQueuedBytes",
+            "StopNotifyDropped",
+            "SpaceBroadcastQueueBytes",
+            "SpaceBroadcastQueueDepth",
+            "SpaceBroadcastActiveTasks",
+            "SpaceBroadcastAuthActive",
+            "SpaceBroadcastAuthResidual",
+        ):
+            if field in stats:
+                c.require_zero(stats, field)
+
+    resources = c.get(server, "resources")
+    if resources is None:
+        return
+    c.check_goroutines(resources, "goroutines_peak", args.max_goroutines_peak)
+    if args.max_rss_peak_kb:
+        c.check_rss(resources, "rss_peak_kb", args.max_rss_peak_kb, required=True)
+    if args.max_total_alloc_kb:
+        alloc = c.get(resources, "total_alloc_kb")
+        if alloc is not None:
+            c.require(
+                alloc <= args.max_total_alloc_kb,
+                f"total_alloc_kb {alloc} > {args.max_total_alloc_kb} "
+                f"(alloc regression threshold; field server.resources.total_alloc_kb)",
+            )
+    if args.max_goroutines_after_slack > 0:
+        gbase = c.get(resources, "goroutines_before", default=None, required=False)
+        gafter = c.get(resources, "goroutines_after")
+        if isinstance(gafter, (int, float)) and gafter > 0:
+            base = gbase if isinstance(gbase, (int, float)) else 16
+            limit = max(base + args.max_goroutines_after_slack, 16)
+            c.require(
+                gafter <= limit,
+                f"server goroutines_after {gafter} did not roll back "
+                f"(limit {limit} = base {base} + slack {args.max_goroutines_after_slack})",
+            )
+        else:
+            c.fail(f"server goroutines_after invalid: {gafter!r}")
+    if args.max_fds_after > 0:
+        fds = c.get(resources, "fds")
+        c.require(
+            isinstance(fds, (int, float))
+            and not isinstance(fds, bool)
+            and 0 < fds <= args.max_fds_after,
+            f"server fds {fds!r} did not roll back (expected 1..{args.max_fds_after})",
+        )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--kind", choices=("load", "ramp"), required=True)
+    parser.add_argument("--kind", choices=("load", "ramp"), default=None)
     parser.add_argument("--report", required=True, help="path to loadtest JSON report")
     parser.add_argument("--rc", type=int, required=True, help="loadtest process exit code")
     parser.add_argument("--label", default="loadtest")
+    parser.add_argument(
+        "--role",
+        choices=("all", "server", "client"),
+        default=None,
+        help=(
+            "expected report role; client enables client-only/driver validation "
+            "(requires report.role=='client', skips server_stats and server-side "
+            "cleanup fields such as final.server_clients/server_spaces, still checks "
+            "driver completeness/errors/latency/resources); server enables "
+            "server-only validation (requires report.role=='server' and report.server, "
+            "checks server stop/errors/server_stats cleanup/resources, does not "
+            "require load/stages and ignores --kind). Omit for legacy strict checks."
+        ),
+    )
     parser.add_argument("--min-completeness", type=float, default=99.9)
     parser.add_argument("--max-goroutines-peak", type=int, required=True)
     parser.add_argument("--max-rss-peak-kb", type=int, default=0)
@@ -293,6 +427,8 @@ def main():
     )
     parser.add_argument("--expected-stages", default="")
     args = parser.parse_args()
+    if not is_server_only(args) and args.kind is None:
+        parser.error("--kind is required unless --role server")
 
     c = Checker(args.label)
     check_common(c, None, args.rc)
@@ -307,7 +443,14 @@ def main():
         report = None
 
     if report is not None:
-        if args.kind == "load":
+        if args.role is not None:
+            c.require(
+                report.get("role") == args.role,
+                f"report role {report.get('role')!r} != requested --role {args.role!r}",
+            )
+        if is_server_only(args):
+            check_server(c, report, args)
+        elif args.kind == "load":
             check_load(c, report, args)
         else:
             check_ramp(c, report, args)

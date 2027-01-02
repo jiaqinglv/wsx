@@ -121,7 +121,7 @@ func TestCheckInvalidInputsAndExemptions(t *testing.T) {
 			{Kind: "edge", From: "A", To: "B"}, // missing reason
 			{Kind: "edge", From: "A", Reason: "r"},
 			{Kind: "node", Reason: "r"},
-			{Kind: "unresolved", Reason: "r"},
+			{Kind: "unresolved", Reason: "r", Owner: "team", Deadline: "2099-12-31"},
 			{Kind: "bogus", Reason: "r"},
 		},
 	}
@@ -154,8 +154,8 @@ func TestCheckInvalidInputsAndExemptions(t *testing.T) {
 			{Kind: "node", ID: "D", Reason: "removed node"},
 			{Kind: "edge", From: "B", To: "A", Reason: "allowed reverse"},
 			{Kind: "edge", From: "A", To: "B", Reason: "stale edge"},
-			{Kind: "unresolved", File: "old.go", Reason: "removed unresolved"},
-			{Kind: "unresolved", Function: "NewF", Expr: "n.Lock()", Reason: "new unresolved"},
+			{Kind: "unresolved", File: "old.go", Reason: "removed unresolved", Owner: "team", Deadline: "2099-12-31"},
+			{Kind: "unresolved", Function: "NewF", Expr: "n.Lock()", Reason: "new unresolved", Owner: "team", Deadline: "2099-12-31"},
 		},
 	}
 	cur := &Graph{
@@ -168,6 +168,8 @@ func TestCheckInvalidInputsAndExemptions(t *testing.T) {
 	}
 	if rep := Check(base2, cur); !rep.OK() {
 		t.Fatalf("expected exemptions OK, got %+v", rep.Issues)
+	} else if rep.UnresolvedAdded != 1 || rep.UnresolvedRemoved != 1 {
+		t.Fatalf("unexpected trend counts: %+v", rep)
 	}
 
 	// Exemption matching rejects mismatched fields.
@@ -246,5 +248,58 @@ func TestBaselineReadWrite(t *testing.T) {
 	}
 	if err := WriteBaseline(dir, want); err == nil {
 		t.Fatal("expected write error for directory")
+	}
+}
+
+func TestCheckUnresolvedExemptionMetadataAndTrend(t *testing.T) {
+	base := &Baseline{
+		Version: Version,
+		Unresolved: []Unresolved{
+			{File: "old.go", Function: "Old", Expr: "o.Lock()", Action: "lock", Reason: "r"},
+		},
+		Exemptions: []Exemption{
+			{Kind: "unresolved", File: "old.go", Reason: "missing owner", Deadline: "2099-12-31"},
+			{Kind: "unresolved", File: "old.go", Reason: "missing deadline", Owner: "team"},
+			{Kind: "unresolved", File: "old.go", Reason: "bad deadline", Owner: "team", Deadline: "2099/12/31"},
+			{Kind: "unresolved", File: "old.go", Reason: "expired", Owner: "team", Deadline: "2000-01-01"},
+		},
+	}
+	cur := &Graph{
+		Version: Version,
+		Unresolved: []Unresolved{
+			{File: "new.go", Function: "NewF", Expr: "n.Lock()", Action: "lock", Reason: "r"},
+		},
+	}
+	rep := Check(base, cur)
+	counts := map[string]int{}
+	for _, is := range rep.Issues {
+		counts[is.Kind+"|"+is.Message]++
+		if is.Kind == "invalid_exemption" && is.Message == "unresolved exemption requires owner" {
+			counts["owner"]++
+		}
+		if is.Kind == "invalid_exemption" && is.Message == "unresolved exemption requires deadline (YYYY-MM-DD)" {
+			counts["deadline"]++
+		}
+		if is.Kind == "invalid_exemption" && is.Message == "unresolved exemption deadline must be YYYY-MM-DD: 2099/12/31" {
+			counts["format"]++
+		}
+		if is.Kind == "expired_exemption" {
+			counts["expired"]++
+		}
+	}
+	if counts["owner"] != 1 || counts["deadline"] != 1 || counts["format"] != 1 || counts["expired"] != 1 {
+		t.Fatalf("missing exemption metadata issues: %+v", rep.Issues)
+	}
+	if rep.UnresolvedAdded != 1 || rep.UnresolvedRemoved != 1 {
+		t.Fatalf("trend = %+v", rep)
+	}
+	// Explicit valid exemption accepts the new unresolved item.
+	base.Unresolved = nil
+	base.Exemptions = []Exemption{{
+		Kind: "unresolved", Function: "NewF", Expr: "n.Lock()",
+		Reason: "reviewed", Owner: "team", Deadline: "2099-12-31",
+	}}
+	if rep := Check(base, cur); !rep.OK() {
+		t.Fatalf("expected exempted new unresolved OK, got %+v", rep.Issues)
 	}
 }

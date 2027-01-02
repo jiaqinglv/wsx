@@ -106,6 +106,8 @@ const (
 	ConfigErrorCodeAuthTimeout = apierror.ConfigErrorCodeAuthTimeout
 	// ConfigErrorCodeConnectTimeout 表示配置校验失败：connect_timeout_seconds 或 callback_timeout_seconds 非法。
 	ConfigErrorCodeConnectTimeout = apierror.ConfigErrorCodeConnectTimeout
+	// ConfigErrorCodeClientErrorReportWait 表示配置校验失败：client_error_report_wait_timeout_ms 非法。
+	ConfigErrorCodeClientErrorReportWait = apierror.ConfigErrorCodeClientErrorReportWait
 	// ConfigErrorCodeErrorNotifyQueueSize 表示配置校验失败：异步错误通知队列大小非法。
 	ConfigErrorCodeErrorNotifyQueueSize = apierror.ConfigErrorCodeErrorNotifyQueueSize
 	// ConfigErrorCodeEventNameWhitelist 表示配置校验失败：事件名白名单包含空白项。

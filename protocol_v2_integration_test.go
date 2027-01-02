@@ -111,11 +111,11 @@ func TestRootV1GoldenAndLegacyType7(t *testing.T) {
 	c.SetAuth(true)
 	var binType ClientMessageType
 	var binPayload []byte
-	srv.OnBinaryMessage = func(messageType uint32, _ *Client, message *[]byte) error {
+	srv.SetOnBinaryMessage(func(messageType uint32, _ *Client, message *[]byte) error {
 		binType = ClientMessageType(messageType)
 		binPayload = append([]byte(nil), (*message)...)
 		return nil
-	}
+	})
 	frame := protocol.EncodeFrame(ClientMessageType(100), []byte("v1-payload"))
 	if !c.handleMessageWithScope(websocket.BinaryMessage, frame, nil, nil) {
 		t.Fatal("v1 custom frame should be handled")
@@ -140,10 +140,10 @@ func TestRootV1GoldenAndLegacyType7(t *testing.T) {
 	lc.SetAuth(true)
 	var sysName string
 	binType = 0
-	srvLegacy.OnBinaryMessage = func(messageType uint32, _ *Client, _ *[]byte) error {
+	srvLegacy.SetOnBinaryMessage(func(messageType uint32, _ *Client, _ *[]byte) error {
 		binType = ClientMessageType(messageType)
 		return nil
-	}
+	})
 	srvLegacy.OnSystemMessage = func(_ *Client, eventName string, _ *[]byte) error {
 		sysName = eventName
 		return nil
@@ -162,10 +162,10 @@ func TestRootV1GoldenAndLegacyType7(t *testing.T) {
 	vc.SetAuth(true)
 	sysName = ""
 	binType = 0
-	srvV2.OnBinaryMessage = func(messageType uint32, _ *Client, _ *[]byte) error {
+	srvV2.SetOnBinaryMessage(func(messageType uint32, _ *Client, _ *[]byte) error {
 		binType = ClientMessageType(messageType)
 		return nil
-	}
+	})
 	srvV2.OnSystemMessage = func(_ *Client, eventName string, _ *[]byte) error {
 		sysName = eventName
 		return nil
@@ -264,10 +264,10 @@ func TestRootAutoSniffingAndMismatch(t *testing.T) {
 		c := covNewClient(820, nil, srv)
 		c.SetAuth(true)
 		var gotType ClientMessageType
-		srv.OnBinaryMessage = func(messageType uint32, _ *Client, _ *[]byte) error {
+		srv.SetOnBinaryMessage(func(messageType uint32, _ *Client, _ *[]byte) error {
 			gotType = ClientMessageType(messageType)
 			return nil
-		}
+		})
 		var gotErr EventError
 		c.OnError = func(et EventError, _ error) { gotErr = et }
 		if !c.handleMessageWithScope(websocket.BinaryMessage, protocol.EncodeFrame(100, []byte("v1")), nil, nil) {
@@ -299,10 +299,10 @@ func TestRootAutoSniffingAndMismatch(t *testing.T) {
 		c := covNewClient(821, nil, srv)
 		c.SetAuth(true)
 		var gotType ClientMessageType
-		srv.OnBinaryMessage = func(messageType uint32, _ *Client, _ *[]byte) error {
+		srv.SetOnBinaryMessage(func(messageType uint32, _ *Client, _ *[]byte) error {
 			gotType = ClientMessageType(messageType)
 			return nil
-		}
+		})
 		if !c.handleMessageWithScope(websocket.BinaryMessage, rootV2Frame(t, 101, []byte("v2")), nil, nil) {
 			t.Fatal("auto v2 first frame should be handled")
 		}

@@ -35,11 +35,9 @@ func TestHeartbeatHealthCheckHealthyCompatSnapshot(t *testing.T) {
 		connState: testClientConnState(CONNECTED, false, false, ""),
 	}
 	srv.clients.Insert(compatClient.ID, compatClient)
-	srv.heartbeatIndexMu.Lock()
-	srv.heartbeatCompat = map[int64]heartbeatCompatEntry{
+	setHeartbeatPublishedForTest(srv, srv.heartbeatIdx, map[int64]heartbeatCompatEntry{
 		compatClient.ID: {client: compatClient, token: 0},
-	}
-	srv.heartbeatIndexMu.Unlock()
+	})
 	if !srv.heartbeatHealthCheck() {
 		t.Fatal("healthy compat snapshot failed health check")
 	}
@@ -175,10 +173,7 @@ func TestHeartbeatHealthCheckMismatchBranches(t *testing.T) {
 		{
 			name: "nil_index_client_count_mismatch",
 			apply: func(t *testing.T, srv *Server, c *Client) {
-				srv.heartbeatIndexMu.Lock()
-				srv.heartbeatIdx = nil
-				srv.heartbeatCompat = nil
-				srv.heartbeatIndexMu.Unlock()
+				setHeartbeatPublishedForTest(srv, nil, nil)
 				srv.clients.Insert(999, &Client{ID: 999})
 			},
 			repair: func(t *testing.T, srv *Server, c *Client) {
@@ -370,20 +365,21 @@ func TestHeartbeatHealthCheckMismatchBranches(t *testing.T) {
 		direct := &Server{
 			clients:     NewMap[int64, *Client](),
 			serverMutex: new(sync.RWMutex),
-			heartbeatIdx: newHeartbeatIndex(
-				deriveHeartbeatConfig(newHBTestConfig("index", 4, 1000, 5, 5)), 1),
 		}
+		directIdx := newHeartbeatIndex(
+			deriveHeartbeatConfig(newHBTestConfig("index", 4, 1000, 5, 5)), 1)
+		setHeartbeatPublishedForTest(direct, directIdx, nil)
 		cur := &Client{ID: 950}
 		direct.clients.Insert(cur.ID, cur)
-		direct.heartbeatCompat = map[int64]heartbeatCompatEntry{
+		setHeartbeatPublishedForTest(direct, directIdx, map[int64]heartbeatCompatEntry{
 			cur.ID: {client: &Client{ID: cur.ID}, token: 0},
-		}
+		})
 		if direct.heartbeatHealthCheck() {
 			t.Fatal("compat pointer mismatch not detected")
 		}
-		direct.heartbeatCompat = map[int64]heartbeatCompatEntry{
+		setHeartbeatPublishedForTest(direct, directIdx, map[int64]heartbeatCompatEntry{
 			cur.ID: {client: cur, token: 0},
-		}
+		})
 		if !direct.heartbeatHealthCheck() {
 			t.Fatal("healthy compat snapshot rejected")
 		}
@@ -391,10 +387,10 @@ func TestHeartbeatHealthCheckMismatchBranches(t *testing.T) {
 
 	t.Run("compat_client_missing", func(t *testing.T) {
 		direct := &Server{
-			clients:         NewMap[int64, *Client](),
-			serverMutex:     new(sync.RWMutex),
-			heartbeatCompat: map[int64]heartbeatCompatEntry{951: {client: &Client{ID: 951}, token: 0}},
+			clients:     NewMap[int64, *Client](),
+			serverMutex: new(sync.RWMutex),
 		}
+		setHeartbeatPublishedForTest(direct, nil, map[int64]heartbeatCompatEntry{951: {client: &Client{ID: 951}, token: 0}})
 		if direct.heartbeatHealthCheck() {
 			t.Fatal("missing compat client not detected")
 		}

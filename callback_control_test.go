@@ -395,10 +395,10 @@ func TestCallbackControlInboundCallbacksEnabled(t *testing.T) {
 	if !c.handleMessageWithScope(websocket.TextMessage, eventPayload("text"), nil, nil) {
 		t.Fatal("text message should continue")
 	}
-	srv.OnBinaryMessage = func(uint32, *Client, *[]byte) error {
+	srv.SetOnBinaryMessage(func(uint32, *Client, *[]byte) error {
 		calls.Add(1)
 		return nil
-	}
+	})
 	if !c.handleMessageWithScope(websocket.BinaryMessage, covFrame(ClientMessageType(120), []byte("x")), nil, nil) {
 		t.Fatal("binary message should continue")
 	}

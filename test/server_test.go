@@ -166,10 +166,10 @@ func TestServerIntegrationAuthMessagesHeartbeatSpace(t *testing.T) {
 			textCh <- receivedEvent{clientID: c.ID, name: name, data: string(*message)}
 			return nil
 		}
-		s.OnBinaryMessage = func(messageType uint32, c *ws.Client, message *[]byte) error {
+		s.SetOnBinaryMessage(func(messageType uint32, c *ws.Client, message *[]byte) error {
 			binaryCh <- receivedBinary{clientID: c.ID, typ: messageType, data: string(*message)}
 			return nil
-		}
+		})
 		s.OnClosed = func(c *ws.Client) error {
 			closedCh <- c.ID
 			return nil

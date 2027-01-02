@@ -1,0 +1,260 @@
+{
+  "defaults_changed": false,
+  "disclaimer": "Local loopback/repository test drill only; NOT external review, certification, sign-off or production rollback evidence.",
+  "disclaimers": [
+    "Local loopback/repository test drill only; NOT external review, certification, sign-off or production rollback evidence.",
+    "Only existing Go tests are executed; defaults, public API and old paths are not modified.",
+    "A passing drill demonstrates the rollback test suite for the listed switches, not that P4 deletion criteria or gray windows are satisfied."
+  ],
+  "drill_version": 1,
+  "drills": [
+    {
+      "argv": [
+        "go",
+        "test",
+        "-count=1",
+        "-v",
+        "-run",
+        "^(TestDefaultizationContractDefaultsOff|TestDefaultizationContractMapRangeOptimizationKeepsOptInDefaults)$",
+        "."
+      ],
+      "criterion": "proposal 4.3 #5 (old-switch rollback drill)",
+      "default": "writer_pool_enabled=false; space_broadcast_async_enabled=false; callback/logsample/stop_notify legacy/sync; FramePool nil",
+      "duration_seconds": 0.581,
+      "finished_at": "2027-01-01T13:43:38.687603+00:00",
+      "id": "root-defaultization-contract",
+      "log": "logs/root-defaultization-contract.log",
+      "returncode": 0,
+      "rollback": "keep/restore legacy or zero-value opt-in defaults",
+      "started_at": "2027-01-01T13:43:38.106113+00:00",
+      "status": "passed",
+      "switch": "root opt-in defaults (writer_pool/broadcast_async/callback/logsample/stop_notify/framepool)",
+      "timed_out": false
+    },
+    {
+      "argv": [
+        "go",
+        "test",
+        "-count=1",
+        "-v",
+        "-run",
+        "^(TestHeartbeatScanConfigValidateAndDefaults|TestHeartbeatShadowMismatchFallbackAndReload|TestHeartbeatIndexCompatAndHelperBranches)$",
+        "."
+      ],
+      "criterion": "proposal 4.3 #5 (old-switch rollback drill)",
+      "default": "index (empty normalized by ApplyDefaults)",
+      "duration_seconds": 0.613,
+      "finished_at": "2027-01-01T13:43:39.300565+00:00",
+      "id": "heartbeat-scan-legacy",
+      "log": "logs/heartbeat-scan-legacy.log",
+      "returncode": 0,
+      "rollback": "explicit heartbeat_scan_mode=legacy",
+      "started_at": "2027-01-01T13:43:38.687901+00:00",
+      "status": "passed",
+      "switch": "heartbeat_scan_mode",
+      "timed_out": false
+    },
+    {
+      "argv": [
+        "go",
+        "test",
+        "-count=1",
+        "-v",
+        "-run",
+        "^(TestSharedFrameBudgetSingleChargeCountsFrameOnce|TestSharedFrameBudgetDefaultLogicalRegression|TestDefaultizationContractDefaultsOff)$",
+        "."
+      ],
+      "criterion": "proposal 4.3 #5 (old-switch rollback drill)",
+      "default": "single charge true; legacy billing false",
+      "duration_seconds": 0.589,
+      "finished_at": "2027-01-01T13:43:39.889723+00:00",
+      "id": "shared-payload-legacy-billing",
+      "log": "logs/shared-payload-legacy-billing.log",
+      "returncode": 0,
+      "rollback": "JSON shared_payload_single_charge=false or Go shared_payload_legacy_billing=true",
+      "started_at": "2027-01-01T13:43:39.300640+00:00",
+      "status": "passed",
+      "switch": "shared_payload_single_charge / shared_payload_legacy_billing",
+      "timed_out": false
+    },
+    {
+      "argv": [
+        "go",
+        "test",
+        "-count=1",
+        "-v",
+        "-run",
+        "^TestDefaultizationCompatDefaultsAndExplicitFallbacks$",
+        "./internal/config"
+      ],
+      "criterion": "proposal 4.3 #5 (old-switch rollback drill)",
+      "default": "index / single charge / 16 shards / combined quota / sync",
+      "duration_seconds": 0.309,
+      "finished_at": "2027-01-01T13:43:40.198933+00:00",
+      "id": "root-config-explicit-fallbacks",
+      "log": "logs/root-config-explicit-fallbacks.log",
+      "returncode": 0,
+      "rollback": "explicit legacy values or legacy_* booleans",
+      "started_at": "2027-01-01T13:43:39.889795+00:00",
+      "status": "passed",
+      "switch": "heartbeat_scan_mode / shared_payload_single_charge / server_clients_shards / on_connect_combined_quota / client_error_report_mode",
+      "timed_out": false
+    },
+    {
+      "argv": [
+        "go",
+        "test",
+        "-count=1",
+        "-v",
+        "-run",
+        "^(TestServerClientsShardsPilot|TestShardedMapNormalizeAndShardCount|TestShardedMapMatrixNilAndZero|TestPF05ShardedSnapshotIntoConcurrentReuse)$",
+        ".",
+        "./internal/pkg/concurrentmap"
+      ],
+      "criterion": "proposal 4.3 #5 (old-switch rollback drill)",
+      "default": "server clients shards 16; NewMap 16 shards",
+      "duration_seconds": 0.632,
+      "finished_at": "2027-01-01T13:43:40.830582+00:00",
+      "id": "clients-shards-fallback",
+      "log": "logs/clients-shards-fallback.log",
+      "returncode": 0,
+      "rollback": "JSON server_clients_shards=0/1 or NewShardedMap(0/1)",
+      "started_at": "2027-01-01T13:43:40.199011+00:00",
+      "status": "passed",
+      "switch": "server_clients_shards / ws.NewMap shards",
+      "timed_out": false
+    },
+    {
+      "argv": [
+        "go",
+        "test",
+        "-count=1",
+        "-v",
+        "-run",
+        "^(TestOnConnectCombinedQuotaDefaultHelper|TestOnConnectCombinedQuotaOffKeepsSeparateLimits|TestCombinedQuotaExplicitOffRejectBranches|TestOnConnectCombinedQuotaConfig)$",
+        ".",
+        "./internal/config"
+      ],
+      "criterion": "proposal 4.3 #5 (old-switch rollback drill)",
+      "default": "true (combined active+residual quota)",
+      "duration_seconds": 0.642,
+      "finished_at": "2027-01-01T13:43:41.472589+00:00",
+      "id": "on-connect-quota-legacy",
+      "log": "logs/on-connect-quota-legacy.log",
+      "returncode": 0,
+      "rollback": "JSON/Go explicit false or on_connect_combined_quota_legacy=true",
+      "started_at": "2027-01-01T13:43:40.830657+00:00",
+      "status": "passed",
+      "switch": "on_connect_combined_quota",
+      "timed_out": false
+    },
+    {
+      "argv": [
+        "go",
+        "test",
+        "-count=1",
+        "-v",
+        "-run",
+        "^(TestClientErrorReportAsyncServerQueueOrderAndDrain|TestClientErrorReportAsyncServerNilFallback|TestClientErrorReportWaitConfigErrorAliasContract|TestClientErrorReportModeConfig)$",
+        ".",
+        "./internal/config"
+      ],
+      "criterion": "proposal 4.3 #5 (old-switch rollback drill)",
+      "default": "sync / 500ms",
+      "duration_seconds": 0.631,
+      "finished_at": "2027-01-01T13:43:42.103298+00:00",
+      "id": "client-error-report-mode",
+      "log": "logs/client-error-report-mode.log",
+      "returncode": 0,
+      "rollback": "explicit sync or omit; async remains opt-in",
+      "started_at": "2027-01-01T13:43:41.472676+00:00",
+      "status": "passed",
+      "switch": "client_error_report_mode / wait timeout",
+      "timed_out": false
+    },
+    {
+      "argv": [
+        "go",
+        "test",
+        "-count=1",
+        "-v",
+        "-run",
+        "^(TestProtocolDefaultE2E|TestMalformedFramePolicies|TestRound2MalformedFrameReportsAndCloses)$",
+        "."
+      ],
+      "criterion": "proposal 4.3 #5 (old-switch rollback drill)",
+      "default": "auto (prefer v2) / strict",
+      "duration_seconds": 0.599,
+      "finished_at": "2027-01-01T13:43:42.702831+00:00",
+      "id": "protocol-v1-lenient-fallback",
+      "log": "logs/protocol-v1-lenient-fallback.log",
+      "returncode": 0,
+      "rollback": "explicit protocol_version=v1; malformed_frame_policy=default or lenient",
+      "started_at": "2027-01-01T13:43:42.103383+00:00",
+      "status": "passed",
+      "switch": "protocol_version / malformed_frame_policy",
+      "timed_out": false
+    },
+    {
+      "argv": [
+        "go",
+        "test",
+        "-count=1",
+        "-v",
+        "-run",
+        "^(TestWriteEngineConfigValidationAndModes|TestAuthGateModesAndCompatMatrix|TestCloseOwnerIndexModeValidationAndBranches|TestReconnectSupervisorGenerationFencing|TestClientsRegistryModesAndApis|TestPF11ClientServerManualClientsAndRegistrySignature|TestOutboxConfigAndDisconnectedEnqueue)$",
+        "./connect"
+      ],
+      "criterion": "proposal 4.3 #5 (old-switch rollback drill)",
+      "default": "legacy/legacy_compat/legacy_gid/supervisor legacy/legacy/disabled",
+      "duration_seconds": 0.555,
+      "finished_at": "2027-01-01T13:43:43.257493+00:00",
+      "id": "connect-opt-in-legacy-defaults",
+      "log": "logs/connect-opt-in-legacy-defaults.log",
+      "returncode": 0,
+      "rollback": "keep/restore explicit legacy mode values and disabled queues",
+      "started_at": "2027-01-01T13:43:42.702922+00:00",
+      "status": "passed",
+      "switch": "connect WriteEngineMode/AuthGateMode/CloseOwnerIndexMode/ReconnectSupervisorMode/ClientsRegistryMode/SendQueue/Outbox",
+      "timed_out": false
+    },
+    {
+      "argv": [
+        "go",
+        "test",
+        "-count=1",
+        "-v",
+        "-run",
+        "^TestPF01",
+        "./internal/spacemanager"
+      ],
+      "criterion": "proposal 4.3 #5 (old-switch rollback drill)",
+      "default": "manager mode with 32 shards",
+      "duration_seconds": 0.202,
+      "finished_at": "2027-01-01T13:43:43.459484+00:00",
+      "id": "spacemanager-fallback",
+      "log": "logs/spacemanager-fallback.log",
+      "returncode": 0,
+      "rollback": "legacy adapter mode / existing manager APIs",
+      "started_at": "2027-01-01T13:43:43.257585+00:00",
+      "status": "passed",
+      "switch": "internal/spacemanager sharding / single source manager",
+      "timed_out": false
+    }
+  ],
+  "generated_at": "2027-01-01T13:43:43.460412+00:00",
+  "mode": "execute",
+  "old_paths_deleted": false,
+  "p4_deletion_claimed": false,
+  "parameters": {
+    "repo_root": ".",
+    "timeout_seconds": 900
+  },
+  "totals": {
+    "all_passed": true,
+    "failed": 0,
+    "passed": 10,
+    "planned": 10,
+    "run": 10
+  }
+}

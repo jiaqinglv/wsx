@@ -76,32 +76,54 @@ func (CodecV2) EncodeFrame(msgType ClientMessageType, payload []byte) ([]byte, e
 	return frame, nil
 }
 
+// validateV2Frame 校验 v2 帧头/版本/标志/类型/长度并返回消息类型。
+func validateV2Frame(frame []byte) (ClientMessageType, error) {
+	if len(frame) < FrameHeaderV2Size {
+		return 0, fmt.Errorf("%w: message shorter than %d-byte v2 header", ErrInvalidMessage, FrameHeaderV2Size)
+	}
+	if frame[0] != v2Magic0 || frame[1] != v2Magic1 {
+		return 0, fmt.Errorf("%w: invalid v2 magic", ErrInvalidMessage)
+	}
+	if frame[2] != v2Version {
+		return 0, fmt.Errorf("%w: version byte %d", ErrUnsupportedVersion, frame[2])
+	}
+	if frame[3] != v2FlagMask {
+		return 0, fmt.Errorf("%w: unsupported v2 flags 0x%02x", ErrInvalidMessage, frame[3])
+	}
+	msgType := ClientMessageType(binary.BigEndian.Uint32(frame[4:FrameHeaderV2Size]))
+	if msgType == 0 {
+		return 0, fmt.Errorf("%w: message type is empty", ErrInvalidMessage)
+	}
+	if len(frame) > MaxFrameSize {
+		return 0, fmt.Errorf("%w: frame size %d exceeds limit %d", ErrMessageTooLarge, len(frame), MaxFrameSize)
+	}
+	return msgType, nil
+}
+
+// DecodeFrameView 解析 v2 帧并返回与输入 frame 共享底层数组的只读 payload 视图。
+// 生命周期契约与 CodecV1.DecodeFrameView 相同：仅在 frame 生命周期内同步使用，
+// 不得保存、入队、异步传递或跨 goroutine 共享；跨边界必须复制。
+// 校验错误语义与非 nil 空 payload 语义与 DecodeFrame 完全一致。
+func (CodecV2) DecodeFrameView(frame []byte) (ClientMessageType, []byte, error) {
+	msgType, err := validateV2Frame(frame)
+	if err != nil {
+		return 0, nil, err
+	}
+	end := len(frame)
+	return msgType, frame[FrameHeaderV2Size:end:end], nil
+}
+
 // DecodeFrame 解析 v2 完整帧：魔数/版本/标志/类型/长度校验后返回类型与独立拷贝 payload。
 // 短帧、魔数不符、保留标志非 0 或类型为 0 返回 ErrInvalidMessage；
 // 魔数匹配但版本字节不为 2 返回 ErrUnsupportedVersion；
 // 整帧超过 MaxFrameSize 返回 ErrMessageTooLarge；空 payload 返回非 nil 空切片。
 func (CodecV2) DecodeFrame(frame []byte) (ClientMessageType, []byte, error) {
-	if len(frame) < FrameHeaderV2Size {
-		return 0, nil, fmt.Errorf("%w: message shorter than %d-byte v2 header", ErrInvalidMessage, FrameHeaderV2Size)
+	msgType, view, err := (CodecV2{}).DecodeFrameView(frame)
+	if err != nil {
+		return 0, nil, err
 	}
-	if frame[0] != v2Magic0 || frame[1] != v2Magic1 {
-		return 0, nil, fmt.Errorf("%w: invalid v2 magic", ErrInvalidMessage)
-	}
-	if frame[2] != v2Version {
-		return 0, nil, fmt.Errorf("%w: version byte %d", ErrUnsupportedVersion, frame[2])
-	}
-	if frame[3] != v2FlagMask {
-		return 0, nil, fmt.Errorf("%w: unsupported v2 flags 0x%02x", ErrInvalidMessage, frame[3])
-	}
-	msgType := ClientMessageType(binary.BigEndian.Uint32(frame[4:FrameHeaderV2Size]))
-	if msgType == 0 {
-		return 0, nil, fmt.Errorf("%w: message type is empty", ErrInvalidMessage)
-	}
-	if len(frame) > MaxFrameSize {
-		return 0, nil, fmt.Errorf("%w: frame size %d exceeds limit %d", ErrMessageTooLarge, len(frame), MaxFrameSize)
-	}
-	payload := make([]byte, len(frame)-FrameHeaderV2Size)
-	copy(payload, frame[FrameHeaderV2Size:])
+	payload := make([]byte, len(view))
+	copy(payload, view)
 	return msgType, payload, nil
 }
 
@@ -161,4 +183,17 @@ func DecodeLegacyFrame(frame []byte, opts LegacyDecodeOptions) (ClientMessageTyp
 		msgType = SYS_MESSAGE
 	}
 	return msgType, payload, nil
+}
+
+// DecodeLegacyFrameView 与 DecodeLegacyFrame 校验/映射语义一致，但返回 frame 的
+// 只读 payload 视图；生命周期契约与 CodecV1.DecodeFrameView 相同。
+func DecodeLegacyFrameView(frame []byte, opts LegacyDecodeOptions) (ClientMessageType, []byte, error) {
+	msgType, view, err := CodecV1{}.DecodeFrameView(frame)
+	if err != nil {
+		return 0, nil, err
+	}
+	if opts.MapLegacyType7ToSYS && msgType == LegacySYSMessage {
+		msgType = SYS_MESSAGE
+	}
+	return msgType, view, nil
 }

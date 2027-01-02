@@ -10,7 +10,11 @@ import (
 	"sync/atomic"
 )
 
-const maxShardCount = 64
+const (
+	maxShardCount = 64
+	// DefaultShardCount 是 NewMap 默认创建的分片数（2 的幂）。
+	DefaultShardCount = 16
+)
 
 // maxRangePoolCap 限制 Range 默认路径复用缓冲的容量上限；超限缓冲清理后
 // 丢弃而非归还 sync.Pool，避免单个 Map 长期占用超大数组。
@@ -26,8 +30,9 @@ type mapRangeBuf[K comparable, V any] struct {
 // 用于替代第三方无锁 hashmap 在高并发删除/扩容组合下的不一致行为，
 // 同时保持 Insert/Set/Get/Del/Len/Range 的常用接口语义。
 //
-// 默认 NewMap/零值走单分片路径（shards == nil）；NewShardedMap 创建的分片 Map
-// 使用按 key 哈希的独立分片锁，保持单 key 操作与全量快照语义一致。
+// NewMap 默认创建 DefaultShardCount 分片的 Map；零值 Map 走单分片路径
+// （shards == nil）；NewShardedMap(<=1) 显式创建单分片 Map，>1 使用按 key 哈希
+// 的独立分片锁，保持单 key 操作与全量快照语义一致。
 // Map 含锁，不应复制。
 type Map[K comparable, V any] struct {
 	mu        sync.RWMutex
@@ -52,8 +57,13 @@ type MapEntry[K comparable, V any] struct {
 	Value V
 }
 
-// NewMap 创建一个空的并发安全 Map（单分片路径）。
+// NewMap 创建一个空的并发安全 Map（默认 DefaultShardCount 分片路径）。
 func NewMap[K comparable, V any]() *Map[K, V] {
+	return newShardedMap[K, V](DefaultShardCount)
+}
+
+// newSingleShardMap 创建单分片路径 Map（兼容零值布局，shards == nil）。
+func newSingleShardMap[K comparable, V any]() *Map[K, V] {
 	return &Map[K, V]{m: make(map[K]V)}
 }
 
@@ -78,8 +88,13 @@ func normalizeShardCount(shards int) int {
 func NewShardedMap[K comparable, V any](shards int) *Map[K, V] {
 	count := normalizeShardCount(shards)
 	if count == 1 {
-		return NewMap[K, V]()
+		return newSingleShardMap[K, V]()
 	}
+	return newShardedMap[K, V](count)
+}
+
+// newShardedMap 创建指定分片数（>=2）的分片 Map。
+func newShardedMap[K comparable, V any](count int) *Map[K, V] {
 	m := &Map[K, V]{
 		shards: make([]*mapShard[K, V], count),
 		seed:   maphash.MakeSeed(),

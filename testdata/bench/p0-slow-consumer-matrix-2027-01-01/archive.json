@@ -1,0 +1,36 @@
+{
+  "archive_version": 1,
+  "created_at": "2027-01-01T07:46:25Z",
+  "disclaimer": "local loopback summary only, not external sign-off",
+  "disclaimers": [
+    "local loopback summary only, not external sign-off",
+    "sanitized copy of local run artifacts; measurements are not altered",
+    "not external review, certification, or sign-off evidence"
+  ],
+  "files": [
+    {
+      "path": "report.md",
+      "sanitization": "sanitized-text",
+      "sha256": "6c151caa66dad85c5004730966e2a1a14b347a02f55c2a8e0b881c724cb4607c",
+      "size": 3160
+    },
+    {
+      "path": "summary.json",
+      "sanitization": "sanitized-json",
+      "sha256": "50cb7f4ddf59b78efcdbaa695b47815ad7a84735cc9d0310197149e47a001140",
+      "size": 65743
+    }
+  ],
+  "include_raw": false,
+  "kind": "slow-matrix",
+  "manifest": "manifest.sha256",
+  "sanitization": {
+    "home_dir": "<HOME_DIR>",
+    "hostname": "<HOST>",
+    "measurements_altered": false,
+    "repo_root": "<REPO_ROOT>",
+    "source_dir": "<SOURCE_DIR>",
+    "tmp_paths": "<TMP_PATH>/..."
+  },
+  "source_label": "p0-slow-matrix"
+}

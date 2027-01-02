@@ -1,1 +1,9 @@
 testdata/bench/rollback-drill-*.txt -diff
+# 归档证据按原始抓取/日志保留（可能含尾部空格或文件尾空行），不从 whitespace 检查中改写内容
+testdata/bench/p0-baseline-gate-10k20k-2027-01-01/hardware.txt whitespace=-trailing-space,-blank-at-eof
+testdata/bench/p0-baseline-tls-10k-2027-01-01/hardware.txt whitespace=-trailing-space,-blank-at-eof
+testdata/bench/p0-full-window-default-10k-11m-2027-01-01/hardware.txt whitespace=-trailing-space,-blank-at-eof
+testdata/bench/p0-full-window-default-20k-11m-2027-01-01/hardware.txt whitespace=-trailing-space,-blank-at-eof
+testdata/bench/p0-full-window-default-50k-11m-2027-01-01/hardware.txt whitespace=-trailing-space,-blank-at-eof
+testdata/bench/p0-full-window-tls-10k-11m-2027-01-01/hardware.txt whitespace=-trailing-space,-blank-at-eof
+testdata/bench/p0-rollback-drill-2027-01-01/logs/*.log whitespace=-blank-at-eof

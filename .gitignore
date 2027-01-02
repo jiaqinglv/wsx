@@ -28,4 +28,8 @@ go.work
 .codebuddy/
 
 # 用于测试
-cmd 
+cmd
+
+# Python cache (auxiliary scripts)
+__pycache__/
+*.pyc

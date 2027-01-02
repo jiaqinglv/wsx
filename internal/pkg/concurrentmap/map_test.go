@@ -1,8 +1,11 @@
 package concurrentmap
 
 import (
+	"fmt"
 	"runtime"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"weak"
 )
@@ -160,25 +163,75 @@ func TestMapSnapshotIntoAndRangeInto(t *testing.T) {
 	}
 }
 
-func TestMapConcurrentReadWrite(_ *testing.T) {
+func TestMapConcurrentReadWrite(t *testing.T) {
 	m := NewMap[int, int]()
+	const workers = 8
+	const perWorker = 200
 	var wg sync.WaitGroup
-	for i := 0; i < 8; i++ {
+	for i := 0; i < workers; i++ {
 		wg.Add(1)
 		go func(base int) {
 			defer wg.Done()
-			for j := 0; j < 200; j++ {
-				key := base*200 + j
-				m.Set(key, key)
-				m.GetOrInsert(key, key)
-				_, _ = m.Get(key)
-				m.Del(key)
-				_ = m.Len()
-				_ = m.String()
+			for j := 0; j < perWorker; j++ {
+				key := base*perWorker + j
+				// 新 key 并发插入走 GetOrInsert loaded=false 路径。
+				if v, loaded := m.GetOrInsert(key, key); v != key || loaded {
+					t.Errorf("GetOrInsert new(%d) = %d,%v, want %d,false", key, v, loaded, key)
+				}
+				if m.Insert(key, key) {
+					t.Errorf("Insert existing(%d) = true, want false", key)
+				}
+				if v, loaded := m.GetOrInsert(key, key); v != key || !loaded {
+					t.Errorf("GetOrInsert existing(%d) = %d,%v, want %d,true", key, v, loaded, key)
+				}
+				if v, ok := m.Get(key); !ok || v != key {
+					t.Errorf("Get(%d) = %d,%v, want %d,true", key, v, ok, key)
+				}
+				// 每个 goroutine 最多持有一个未删除的 key，Len 必须落在 [1, workers]。
+				if got := m.Len(); got < 1 || got > workers {
+					t.Errorf("Len() = %d, want in [1,%d] while key %d live", got, workers, key)
+				}
+				if got := m.String(); !strings.HasPrefix(got, "map[") || !strings.HasSuffix(got, "]") || !strings.Contains(got, fmt.Sprintf("%d:%d", key, key)) {
+					t.Errorf("String() = %q, want map[...] containing %d:%d", got, key, key)
+				}
+				if !m.Del(key) {
+					t.Errorf("Del(%d) = false, want true", key)
+				}
 			}
 		}(i)
 	}
 	wg.Wait()
+	if got := m.Len(); got != 0 {
+		t.Fatalf("len after concurrent read/write = %d, want 0", got)
+	}
+
+	// 多个 goroutine 竞争同一批新 key：每个 key 恰好一次 loaded=false，其余为 loaded=true。
+	const sharedKeys = 32
+	var fresh atomic.Int64
+	var raceWG sync.WaitGroup
+	for i := 0; i < workers; i++ {
+		raceWG.Add(1)
+		go func() {
+			defer raceWG.Done()
+			for k := 0; k < sharedKeys; k++ {
+				key := 100000 + k
+				v, loaded := m.GetOrInsert(key, key)
+				if v != key {
+					t.Errorf("GetOrInsert shared(%d) = %d, want %d", key, v, key)
+				}
+				if !loaded {
+					fresh.Add(1)
+				}
+			}
+		}()
+	}
+	raceWG.Wait()
+	if got := fresh.Load(); got != sharedKeys {
+		t.Fatalf("concurrent fresh GetOrInsert count = %d, want %d", got, sharedKeys)
+	}
+	if got := m.Len(); got != sharedKeys {
+		t.Fatalf("len after concurrent inserts = %d, want %d", got, sharedKeys)
+	}
 }
 
 func TestMapSnapshotClearsOldReferencesAndNilMap(t *testing.T) {
@@ -344,28 +397,102 @@ func TestMapCompareAndDelete(t *testing.T) {
 	}
 }
 
-func TestMapCompareAndDeleteConcurrent(_ *testing.T) {
+func TestMapCompareAndDeleteConcurrent(t *testing.T) {
 	m := NewMap[int, int]()
 	const keys = 16
 	for i := 0; i < keys; i++ {
 		m.Set(i, i)
 	}
+
+	// 同一批 key 上的并发 CompareAndDelete：每个 key 仅首个匹配调用成功返回 true，
+	// 不匹配期望值的调用必须恒返回 false。
+	var successes [keys]atomic.Int32
+	var mismatchSuccess atomic.Int32
+	start := make(chan struct{})
 	var wg sync.WaitGroup
+	for g := 0; g < 8; g++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			for k := 0; k < keys; k++ {
+				if m.CompareAndDelete(k, k+1) {
+					mismatchSuccess.Add(1)
+				}
+				if m.CompareAndDelete(k, k) {
+					successes[k].Add(1)
+				}
+			}
+		}()
+	}
+	close(start)
+	wg.Wait()
+	if got := mismatchSuccess.Load(); got != 0 {
+		t.Fatalf("mismatched CompareAndDelete succeeded %d times, want 0", got)
+	}
+	for k := 0; k < keys; k++ {
+		if got := successes[k].Load(); got != 1 {
+			t.Fatalf("key %d CompareAndDelete success count = %d, want 1", k, got)
+		}
+	}
+	if got := m.Len(); got != 0 {
+		t.Fatalf("len after per-key race = %d, want 0", got)
+	}
+
+	// 混合 Set/CompareAndDelete/Get 并发压力：保留返回值统计，并持续校验值域合法。
+	const rounds = 200
+	var mixedSuccess atomic.Int64
 	for g := 0; g < 8; g++ {
 		wg.Add(1)
 		go func(base int) {
 			defer wg.Done()
-			for j := 0; j < 200; j++ {
+			for j := 0; j < rounds; j++ {
 				k := (base + j) % keys
 				v := (k + j) % 3
 				m.Set(k, v)
-				m.CompareAndDelete(k, v)
-				m.CompareAndDelete(k, v+1)
-				_, _ = m.Get(k)
+				if m.CompareAndDelete(k, v) {
+					mixedSuccess.Add(1)
+				}
+				if m.CompareAndDelete(k, v+1) {
+					mixedSuccess.Add(1)
+				}
+				got, ok := m.Get(k)
+				if ok && (got < 0 || got > 2) {
+					t.Errorf("Get(%d) returned out-of-range value %d", k, got)
+				}
 			}
 		}(g)
 	}
 	wg.Wait()
+	if got := mixedSuccess.Load(); got > 8*rounds*2 {
+		t.Fatalf("successful CompareAndDelete count = %d exceeds attempts %d", got, 8*rounds*2)
+	}
+
+	// 并发结束后状态必须自洽：容器内值域合法、无重复键、Len 与快照一致，
+	// 且对快照中每个条目按当前值 CompareAndDelete 必须成功并最终清空。
+	snap := m.SnapshotInto(nil)
+	if got := m.Len(); got != len(snap) {
+		t.Fatalf("len after concurrent CompareAndDelete = %d, snapshot len = %d", got, len(snap))
+	}
+	seen := make(map[int]struct{}, len(snap))
+	for _, entry := range snap {
+		if entry.Key < 0 || entry.Key >= keys {
+			t.Fatalf("unexpected key %d in final snapshot", entry.Key)
+		}
+		if entry.Value < 0 || entry.Value > 2 {
+			t.Fatalf("unexpected value %d for key %d in final snapshot", entry.Value, entry.Key)
+		}
+		if _, dup := seen[entry.Key]; dup {
+			t.Fatalf("duplicate key %d in final snapshot", entry.Key)
+		}
+		seen[entry.Key] = struct{}{}
+		if !m.CompareAndDelete(entry.Key, entry.Value) {
+			t.Fatalf("final CompareAndDelete(%d, %d) = false, want true", entry.Key, entry.Value)
+		}
+	}
+	if got := m.Len(); got != 0 {
+		t.Fatalf("len after final CompareAndDelete = %d, want 0", got)
+	}
 }
 
 func TestMapRangeIntoSnapshotConcurrentReentrant(t *testing.T) {

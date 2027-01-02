@@ -792,7 +792,7 @@ func TestRound4StatsAndAuxiliaryBranches(t *testing.T) {
 	srv.clients.Insert(1, covNewClient(4091, nil, srv))
 	sp, _ := NewSpace("stats-space", nil)
 	testAddServerSpace(srv, "stats-space", sp)
-	srv.pendingConns = 3
+	srv.legacyPendingConns = 3
 	sem, ok := srv.acquireOnConnectSlot()
 	if !ok {
 		t.Fatal("acquire slot failed")

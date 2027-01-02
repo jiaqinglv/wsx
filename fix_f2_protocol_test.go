@@ -15,7 +15,7 @@ func TestF2RootAutoLockDeferredUntilSuccess(t *testing.T) {
 	c.SetAuth(true)
 	var gotErr EventError
 	c.OnError = func(et EventError, _ error) { gotErr = et }
-	srv.OnBinaryMessage = func(uint32, *Client, *[]byte) error { return nil }
+	srv.SetOnBinaryMessage(func(uint32, *Client, *[]byte) error { return nil })
 	if !c.handleMessageWithScope(websocket.BinaryMessage, []byte{'W', 'S', 2}, nil, nil) {
 		t.Fatal("lenient malformed first frame should continue")
 	}

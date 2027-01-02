@@ -6,6 +6,7 @@ import (
 	"os"
 	"sort"
 	"strings"
+	"time"
 )
 
 // GenerateBaseline 从扫描图生成基线（用当前边计算外->内拓扑顺序，不伪造豁免）。
@@ -141,6 +142,22 @@ func compileExemptions(list []Exemption) (exemptionSet, []Issue) {
 		case "unresolved":
 			if e.File == "" && e.Function == "" && e.Expr == "" {
 				issues = append(issues, Issue{Kind: "invalid_exemption", Message: "unresolved exemption requires file, function or expr"})
+				continue
+			}
+			if strings.TrimSpace(e.Owner) == "" {
+				issues = append(issues, Issue{Kind: "invalid_exemption", Message: "unresolved exemption requires owner"})
+				continue
+			}
+			if strings.TrimSpace(e.Deadline) == "" {
+				issues = append(issues, Issue{Kind: "invalid_exemption", Message: "unresolved exemption requires deadline (YYYY-MM-DD)"})
+				continue
+			}
+			if _, err := time.Parse("2006-01-02", e.Deadline); err != nil {
+				issues = append(issues, Issue{Kind: "invalid_exemption", Message: "unresolved exemption deadline must be YYYY-MM-DD: " + e.Deadline})
+				continue
+			}
+			if e.Deadline < time.Now().Format("2006-01-02") {
+				issues = append(issues, Issue{Kind: "expired_exemption", Message: "unresolved exemption expired on " + e.Deadline + ": " + e.Reason})
 				continue
 			}
 			ex.unresolved = append(ex.unresolved, e)
@@ -283,22 +300,29 @@ func Check(b *Baseline, g *Graph) CheckReport {
 		baseUnresolved[unresolvedKey(u)] = u
 	}
 	observedUnresolved := map[string]bool{}
+	added, removed := 0, 0
 	for _, u := range g.Unresolved {
 		key := unresolvedKey(u)
 		observedUnresolved[key] = true
-		if _, ok := baseUnresolved[key]; !ok && !ex.unresolvedMatch(u) {
-			issues = append(issues, Issue{
-				Kind:    "unregistered_unresolved",
-				Message: fmt.Sprintf("unregistered unresolved %s:%d %s %s (%s)", u.File, u.Line, u.Function, u.Expr, u.Reason),
-			})
+		if _, ok := baseUnresolved[key]; !ok {
+			added++
+			if !ex.unresolvedMatch(u) {
+				issues = append(issues, Issue{
+					Kind:    "unregistered_unresolved",
+					Message: fmt.Sprintf("unregistered unresolved %s:%d %s %s (%s)", u.File, u.Line, u.Function, u.Expr, u.Reason),
+				})
+			}
 		}
 	}
 	for key, u := range baseUnresolved {
-		if !observedUnresolved[key] && !ex.unresolvedMatch(u) {
-			issues = append(issues, Issue{
-				Kind:    "stale_unresolved",
-				Message: fmt.Sprintf("baseline unresolved not observed: %s:%d %s %s (%s)", u.File, u.Line, u.Function, u.Expr, u.Reason),
-			})
+		if !observedUnresolved[key] {
+			removed++
+			if !ex.unresolvedMatch(u) {
+				issues = append(issues, Issue{
+					Kind:    "stale_unresolved",
+					Message: fmt.Sprintf("baseline unresolved not observed: %s:%d %s %s (%s)", u.File, u.Line, u.Function, u.Expr, u.Reason),
+				})
+			}
 		}
 	}
 
@@ -308,7 +332,15 @@ func Check(b *Baseline, g *Graph) CheckReport {
 		}
 		return issues[i].Message < issues[j].Message
 	})
-	return CheckReport{Issues: issues}
+	return CheckReport{
+		Issues:             issues,
+		Nodes:              len(g.Nodes),
+		Edges:              len(g.Edges),
+		UnresolvedCurrent:  len(g.Unresolved),
+		UnresolvedBaseline: len(b.Unresolved),
+		UnresolvedAdded:    added,
+		UnresolvedRemoved:  removed,
+	}
 }
 
 // findCycle 在锁边图中查找并返回一个环路径。

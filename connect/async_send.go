@@ -231,6 +231,7 @@ type asyncFrameKind uint8
 const (
 	asyncFrameData asyncFrameKind = iota
 	asyncFrameAuth
+	asyncFrameControl
 )
 
 // asyncFrame 是异步发送队列中的单个待写帧。
@@ -241,6 +242,7 @@ type asyncFrame struct {
 	size        int64
 	authDone    chan error
 	lease       *clientstate.PayloadLease
+	op          *syncOp
 }
 
 // sendQueue 每个 ClientConnect 会话独立持有的有界预分配环形发送队列与单写 worker 状态。
@@ -267,6 +269,11 @@ type sendQueue struct {
 	inFlightKind  asyncFrameKind
 	inFlightAuth  chan error
 	inFlightLease *clientstate.PayloadLease
+	inFlightOp    *syncOp
+
+	asyncEnabled  bool
+	syncWait      bool
+	unifiedWriter bool
 
 	started       bool
 	closing       bool
@@ -407,10 +414,24 @@ func (q *sendQueue) popFrameLocked() asyncFrame {
 	q.inFlightBytes = frame.size
 	q.inFlightKind = frame.kind
 	q.inFlightLease = frame.lease
+	q.inFlightOp = frame.op
+	if frame.op != nil && frame.op.state == syncOpQueued {
+		frame.op.state = syncOpWriting
+	}
 	if frame.kind == asyncFrameAuth {
 		q.inFlightAuth = frame.authDone
 	}
 	return frame
+}
+
+// clearInFlightLocked 清空在途预算字段但不计入成功写出计数。
+func (q *sendQueue) clearInFlightLocked() {
+	q.inFlightCount = 0
+	q.inFlightBytes = 0
+	q.inFlightKind = asyncFrameData
+	q.inFlightAuth = nil
+	q.inFlightLease = nil
+	q.inFlightOp = nil
 }
 
 // finishInFlightLocked 在持锁状态下结算当前 in-flight 帧并更新成功写出计数。
@@ -418,11 +439,7 @@ func (q *sendQueue) finishInFlightLocked() {
 	if q.inFlightCount > 0 && q.inFlightKind == asyncFrameData {
 		q.written++
 	}
-	q.inFlightCount = 0
-	q.inFlightBytes = 0
-	q.inFlightKind = asyncFrameData
-	q.inFlightAuth = nil
-	q.inFlightLease = nil
+	q.clearInFlightLocked()
 	q.grantWaitersLocked()
 }
 
@@ -502,6 +519,9 @@ func (q *sendQueue) closeWaitersLocked(err error) []*clientstate.PayloadLease {
 		if w.frame.lease != nil {
 			leases = append(leases, w.frame.lease)
 		}
+		if w.frame.op != nil {
+			w.frame.op.state = syncOpDone
+		}
 		w.frame = asyncFrame{}
 		close(w.done)
 		w = next
@@ -562,6 +582,10 @@ func (q *sendQueue) failLockedWithError(err error) ([]chan error, []*clientstate
 		if frame.kind == asyncFrameAuth && frame.authDone != nil {
 			waiters = append(waiters, frame.authDone)
 		}
+		if frame.op != nil && frame.op.result != nil {
+			frame.op.state = syncOpDone
+			waiters = append(waiters, frame.op.result)
+		}
 		if frame.lease != nil {
 			leases = append(leases, frame.lease)
 		}
@@ -576,6 +600,11 @@ func (q *sendQueue) failLockedWithError(err error) ([]chan error, []*clientstate
 	if q.inFlightLease != nil {
 		leases = append(leases, q.inFlightLease)
 		q.inFlightLease = nil
+	}
+	if q.inFlightOp != nil && q.inFlightOp.result != nil {
+		q.inFlightOp.state = syncOpDone
+		waiters = append(waiters, q.inFlightOp.result)
+		q.inFlightOp = nil
 	}
 	if q.inFlightKind == asyncFrameAuth && q.inFlightAuth != nil {
 		waiters = append(waiters, q.inFlightAuth)
@@ -892,18 +921,27 @@ func (c *ClientConnect) sendAuthAsync(data *[]byte) error {
 		return errConnectionClosed
 	}
 	if !q.started {
-		// Start 前 worker 未启动，同步写仍满足单写约束；持 q.mu 与 Start/Close 门闩线性化。
+		// Start 前同步写仍满足单写约束；释放 q.mu 执行网络写（无持锁 I/O），
+		// 与 Start 后 worker/控制帧经 lockWritePath 串行化。
+		q.mu.Unlock()
 		werr := c.writeMessage(websocket.BinaryMessage, frameData)
 		if werr != nil {
-			q.fatalErr = werr
-			q.cond.Broadcast()
+			q.mu.Lock()
+			closing := q.closing
+			if !closing {
+				q.fatalErr = werr
+				q.cond.Broadcast()
+			}
 			q.mu.Unlock()
+			if closing {
+				_ = c.Close()
+				return errConnectionClosed
+			}
 			c.asyncWorkerFail(q, werr, ws.WRITE_MESSAGE_ERROR, true, true)
 			_ = c.Close()
 			return werr
 		}
 		c.markAuthReady()
-		q.mu.Unlock()
 		return nil
 	}
 	if q.authPending {
@@ -980,8 +1018,8 @@ func (c *ClientConnect) asyncWriteMessage(messageType int, data []byte, deadline
 	if c == nil || c.sendMutex == nil {
 		return errors.New("client is nil")
 	}
-	c.sendMutex.Lock()
-	defer c.sendMutex.Unlock()
+	unlock := c.lockWritePath()
+	defer unlock()
 	conn, status := c.getConn()
 	if conn == nil || status == ws.CLOSED {
 		return errConnectionClosed
@@ -1041,6 +1079,7 @@ func (c *ClientConnect) runAsyncWorker() {
 
 // asyncWorkerLoop 是单写 worker 主循环：按优先级取帧、写出、结算预算并唤醒等待者。
 func (c *ClientConnect) asyncWorkerLoop(q *sendQueue) {
+loop:
 	for {
 		var (
 			frame     asyncFrame
@@ -1057,6 +1096,19 @@ func (c *ClientConnect) asyncWorkerLoop(q *sendQueue) {
 			if q.count == 0 && !q.hbPending {
 				q.cond.Wait()
 				continue
+			}
+			if q.count > 0 {
+				head := q.ring[q.head]
+				if head.op != nil && head.op.state == syncOpCanceled {
+					skipped := q.popFrameLocked()
+					q.clearInFlightLocked()
+					lease := skipped.lease
+					q.grantWaitersLocked()
+					q.mu.Unlock()
+					abortConnectLease(lease)
+					faultpoint.Trigger(faultpoint.PointBudgetRelease)
+					continue loop
+				}
 			}
 			now := time.Now()
 			var expired bool
@@ -1097,7 +1149,18 @@ func (c *ClientConnect) asyncWorkerLoop(q *sendQueue) {
 			data = frame.data
 		}
 		// 锁外执行网络写，避免慢连接阻塞入队与取消。
-		err := c.writeAsyncFrame(frame, messageType, data, deadline)
+		writeOp := func() error {
+			if !heartbeat && frame.kind == asyncFrameControl {
+				return c.asyncWriteControl(messageType, data, deadline)
+			}
+			return c.writeAsyncFrame(frame, messageType, data, deadline)
+		}
+		var err error
+		if c.writePool != nil {
+			err = c.writePool.Do(writeOp)
+		} else {
+			err = writeOp()
+		}
 		if err != nil {
 			// 写失败按是否处于关闭排空阶段分类：排空失败静默收敛，普通写失败上报 WRITE_MESSAGE_ERROR。
 			frame.data = nil
@@ -1124,6 +1187,12 @@ func (c *ClientConnect) asyncWorkerLoop(q *sendQueue) {
 			q.inFlightHB = nil
 		} else {
 			q.finishInFlightLocked()
+			if frame.op != nil {
+				frame.op.state = syncOpDone
+				if frame.op.result != nil {
+					frame.op.result <- nil
+				}
+			}
 		}
 		q.mu.Unlock()
 		if isAuth {

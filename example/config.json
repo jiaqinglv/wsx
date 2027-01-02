@@ -19,5 +19,10 @@
   "default_accept_auth": false,
   "auth_timeout_seconds": 10,
   "max_connections": 1000,
-  "max_queued_bytes": 67108864
+  "max_queued_bytes": 67108864,
+  "heartbeat_scan_mode": "index",
+  "shared_payload_single_charge": true,
+  "server_clients_shards": 16,
+  "on_connect_combined_quota": true,
+  "client_error_report_mode": "sync"
 }

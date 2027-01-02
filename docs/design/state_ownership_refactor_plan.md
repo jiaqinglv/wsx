@@ -1,6 +1,8 @@
 # 客户端与服务端状态归属重构方案
 
-> **当前状态（2026-12-24，基线 `572fdbd`，B16–B23 已完成）**：目标 owner 抽取与根包接入已全部完成：`internal/clientstate.OutboxQueue` 单一 owner（发送队列/在途/强关结算）、`internal/clientstate.ReportQueue/ConnState/Identity/CloseOutcome/CloseResult/LocalBudget/PayloadLease`、`internal/serverstate.Lifecycle/StopState/StopProgress/Metrics`、`internal/registry`、`internal/broadcaststate.Hub`、`internal/spacemanager.Manager` 单一数据源、`internal/lograte`/`internal/logsample` 已接入根包/connect（默认关闭零包装），Pool 锁采样为 opt-in，`prometheus.Histogram` 为独立 opt-in 包（未接入根包/connect 埋点、未自动注册）；根包/connect 字段与锁已私有化，live Map 收紧、`SetClients/SetSpaces` 收紧；`ServerMutex` 已拆为 `serverMutex`+`spacesMu`+`heartbeatIndexMu`+`addrMu`+`callbackCfgMu`（保留 `serverLock()`/`fallbackServerMutex` 兼容）；lockgraph 基线 97 节点 / 53 边 / 157 未解析（`unresolved` 为新增跨函数/泛型调用保守标记，用于人工复核而非已解析锁边）、`scripts/releasecheck` OK；第五轮 F1–F9 已修复（见 `design_issues_report_round5.md` 顶部状态）。待办/发布流程项见 `remaining_batches_blockers.md`（不限于范围外四项）；本文第 1/3/4 节保留历史现状/锁边记录，最新状态以本块与 `v2_breaking_changes.md`、`remaining_batches_blockers.md` 为准。
+> **2027-01-01 工作树后续实施备注（未提交）**：Round6 A4 状态归属/投影收敛已落地——删除 `registrationTokenSeq`，`registryEpoch` 改 `registry.Epoch()`/`legacyRegistryEpoch`，`pendingConns` 改 `registry.Pending()`/`legacyPendingConns`，生产 `stopRunning/stopDone/stopErr` 收敛到 `stopState`（测试兼容 `stopCompat` 保留），`state/lifecycle` 共享原子存储（`ws.lifecycle.BindState(&ws.state)`），公开 `Client` 身份字段改为只读同步点；A5 `space_adapter.go` 删除 5 张重复表（仅留 spaces/合并 index/memberClients 与失效规则），未注册空间不再取全局 `unreg.relMu`，`internal/spacemanager/shadow_diff.go` 等测试专用代码移至 `_test.go`；PF-02 完整 Option C（独立 `heartbeatCompatMu` + compat 不可变 COW 快照 + `heartbeatPublished` 成对发布）；根包新增 `write_engine.go` P2（writer_pool 默认仍 false）；Round6 A1–A7 与 PRF-6c 模板 §4.6 已同步。lockgraph 当前 119 节点 / 103 边 / 200 未解析（107/59/158、100/56/157、98/54/157 为历史）；本地验证声明（原始日志未归档），外部项仍 NOT EXECUTED。
+
+> **当前状态（2026-12-24，基线 `572fdbd`，B16–B23 已完成）**：目标 owner 抽取与根包接入已全部完成：`internal/clientstate.OutboxQueue` 单一 owner（发送队列/在途/强关结算）、`internal/clientstate.ReportQueue/ConnState/Identity/CloseOutcome/CloseResult/LocalBudget/PayloadLease`、`internal/serverstate.Lifecycle/StopState/StopProgress/Metrics`、`internal/registry`、`internal/broadcaststate.Hub`、`internal/spacemanager.Manager` 单一数据源、`internal/lograte`/`internal/logsample` 已接入根包/connect（默认关闭零包装），Pool 锁采样为 opt-in，`prometheus.Histogram` 为独立 opt-in 包（未接入根包/connect 埋点、未自动注册）；根包/connect 字段与锁已私有化，live Map 收紧、`SetClients/SetSpaces` 收紧；`ServerMutex` 已拆为 `serverMutex`+`spacesMu`+`heartbeatIndexMu`+`addrMu`+`callbackCfgMu`（保留 `serverLock()`/`fallbackServerMutex` 兼容）；lockgraph 当时基线 100 节点 / 56 边 / 157 未解析（历史；当前 2027-01-01 工作树 119 节点 / 103 边 / 200 未解析，且已移除 callbackCfgMu；`unresolved` 为跨函数/泛型调用保守标记，用于人工复核而非已解析锁边）、`scripts/releasecheck` OK；第五轮 F1–F9 已修复（见 `design_issues_report_round5.md` 顶部状态）。待办/发布流程项见 `remaining_batches_blockers.md`（不限于范围外四项）；本文第 1/3/4 节保留历史现状/锁边记录，最新状态以本块与 `v2_breaking_changes.md`、`remaining_batches_blockers.md` 为准。
 
 - 日期：2026-12-22（经子代理审查后修订；2026-12-24 收尾状态同步）
 - 范围：根包 `ws` 中 `Server`/`Client`/`Space` 及 `space_async.go`、`stop_notify.go`、`heartbeat_index.go` 的状态归属与锁边界规划
@@ -104,7 +106,7 @@
 
 ### 4.1 固定锁层级（现状登记与目标约束）
 
-> **2026-12-24 收尾**：以下 1–3 为 2026-12-22 历史锁边登记；B16c 已完成 `ServerMutex` 真正拆锁（`serverMutex`（clients/registry/pending 域）+ `spacesMu` + `heartbeatIndexMu` + `addrMu` + `callbackCfgMu`，保留 `serverLock()`/`fallbackServerMutex` 兼容），B20 S2 已移除包级 `spaceRelationMu`（改由 `spacemanager` 适配器 `relMu` 串行化），`Client/Space/Server` 公开字段与锁已私有化；机械锁序检查已由 `internal/lockgraph` + `scripts/lockgraph/main.go` 接入 CI，基线 `docs/design/lock_graph.json` 为 97 节点 / 53 边 / 157 未解析（`server_lock_split_test.go` 覆盖拆锁）。历史边（`spaceRelationMu`、`ServerMutex -> heartbeatStateMu` 等）保留作迁移依据，新增/调整锁仍不得引入反向边。
+> **2026-12-24 收尾**：以下 1–3 为 2026-12-22 历史锁边登记；B16c 已完成 `ServerMutex` 真正拆锁（`serverMutex`（clients/registry/pending 域）+ `spacesMu` + `heartbeatIndexMu` + `addrMu` + `callbackCfgMu`，保留 `serverLock()`/`fallbackServerMutex` 兼容），B20 S2 已移除包级 `spaceRelationMu`（改由 `spacemanager` 适配器 `relMu` 串行化），`Client/Space/Server` 公开字段与锁已私有化；机械锁序检查已由 `internal/lockgraph` + `scripts/lockgraph/main.go` 接入 CI，基线 `docs/design/lock_graph.json` 当时为 100 节点 / 56 边 / 157 未解析（历史；当前 119/103/200）（`server_lock_split_test.go` 覆盖拆锁）。历史边（`spaceRelationMu`、`ServerMutex -> heartbeatStateMu` 等）保留作迁移依据，新增/调整锁仍不得引入反向边。
 
 历史主要锁边（2026-12-22 登记）：
 
@@ -119,7 +121,7 @@
    - `closingMu -> stopNotify.mu`；`outcome.errOnce -> reportQ.mu/stopNotifyMu/notify.mu/closeErrMu/closedErrMu/closingMu/signalCloseDone`（`finalizeCloseOutcome` 内会同步等待上报回调、释放 stop 槽位）；`stopNotifyMu -> stopNotifier.mu`（已登记）；`serverLock -> callbackCfgMu`（`callbackCfgMu` 保持叶子锁）。
    - `SetAuth` 刻意先释放 `Client.RWMutex` 再用 `TryLock` 取 `serverLock`，失败进入 `heartbeatRearmPending`，不得引入 `Client.RWMutex -> ServerMutex` 反向边。
 3. 其它需登记的小锁/锁域（当前）：`SendMutex`（按现有设计在阻塞网络写期间持有，属于明确例外，不得扩大持锁范围）、`HeartbeatTimeRWMutex`、`Client.rwMutex`、`Space.spaceMutex`、`inFlightMu`、`ReportQueue.mu`、`closedErrMu`、`StopProgress.mu`、`stopNotifyMu`、`heartbeatStateMu`、`heartbeatRearmMu`、`heartbeatIndexMu`、`addrMu`、`callbackCfgMu`、`spaceBroadcastInitMu`、hub/coordinator `mu`、`tlsConfigMu`、`tlsReloadMu`、`connProtocol.mu`、`cfgGenMu`、`taskMu`、`onConnectMu/authMu`、`memberBufMu`、`goroutineSet.shard.mu`、`FlightTracker.mu/waiters`、`stopNotifier.mu`、`serverstate.StopState.mu`、`spaceManagerAdapter.mu/relMu`、`broadcaststate.Hub.mu`、`Task.mu`、`clientstate.ConnState.mu/hbMu`、Map 内部锁、包级 fallback 锁；完整清单以 `docs/design/lock_graph.json` 与 lockgraph `-check` 为准。
-4. 锁节点/边清单已由脚本生成并在 CI 以 `scripts/lockgraph/main.go -check -baseline docs/design/lock_graph.json` 机械约束（当前 97 节点 / 53 边 / 157 未解析），后续新增/修改锁仍需通过该门禁并同步基线。
+4. 锁节点/边清单已由脚本生成并在 CI 以 `scripts/lockgraph/main.go -check -baseline docs/design/lock_graph.json` 机械约束（当前 119 节点 / 103 边 / 200 未解析；100/56/157 为历史），后续新增/修改锁仍需通过该门禁并同步基线。
 
 规则：
 - 禁止持任何上层状态锁调用用户回调 `OnAuth/OnConnect/OnClosed/OnError/SpaceAuth` 等；回调前后使用快照/状态机方法完成校验。
@@ -179,11 +181,11 @@
 
 ### Phase 3：注册表与心跳状态分离（B16b/B16c 已完成）
 
-- **历史阻塞（已解除）**：2026-12-22 时 `ServerMutex` 为公开字段且同时保护多域；B16c 已完成真正拆锁：`ServerMutex` 私有化并拆为 `serverMutex`（clients/registry/pending 域）+ `spacesMu` + `heartbeatIndexMu` + `addrMu` + `callbackCfgMu`，保留 `serverLock()`/`fallbackServerMutex` 兼容；`server_lock_split_test.go` 与 lockgraph 97 节点 / 53 边 / 157 未解析确认锁序，`ServerMutex -> heartbeatStateMu` 历史嵌套边已消除（时钟/配置锁外预取）。
+- **历史阻塞（已解除）**：2026-12-22 时 `ServerMutex` 为公开字段且同时保护多域；B16c 已完成真正拆锁：`ServerMutex` 私有化并拆为 `serverMutex`（clients/registry/pending 域）+ `spacesMu` + `heartbeatIndexMu` + `addrMu` + `callbackCfgMu`，保留 `serverLock()`/`fallbackServerMutex` 兼容；`server_lock_split_test.go` 与当时 lockgraph 100 节点 / 56 边 / 157 未解析确认锁序（历史；当前 119/103/200，且已移除 callbackCfgMu），`ServerMutex -> heartbeatStateMu` 历史嵌套边已消除（时钟/配置锁外预取）。
 - **已落地**：
   - `internal/registry.Clients` 已接入根包 `Server.clients`/`pendingConns`/token/epoch 与删除/心跳清理/Stop 准入，提供测试快照与只读投影；`clientsSnapshot` 等 helper 已补。
   - 心跳纯索引/协调器已抽取并接入根包，锁域独立（`heartbeatIndexMu`/`heartbeatStateMu`/`heartbeatScanMu`/`heartbeatRearmMu`）；保留 `heartbeatCompat`/rearm/fallback/shadow 逻辑与 `heartbeatScanMu` 单飞，`BenchmarkCheckHeartbeat10000` 等基准/分配门禁保持。
-- 验收：锁边清单已由 `scripts/lockgraph/main.go -check` 机械校验（历史基线 `2df6367` 为历史记录；当前 97 节点 / 53 边 / 157 未解析）；心跳索引/兼容/回退/影子/rearm/停止清理与 10k 扫描基准不退化（B23 门禁覆盖）。
+- 验收：锁边清单已由 `scripts/lockgraph/main.go -check` 机械校验（历史基线 `2df6367` 为历史记录；当前 119 节点 / 103 边 / 200 未解析（100/56/157 为历史））；心跳索引/兼容/回退/影子/rearm/停止清理与 10k 扫描基准不退化（B23 门禁覆盖）。
 
 ### Phase 4：根包成员事务收敛与只读快照（非破坏，先于正式 SpaceManager；2026-12-22 已实施）
 

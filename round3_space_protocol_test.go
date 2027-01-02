@@ -915,10 +915,11 @@ func TestRound3BinaryRouterBindServer(t *testing.T) {
 	r.BindServer(nil)
 	srv := covServer()
 	r.BindServer(srv)
-	if srv.OnBinaryMessage == nil {
-		t.Fatal("BindServer did not set OnBinaryMessage")
+	handler := srv.currentBinaryHandler()
+	if handler == nil {
+		t.Fatal("BindServer did not publish binary handler")
 	}
-	if err := srv.OnBinaryMessage(42, nil, nil); err != nil {
+	if err := handler(42, nil, nil); err != nil {
 		t.Fatalf("bound handler err = %v", err)
 	}
 }

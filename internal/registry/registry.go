@@ -86,17 +86,23 @@ type Reservation struct {
 // 必须通过 New 创建。nil *Registry 的所有方法安全且不修改状态：
 // 查询类返回零值/false，修改类返回对应错误。
 type Registry struct {
-	mu sync.RWMutex
+	// 锁域固定顺序：mu -> tokensMu -> resMu；任何路径不得反向获取。
+	// mu 保护 entries/maxCapacity/epoch/closed，并作为所有写事务的最外层锁；
+	// tokensMu 保护 tokens/nextToken；resMu 保护 reservations/nextResSeq。
+	// 只读快路径可仅持单个内层读锁（TokenInUse/TokenSequence/Pending）。
+	mu       sync.RWMutex
+	tokensMu sync.RWMutex
+	resMu    sync.RWMutex
 
 	maxCapacity int
-	nextToken   uint64 // 已分配的自动 token 序号（低位）
-	nextResSeq  uint64 // 已创建的最大预留序号
+	nextToken   uint64 // 已分配的自动 token 序号（低位），受 tokensMu 保护
+	nextResSeq  uint64 // 已创建的最大预留序号，受 resMu 保护
 	epoch       uint64
 	closed      bool
 
-	entries      map[int64]Entry
-	tokens       map[uint64]int64    // token -> 占用条目的 ID（token 全局唯一）
-	reservations map[uint64]struct{} // 以 Reservation.Seq 为键
+	entries      map[int64]Entry     // 受 mu 保护
+	tokens       map[uint64]int64    // token -> 占用条目的 ID（受 tokensMu 保护）
+	reservations map[uint64]struct{} // 以 Reservation.Seq 为键（受 resMu 保护）
 }
 
 // New 创建注册表。maxCapacity == 0 表示无限制；负数或超过
@@ -135,7 +141,10 @@ func (r *Registry) Reserve() (Reservation, error) {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.ensureStorageLocked()
+	r.resMu.Lock()
+	defer r.resMu.Unlock()
+	r.ensureEntriesLocked()
+	r.ensureReservationsLocked()
 
 	if r.closed {
 		return Reservation{}, ErrAdmissionClosed
@@ -159,6 +168,8 @@ func (r *Registry) ReleaseReservation(res Reservation) bool {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.resMu.Lock()
+	defer r.resMu.Unlock()
 	if _, ok := r.reservations[res.Seq]; !ok {
 		return false
 	}
@@ -167,8 +178,9 @@ func (r *Registry) ReleaseReservation(res Reservation) bool {
 	return true
 }
 
-// ensureTokenIndexLocked 确保 token 索引已初始化；对零值或手工构造的
-// Registry，索引缺失时从 entries 重建，避免陈旧/缺失索引。
+// ensureTokenIndexLocked 确保 token 索引已初始化；调用方必须持 tokensMu 写锁，
+// 且持 mu（读或写）锁以稳定 entries。对零值或手工构造的 Registry，
+// 索引缺失时从 entries 重建，避免陈旧/缺失索引。
 func (r *Registry) ensureTokenIndexLocked() {
 	if r.tokens != nil {
 		return
@@ -179,15 +191,18 @@ func (r *Registry) ensureTokenIndexLocked() {
 	}
 }
 
-// ensureStorageLocked 确保内部 map 在零值 Registry 上也已初始化。
-func (r *Registry) ensureStorageLocked() {
+// ensureEntriesLocked 确保条目 map 已初始化；调用方必须持 mu 写锁。
+func (r *Registry) ensureEntriesLocked() {
 	if r.entries == nil {
 		r.entries = make(map[int64]Entry)
 	}
+}
+
+// ensureReservationsLocked 确保预留 map 已初始化；调用方必须持 resMu 写锁。
+func (r *Registry) ensureReservationsLocked() {
 	if r.reservations == nil {
 		r.reservations = make(map[uint64]struct{})
 	}
-	r.ensureTokenIndexLocked()
 }
 
 // nextAutoTokenLocked 生成下一个自动 token；序列耗尽时返回 0, false。
@@ -199,7 +214,8 @@ func (r *Registry) nextAutoTokenLocked() (uint64, bool) {
 	return r.nextToken | TokenNamespaceBit, true
 }
 
-// tokenInUseLocked 在锁内检查 token 是否已占用。
+// tokenInUseLocked 在锁内检查 token 是否已占用；调用方必须持 mu（读或写）
+// 锁与 tokensMu 写锁。
 func (r *Registry) tokenInUseLocked(token uint64) bool {
 	r.ensureTokenIndexLocked()
 	_, ok := r.tokens[token]
@@ -224,14 +240,19 @@ func (r *Registry) register(id int64, token, owner uint64) (uint64, error) {
 	if r == nil || !validID(id) {
 		return 0, ErrInvalidID
 	}
+	now := time.Now()
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.registerLocked(id, token, owner)
+	r.tokensMu.Lock()
+	defer r.tokensMu.Unlock()
+	return r.registerLocked(id, token, owner, now)
 }
 
-// registerLocked 在锁内执行注册并维护 token 索引。
-func (r *Registry) registerLocked(id int64, token, owner uint64) (uint64, error) {
-	r.ensureStorageLocked()
+// registerLocked 在锁内执行注册并维护 token 索引；调用方持 mu 与 tokensMu
+// 写锁，并同步持有 mu 写锁以稳定只读 len(reservations) 的容量检查。
+func (r *Registry) registerLocked(id int64, token, owner uint64, now time.Time) (uint64, error) {
+	r.ensureEntriesLocked()
+	r.ensureTokenIndexLocked()
 	if r.closed {
 		return 0, ErrAdmissionClosed
 	}
@@ -252,7 +273,7 @@ func (r *Registry) registerLocked(id int64, token, owner uint64) (uint64, error)
 	if _, inUse := r.tokens[resolved]; inUse {
 		return 0, ErrTokenExhausted
 	}
-	r.entries[id] = Entry{ID: id, Token: resolved, RegisteredAt: time.Now(), Owner: owner}
+	r.entries[id] = Entry{ID: id, Token: resolved, RegisteredAt: now, Owner: owner}
 	r.tokens[resolved] = id
 	r.epoch++
 	return resolved, nil
@@ -275,9 +296,16 @@ func (r *Registry) registerReserved(id int64, token, owner uint64, res Reservati
 	if r == nil || !validID(id) {
 		return 0, ErrInvalidID
 	}
+	now := time.Now()
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.ensureStorageLocked()
+	r.tokensMu.Lock()
+	defer r.tokensMu.Unlock()
+	r.resMu.Lock()
+	defer r.resMu.Unlock()
+	r.ensureEntriesLocked()
+	r.ensureTokenIndexLocked()
+	r.ensureReservationsLocked()
 
 	if r.closed {
 		return 0, ErrAdmissionClosed
@@ -299,11 +327,11 @@ func (r *Registry) registerReserved(id int64, token, owner uint64, res Reservati
 		}
 		resolved = auto
 	}
-	if r.tokenInUseLocked(resolved) {
+	if _, inUse := r.tokens[resolved]; inUse {
 		return 0, ErrTokenExhausted
 	}
 	delete(r.reservations, res.Seq)
-	r.entries[id] = Entry{ID: id, Token: resolved, RegisteredAt: time.Now(), Owner: owner}
+	r.entries[id] = Entry{ID: id, Token: resolved, RegisteredAt: now, Owner: owner}
 	r.tokens[resolved] = id
 	r.epoch++
 	return resolved, nil
@@ -318,6 +346,8 @@ func (r *Registry) Remove(id int64, expectedToken uint64) (bool, error) {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.tokensMu.Lock()
+	defer r.tokensMu.Unlock()
 	e, ok := r.entries[id]
 	if !ok {
 		return false, ErrEntryNotFound
@@ -343,6 +373,8 @@ func (r *Registry) CompareAndDelete(id int64, expectedOwner uint64) (bool, error
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.tokensMu.Lock()
+	defer r.tokensMu.Unlock()
 	e, ok := r.entries[id]
 	if !ok {
 		return false, ErrEntryNotFound
@@ -432,8 +464,8 @@ func (r *Registry) Pending() int {
 	if r == nil {
 		return 0
 	}
-	r.mu.RLock()
-	defer r.mu.RUnlock()
+	r.resMu.RLock()
+	defer r.resMu.RUnlock()
 	return len(r.reservations)
 }
 
@@ -516,6 +548,7 @@ func (r *Registry) SnapshotState() State {
 		return State{Entries: []Entry{}, Pending: []Reservation{}}
 	}
 	r.mu.RLock()
+	r.resMu.RLock()
 	epoch := r.epoch
 	closed := r.closed
 	entries := r.copyEntriesLocked()
@@ -523,6 +556,7 @@ func (r *Registry) SnapshotState() State {
 	for seq := range r.reservations {
 		pending = append(pending, Reservation{Seq: seq})
 	}
+	r.resMu.RUnlock()
 	r.mu.RUnlock()
 	sortEntries(entries)
 	slices.SortFunc(pending, func(a, b Reservation) int { return cmp.Compare(a.Seq, b.Seq) })
@@ -536,12 +570,23 @@ func (r *Registry) SnapshotState() State {
 
 // TokenInUse 报告给定非零 token 是否已被条目占用；用于受信任调用方查询
 // token 唯一性与重建前校验。token 为 0 或 nil 注册表返回 false。
+// 常规路径只持读锁并发查询；仅当索引尚未初始化（零值/手工构造 Registry）时
+// 升级为排他锁惰性重建索引。
 func (r *Registry) TokenInUse(token uint64) bool {
 	if r == nil || token == 0 {
 		return false
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
+	r.tokensMu.RLock()
+	if r.tokens != nil {
+		_, inUse := r.tokens[token]
+		r.tokensMu.RUnlock()
+		return inUse
+	}
+	r.tokensMu.RUnlock()
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	r.tokensMu.Lock()
+	defer r.tokensMu.Unlock()
 	return r.tokenInUseLocked(token)
 }
 
@@ -554,7 +599,10 @@ func (r *Registry) RotateToken(id int64, expectedToken, newToken uint64) (uint64
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.ensureStorageLocked()
+	r.tokensMu.Lock()
+	defer r.tokensMu.Unlock()
+	r.ensureEntriesLocked()
+	r.ensureTokenIndexLocked()
 	e, ok := r.entries[id]
 	if !ok {
 		return 0, ErrEntryNotFound
@@ -593,6 +641,8 @@ func (r *Registry) RebuildTokens() (int, error) {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.tokensMu.Lock()
+	defer r.tokensMu.Unlock()
 	return r.rebuildTokensLocked(false)
 }
 
@@ -605,6 +655,8 @@ func (r *Registry) RebuildTokensOrReset() (int, error) {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.tokensMu.Lock()
+	defer r.tokensMu.Unlock()
 	n, err := r.rebuildTokensLocked(false)
 	if err == nil {
 		return n, nil
@@ -654,7 +706,7 @@ func (r *Registry) TokenSequence() uint64 {
 	if r == nil {
 		return 0
 	}
-	r.mu.RLock()
-	defer r.mu.RUnlock()
+	r.tokensMu.RLock()
+	defer r.tokensMu.RUnlock()
 	return r.nextToken
 }

@@ -7,6 +7,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"math/big"
@@ -707,5 +708,87 @@ func TestTLSReloadIntervalConfig(t *testing.T) {
 	if _, err := LoadConfig(write("tls-reload-bad.json", `{"addr":"127.0.0.1:0","tls_reload_interval_seconds":-2}`)); err == nil ||
 		!errors.Is(err, apierror.ErrConfigInvalid) {
 		t.Fatalf("LoadConfig negative tls reload err=%v, want ErrConfigInvalid", err)
+	}
+}
+
+func TestDefaultizationCompatDefaultsAndExplicitFallbacks(t *testing.T) {
+	// 默认归一化：heartbeat index、shared single-charge 开启、server clients 16 分片。
+	zero := &WSConfig{Addr: "127.0.0.1:0"}
+	zero.ApplyDefaults()
+	if zero.HeartbeatScanMode != "index" || !zero.SharedPayloadSingleCharge ||
+		zero.SharedPayloadLegacyBilling || zero.ServerClientsShards != 16 {
+		t.Fatalf("defaultization mismatch: %+v", zero)
+	}
+	if err := zero.Validate(); err != nil {
+		t.Fatalf("defaultized config should validate: %v", err)
+	}
+	// 显式 legacy/shadow 心跳模式仍可用。
+	for _, mode := range []string{"legacy", "shadow"} {
+		cfg := &WSConfig{Addr: "127.0.0.1:0", HeartbeatScanMode: mode}
+		cfg.ApplyDefaults()
+		if cfg.HeartbeatScanMode != mode {
+			t.Fatalf("explicit heartbeat mode %q rewritten to %q", mode, cfg.HeartbeatScanMode)
+		}
+		if err := cfg.Validate(); err != nil {
+			t.Fatalf("heartbeat mode %q validate: %v", mode, err)
+		}
+	}
+	// Go 显式回退：legacy billing 优先关闭单次计费；显式 1 单分片保持。
+	legacy := &WSConfig{Addr: "127.0.0.1:0", SharedPayloadSingleCharge: true, SharedPayloadLegacyBilling: true, ServerClientsShards: 1}
+	legacy.ApplyDefaults()
+	if legacy.SharedPayloadSingleCharge || !legacy.SharedPayloadLegacyBilling || legacy.ServerClientsShards != 1 {
+		t.Fatalf("legacy fallback mismatch: %+v", legacy)
+	}
+
+	dir := t.TempDir()
+	write := func(name, content string) string {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	// JSON 未配置 -> 新默认。
+	defaulted, err := LoadConfig(write("pf-default.json", `{"addr":"127.0.0.1:0"}`))
+	if err != nil || defaulted.HeartbeatScanMode != "index" || !defaulted.SharedPayloadSingleCharge ||
+		defaulted.ServerClientsShards != 16 {
+		t.Fatalf("LoadConfig defaultized = %+v err=%v", defaulted, err)
+	}
+	// JSON 显式 false/0 兼容回退，Clone/再次 ApplyDefaults 保持。
+	explicit, err := LoadConfig(write("pf-explicit.json",
+		`{"addr":"127.0.0.1:0","shared_payload_single_charge":false,"server_clients_shards":0,"heartbeat_scan_mode":"legacy"}`))
+	if err != nil || explicit.SharedPayloadSingleCharge || explicit.ServerClientsShards != 0 ||
+		explicit.HeartbeatScanMode != "legacy" {
+		t.Fatalf("LoadConfig explicit fallback = %+v err=%v", explicit, err)
+	}
+	cloned := explicit.Clone()
+	cloned.ApplyDefaults()
+	if cloned.SharedPayloadSingleCharge || cloned.ServerClientsShards != 0 {
+		t.Fatalf("Clone lost explicit fallback flags: %+v", cloned)
+	}
+	// JSON 显式 true/1 保持。
+	enabled, err := LoadConfig(write("pf-enabled.json",
+		`{"addr":"127.0.0.1:0","shared_payload_single_charge":true,"server_clients_shards":1}`))
+	if err != nil || !enabled.SharedPayloadSingleCharge || enabled.ServerClientsShards != 1 {
+		t.Fatalf("LoadConfig explicit enabled = %+v err=%v", enabled, err)
+	}
+	// legacy billing 字段经 JSON 透传并强制旧逻辑。
+	legacyJSON, err := LoadConfig(write("pf-legacy.json",
+		`{"addr":"127.0.0.1:0","shared_payload_legacy_billing":true}`))
+	if err != nil || legacyJSON.SharedPayloadSingleCharge || !legacyJSON.SharedPayloadLegacyBilling {
+		t.Fatalf("LoadConfig legacy billing = %+v err=%v", legacyJSON, err)
+	}
+
+	// UnmarshalJSON 分支：nil 接收者、非对象、未知字段。
+	var nilCfg *WSConfig
+	if err := nilCfg.UnmarshalJSON([]byte(`{}`)); err == nil {
+		t.Fatal("nil receiver UnmarshalJSON should fail")
+	}
+	var bad WSConfig
+	if err := json.Unmarshal([]byte(`[]`), &bad); err == nil {
+		t.Fatal("array JSON should fail")
+	}
+	if err := json.Unmarshal([]byte(`{"addr":"x","unknown":true}`), &bad); err == nil {
+		t.Fatal("unknown field should fail")
 	}
 }

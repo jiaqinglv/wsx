@@ -29,22 +29,50 @@ func mustCreateSpace(t *testing.T, m *Manager, spaceKey string) {
 	}
 }
 
+func testSetSpace(m *Manager, spaceKey string, members map[int64]uint64) {
+	shard := m.shardFor(spaceKey)
+	ensureShardLocked(shard)
+	shard.spaces[spaceKey] = members
+}
+
+func testSetMemberSeq(m *Manager, spaceKey string, seq uint64) {
+	shard := m.shardFor(spaceKey)
+	ensureShardLocked(shard)
+	shard.memberSeq[spaceKey] = seq
+}
+
+func testResetSpaces(m *Manager, spaces map[string]map[int64]uint64) {
+	for i := range m.shards {
+		m.shards[i].spaces = nil
+		m.shards[i].memberSeq = nil
+		m.shards[i].memberVersion = nil
+	}
+	for spaceKey, members := range spaces {
+		testSetSpace(m, spaceKey, members)
+	}
+}
+
 func checkInvariants(t *testing.T, m *Manager) {
 	t.Helper()
 	m.mu.RLock()
+	m.rlockAllShards()
+	defer m.runlockAllShards()
 	defer m.mu.RUnlock()
 
 	forward := 0
-	for spaceKey, members := range m.spaces {
-		if members == nil {
-			t.Fatalf("space %q has nil members map", spaceKey)
-		}
-		for clientID, token := range members {
-			forward++
-			reverse := m.clientSpaces[clientID]
-			got, ok := reverse[spaceKey]
-			if !ok || got != token {
-				t.Fatalf("reverse mismatch for client %d space %q: got (%d,%v), want (%d,true)", clientID, spaceKey, got, ok, token)
+	for i := range m.shards {
+		shard := &m.shards[i]
+		for spaceKey, members := range shard.spaces {
+			if members == nil {
+				t.Fatalf("space %q has nil members map", spaceKey)
+			}
+			for clientID, token := range members {
+				forward++
+				reverse := m.clientSpaces[clientID]
+				got, ok := reverse[spaceKey]
+				if !ok || got != token {
+					t.Fatalf("reverse mismatch for client %d space %q: got (%d,%v), want (%d,true)", clientID, spaceKey, got, ok, token)
+				}
 			}
 		}
 	}
@@ -56,7 +84,7 @@ func checkInvariants(t *testing.T, m *Manager) {
 		}
 		for spaceKey, token := range spaces {
 			reverseCount++
-			members := m.spaces[spaceKey]
+			members := m.shardFor(spaceKey).spaces[spaceKey]
 			got, ok := members[clientID]
 			if !ok || got != token {
 				t.Fatalf("forward mismatch for client %d space %q: got (%d,%v), want (%d,true)", clientID, spaceKey, got, ok, token)
@@ -70,10 +98,10 @@ func checkInvariants(t *testing.T, m *Manager) {
 	parentLinks := 0
 	for child, parent := range m.parents {
 		parentLinks++
-		if _, ok := m.spaces[child]; !ok {
+		if !m.spaceKnownLocked(child) {
 			t.Fatalf("parent link child %q is not a known space", child)
 		}
-		if _, ok := m.spaces[parent]; !ok {
+		if !m.spaceKnownLocked(parent) {
 			t.Fatalf("parent link parent %q is not a known space", parent)
 		}
 		kids := m.children[parent]
@@ -87,7 +115,7 @@ func checkInvariants(t *testing.T, m *Manager) {
 		if len(kids) == 0 {
 			t.Fatalf("parent %q has empty children set", parent)
 		}
-		if _, ok := m.spaces[parent]; !ok {
+		if !m.spaceKnownLocked(parent) {
 			t.Fatalf("children index parent %q is not a known space", parent)
 		}
 		for child := range kids {
@@ -1549,93 +1577,93 @@ func TestValidateDetectsInconsistentState(t *testing.T) {
 		{
 			name: "invalid space key",
 			setup: func(m *Manager) {
-				m.spaces[""] = map[int64]uint64{}
+				testSetSpace(m, "", map[int64]uint64{})
 			},
 		},
 		{
 			name: "nil members map",
 			setup: func(m *Manager) {
-				m.spaces["s"] = nil
+				testSetSpace(m, "s", nil)
 			},
 		},
 		{
 			name: "invalid forward client",
 			setup: func(m *Manager) {
-				m.spaces["s"] = map[int64]uint64{0: 1}
-				m.memberSeq["s"] = 1
+				testSetSpace(m, "s", map[int64]uint64{0: 1})
+				testSetMemberSeq(m, "s", 1)
 			},
 		},
 		{
 			name: "token exceeds seq",
 			setup: func(m *Manager) {
-				m.spaces["s"] = map[int64]uint64{1: 5}
-				m.memberSeq["s"] = 4
+				testSetSpace(m, "s", map[int64]uint64{1: 5})
+				testSetMemberSeq(m, "s", 4)
 			},
 		},
 		{
 			name: "missing reverse index",
 			setup: func(m *Manager) {
-				m.spaces["s"] = map[int64]uint64{1: 1}
-				m.memberSeq["s"] = 1
+				testSetSpace(m, "s", map[int64]uint64{1: 1})
+				testSetMemberSeq(m, "s", 1)
 				m.clientSpaces = map[int64]map[string]uint64{}
 			},
 		},
 		{
 			name: "reverse token mismatch",
 			setup: func(m *Manager) {
-				m.spaces["s"] = map[int64]uint64{1: 1}
-				m.memberSeq["s"] = 1
+				testSetSpace(m, "s", map[int64]uint64{1: 1})
+				testSetMemberSeq(m, "s", 1)
 				m.clientSpaces[1] = map[string]uint64{"s": 2}
 			},
 		},
 		{
 			name: "reverse missing space key",
 			setup: func(m *Manager) {
-				m.spaces["s"] = map[int64]uint64{1: 1}
-				m.memberSeq["s"] = 1
+				testSetSpace(m, "s", map[int64]uint64{1: 1})
+				testSetMemberSeq(m, "s", 1)
 				m.clientSpaces[1] = map[string]uint64{}
 			},
 		},
 		{
 			name: "invalid reverse client",
 			setup: func(m *Manager) {
-				m.spaces = map[string]map[int64]uint64{}
+				testResetSpaces(m, map[string]map[int64]uint64{})
 				m.clientSpaces[0] = map[string]uint64{"s": 1}
 			},
 		},
 		{
 			name: "empty reverse map",
 			setup: func(m *Manager) {
-				m.spaces = map[string]map[int64]uint64{}
+				testResetSpaces(m, map[string]map[int64]uint64{})
 				m.clientSpaces[1] = map[string]uint64{}
 			},
 		},
 		{
 			name: "reverse unknown space",
 			setup: func(m *Manager) {
-				m.spaces = map[string]map[int64]uint64{}
+				testResetSpaces(m, map[string]map[int64]uint64{})
 				m.clientSpaces[1] = map[string]uint64{"missing": 1}
 			},
 		},
 		{
 			name: "reverse forward mismatch",
 			setup: func(m *Manager) {
-				m.spaces["s"] = map[int64]uint64{}
+				testSetSpace(m, "s", map[int64]uint64{})
 				m.clientSpaces[1] = map[string]uint64{"s": 1}
 			},
 		},
 		{
 			name: "reverse forward token mismatch",
 			setup: func(m *Manager) {
-				m.spaces["s"] = map[int64]uint64{1: 2}
-				m.memberSeq["s"] = 2
+				testSetSpace(m, "s", map[int64]uint64{1: 2})
+				testSetMemberSeq(m, "s", 2)
 				m.clientSpaces[1] = map[string]uint64{"s": 1}
 			},
 		},
 		{
 			name: "invalid parent child key",
 			setup: func(m *Manager) {
-				m.spaces = map[string]map[int64]uint64{}
+				testResetSpaces(m, map[string]map[int64]uint64{})
 				m.clientSpaces = map[int64]map[string]uint64{}
 				m.parents[""] = "p"
 			},
@@ -1643,7 +1671,7 @@ func TestValidateDetectsInconsistentState(t *testing.T) {
 		{
 			name: "parent link unknown child",
 			setup: func(m *Manager) {
-				m.spaces = map[string]map[int64]uint64{"p": {}}
+				testResetSpaces(m, map[string]map[int64]uint64{"p": {}})
 				m.clientSpaces = map[int64]map[string]uint64{}
 				m.parents["c"] = "p"
 			},
@@ -1651,7 +1679,7 @@ func TestValidateDetectsInconsistentState(t *testing.T) {
 		{
 			name: "parent link unknown parent",
 			setup: func(m *Manager) {
-				m.spaces = map[string]map[int64]uint64{"c": {}}
+				testResetSpaces(m, map[string]map[int64]uint64{"c": {}})
 				m.clientSpaces = map[int64]map[string]uint64{}
 				m.parents["c"] = "p"
 			},
@@ -1659,7 +1687,7 @@ func TestValidateDetectsInconsistentState(t *testing.T) {
 		{
 			name: "self parent",
 			setup: func(m *Manager) {
-				m.spaces = map[string]map[int64]uint64{"c": {}}
+				testResetSpaces(m, map[string]map[int64]uint64{"c": {}})
 				m.clientSpaces = map[int64]map[string]uint64{}
 				m.parents["c"] = "c"
 			},
@@ -1667,7 +1695,7 @@ func TestValidateDetectsInconsistentState(t *testing.T) {
 		{
 			name: "missing child in children index",
 			setup: func(m *Manager) {
-				m.spaces = map[string]map[int64]uint64{"c": {}, "p": {}}
+				testResetSpaces(m, map[string]map[int64]uint64{"c": {}, "p": {}})
 				m.clientSpaces = map[int64]map[string]uint64{}
 				m.parents["c"] = "p"
 				m.children = map[string]map[string]struct{}{}
@@ -1676,7 +1704,7 @@ func TestValidateDetectsInconsistentState(t *testing.T) {
 		{
 			name: "empty children set",
 			setup: func(m *Manager) {
-				m.spaces = map[string]map[int64]uint64{}
+				testResetSpaces(m, map[string]map[int64]uint64{})
 				m.clientSpaces = map[int64]map[string]uint64{}
 				m.parents = map[string]string{}
 				m.children["p"] = map[string]struct{}{}
@@ -1685,7 +1713,7 @@ func TestValidateDetectsInconsistentState(t *testing.T) {
 		{
 			name: "children index unknown parent",
 			setup: func(m *Manager) {
-				m.spaces = map[string]map[int64]uint64{}
+				testResetSpaces(m, map[string]map[int64]uint64{})
 				m.clientSpaces = map[int64]map[string]uint64{}
 				m.parents = map[string]string{}
 				m.children["p"] = map[string]struct{}{"c": {}}
@@ -1694,7 +1722,7 @@ func TestValidateDetectsInconsistentState(t *testing.T) {
 		{
 			name: "children link missing parent link",
 			setup: func(m *Manager) {
-				m.spaces = map[string]map[int64]uint64{"c": {}, "p": {}}
+				testResetSpaces(m, map[string]map[int64]uint64{"c": {}, "p": {}})
 				m.clientSpaces = map[int64]map[string]uint64{}
 				m.parents = map[string]string{}
 				m.children["p"] = map[string]struct{}{"c": {}}
@@ -1703,7 +1731,7 @@ func TestValidateDetectsInconsistentState(t *testing.T) {
 		{
 			name: "parent cycle",
 			setup: func(m *Manager) {
-				m.spaces = map[string]map[int64]uint64{"c": {}, "p": {}}
+				testResetSpaces(m, map[string]map[int64]uint64{"c": {}, "p": {}})
 				m.clientSpaces = map[int64]map[string]uint64{}
 				m.parents = map[string]string{"c": "p", "p": "c"}
 				m.children = map[string]map[string]struct{}{
@@ -1739,7 +1767,6 @@ func TestValidateDetectsInconsistentState(t *testing.T) {
 		t.Fatalf("valid Validate error = %v", err)
 	}
 }
-
 func TestConcurrentParentCycleDetection(t *testing.T) {
 	m := New()
 	const nodes = 8

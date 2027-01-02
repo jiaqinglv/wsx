@@ -1,6 +1,6 @@
 # 生产可观测性与监控清单（2026-12-29）
 
-> 状态：**监控清单与阈值建议（基于仓库现有 `ServerStats` 与 `prometheus` 导出字段核对）**。本文档只做文档与清单，不修改默认导出实现；WriterPool*/SpaceManagerShadow 与广播阶段指标已提供独立 opt-in 导出 API（默认 `prometheus.MetricsText`/`Handler` 输出仍不含，需显式接入或使用独立 `prometheus/metricsadmin` 服务，见 [`prometheus_writerpool_export_2026-12-29.md`](prometheus_writerpool_export_2026-12-29.md) 与下方 §1.1.1）。**2026-12-31 更新（PRF-6b 部分）**：`prometheus/metricsadmin` 新增 `broadcast_metrics` 开关（nil 默认开启、显式 `false` 关闭），合并输出默认指标 + WriterPool/SpaceManagerShadow + 广播阶段耗时/队列指标；默认 `prometheus.MetricsText`/`Handler` 仍保持不变，默认端点是否合入这些指标待 PRF-2 决策评审。所有字段名已在仓库内 grep 核对（`server.go` 的 `ServerStats`、`scripts/loadtest/main.go` 的 `selectedStats`/JSON 导出、`prometheus/prometheus.go`、`prometheus/broadcast_metrics.go`、`prometheus/writer_pool_metrics.go` 与 `prometheus/metricsadmin/metricsadmin.go`）。阈值为内部观测/告警建议基线（同机 N100 4 核 loopback 证据校准），不是生产 SLA；生产阈值需按目标硬件与真实流量校准并另行签核。
+> 状态：**监控清单与阈值建议（基于仓库现有 `ServerStats` 与 `prometheus` 导出字段核对）**。**2027-01-01 工作树实施（未提交）同步**：默认化/API 变化不改变本清单的指标导出边界与阈值口径——`heartbeat_scan_mode` 默认 `index`、`server_clients_shards` 默认 16、`shared_payload_single_charge` 默认 true、`on_connect_combined_quota` 默认真（均保留显式回退）；新增 `client_error_report_mode` 默认 `sync`（显式 `async` 复用服务端有界错误队列，回退 sync/省略）；移除 `Server.callbackCfgMu`/公开 `OnBinaryMessage` 字段（`SetOnBinaryMessage`/`BinaryRouter` 唯一路径）；writer 池启用时默认 PF-08 快慢队列/优先级/老化/慢写驱逐（`writer_pool_enabled` 默认仍 false、`WriterPoolSlowWriters` 仍为写耗时 ≥100ms 的慢写次数统计，慢客户端队列/老化/驱逐仅在池内部影响调度，内部 legacyPolicy 可回退）；protocol `DecodeFrameView`/池化 API/FramePool 加固/logsample 16 分片已实现但默认 API 自动接入未启用；lockgraph 当前 119 节点 / 103 边 / 197 未解析（100/56/157、98/54/157 为历史）。外部生产签核/阈值校准仍待目标硬件与真实流量，不伪造 PASS/数值。本文档只做文档与清单，不修改默认导出实现；WriterPool*/SpaceManagerShadow 与广播阶段指标已提供独立 opt-in 导出 API（默认 `prometheus.MetricsText`/`Handler` 输出仍不含，需显式接入或使用独立 `prometheus/metricsadmin` 服务，见 [`prometheus_writerpool_export_2026-12-29.md`](prometheus_writerpool_export_2026-12-29.md) 与下方 §1.1.1）。**2026-12-31 更新（PRF-6b 部分）**：`prometheus/metricsadmin` 新增 `broadcast_metrics` 开关（nil 默认开启、显式 `false` 关闭），合并输出默认指标 + WriterPool/SpaceManagerShadow + 广播阶段耗时/队列指标；并新增可选 `callback_metrics` 开关（`CallbackMetrics *bool`，nil 默认 false、显式 `true` 才合并 `CallbackMetricsText`）；默认 `prometheus.MetricsText`/`Handler` 仍保持不变，默认端点是否合入这些指标待 PRF-2 决策评审（见 §1.1.1）。所有字段名已在仓库内 grep 核对（`server.go` 的 `ServerStats`、`scripts/loadtest/main.go` 的 `selectedStats`/JSON 导出、`prometheus/prometheus.go`、`prometheus/broadcast_metrics.go`、`prometheus/writer_pool_metrics.go` 与 `prometheus/metricsadmin/metricsadmin.go`）。阈值为内部观测/告警建议基线（同机 N100 4 核 loopback 证据校准），不是生产 SLA；生产阈值需按目标硬件与真实流量校准并另行签核。
 
 ## 1. 数据源与采集方式
 
@@ -10,7 +10,7 @@
    - `server.go` 定义 `type ServerStats struct`（连接、空间、队列、心跳、广播、停止通知、预算/shadow、writer 池等字段），`func (ws *Server) Stats() ServerStats` 返回快照，nil 安全。
    - `ServerStats` 包含本文所需的全部 writer 池/广播/停止通知/预算/shadow 字段；`WriterPool*` 字段在开启 writer pool 时填充，未开启时为零值，`WriterPoolMode` 为 `"pool"` 或空/非 pool。
 2. **`prometheus` 包（opt-in 文本导出，无第三方依赖）**
-   - `prometheus.Handler(source)`（`StatsSource` 接口，`*ws.Server` 满足）挂载 HTTP 端点，输出 `text/plain; version=0.0.4`；`prometheus.WriteMetrics(w, stats)`/`MetricsText(stats)` 直接导出默认指标；另有 `prometheus.ClientHandler`/`WriteClientMetrics`，以及 opt-in `WriteCallbackMetrics`/`CallbackMetricsText`（回调观测）、`WriteBroadcastMetrics`/`BroadcastMetricsText`（SpaceBroadcast 阶段耗时/队列等待/批次等详细字段）、`WriteWriterPoolMetrics`/`WriterPoolMetricsText`（全部 writer 池数值字段与 `SpaceManagerShadowMismatches`）。这些均不自动注册路由，需应用自行挂载与采集，且 opt-in API 不改变默认 `Handler`/`WriteMetrics`/`MetricsText` 输出。
+   - `prometheus.Handler(source)`（`StatsSource` 接口，`*ws.Server` 满足）挂载 HTTP 端点，输出 `text/plain; version=0.0.4`；`prometheus.WriteMetrics(w, stats)`/`MetricsText(stats)` 直接导出默认指标；另有 `prometheus.ClientHandler`/`WriteClientMetrics`，以及 opt-in `WriteCallbackMetrics`/`CallbackMetricsText`（回调观测；独立 opt-in API，`metricsadmin` 仅在显式 `callback_metrics: true` 时合并，默认关闭）、`WriteBroadcastMetrics`/`BroadcastMetricsText`（SpaceBroadcast 阶段耗时/队列等待/批次等详细字段）、`WriteWriterPoolMetrics`/`WriterPoolMetricsText`（全部 writer 池数值字段与 `SpaceManagerShadowMismatches`）。这些均不自动注册路由，需应用自行挂载与采集，且 opt-in API 不改变默认 `Handler`/`WriteMetrics`/`MetricsText` 输出。
    - **已核对默认 `prometheus.WriteMetrics` 已导出且与本清单相关的指标（真实存在）**：
      - 连接/队列：`ws_server_clients`（`Clients`）、`ws_server_spaces`（`Spaces`）、`ws_server_pending_connections`（`PendingConnections`）、`ws_server_global_queued_bytes`（`GlobalQueuedBytes`）、`ws_server_closing_clients`（`ClosingClients`）、`ws_server_stopping`（`Stopping`）、`ws_server_stop_remaining_clients`（`StopRemainingClients`）。
      - 广播：`ws_server_space_broadcast_queue_depth`、`ws_server_space_broadcast_queue_bytes`、`ws_server_space_broadcast_queue_full_total`（`SpaceBroadcastQueueFull`）、`ws_server_space_broadcast_failed_total`（`SpaceBroadcastFailed`）、`ws_server_space_broadcast_auth_timeouts_total`（`SpaceBroadcastAuthTimeouts`）、`ws_server_space_broadcast_auth_capacity_exhausted_total`（`SpaceBroadcastAuthCapacityExhausted`）、`ws_server_space_broadcast_auth_rejected_total`（`SpaceBroadcastAuthRejected`）、`ws_server_space_broadcast_rejected_total`、`ws_server_space_broadcast_completed_total`、`ws_server_space_broadcast_enqueued_total`、`ws_server_space_broadcast_canceled_total`、`ws_server_space_broadcast_deleted_total`、`ws_server_space_broadcast_active_spaces`、`ws_server_space_broadcast_active_tasks`、`ws_server_space_broadcast_auth_active`、`ws_server_space_broadcast_auth_residual`。
@@ -34,11 +34,12 @@
 
 ### 1.1.1 `prometheus/metricsadmin` 独立内部服务与指标合并开关（2026-12-31 更新）
 
-`prometheus/metricsadmin` 提供配置化独立内部 `/metrics` HTTP 服务（`LoadConfig`/`Start`/`Shutdown`/`Err`，支持 TLS/mTLS、Basic Auth、GET/HEAD/405；不自动启动、不注册到 `ws.Server` 或 Kratos 路由，需调用方显式启用）。其输出为以下三段**合并**（均来自同一份 `source.Stats()` 快照）：
+`prometheus/metricsadmin` 提供配置化独立内部 `/metrics` HTTP 服务（`LoadConfig`/`Start`/`Shutdown`/`Err`，支持 TLS/mTLS、Basic Auth、GET/HEAD/405；不自动启动、不注册到 `ws.Server` 或 Kratos 路由，需调用方显式启用）。其输出为以下默认三段 + 可选回调段**合并**（均来自同一份 `source.Stats()` 快照）：
 
 1. 默认指标：`prometheus.MetricsText(stats)`（始终输出）。
 2. WriterPool/SpaceManagerShadow 指标：`prometheus.WriterPoolMetricsText(stats)`，由 `writer_pool_metrics` 开关控制——配置字段 `WriterPoolMetrics *bool`，**nil/未配置默认开启**，显式 `false` 关闭。
 3. 广播阶段耗时/队列指标：`prometheus.BroadcastMetricsText(stats)`，由 `broadcast_metrics` 开关控制——配置字段 `BroadcastMetrics *bool`，**nil/未配置默认开启**，显式 `false` 关闭（PRF-6b 新增；此前 metricsadmin 仅合并默认 + WriterPool/SpaceManagerShadow）。
+4. 可选回调观测指标：`prometheus.CallbackMetricsText(stats)`，由 `callback_metrics` 开关控制——配置字段 `CallbackMetrics *bool`，**nil/未配置默认关闭**，仅显式 `true` 才合并（与本服务另外两个默认开启的 opt-in 开关不同；默认 `prometheus.MetricsText`/`Handler` 仍不含回调指标）。
 
 配置示例（显式开启独立服务并默认合并三类指标）：
 
@@ -48,14 +49,15 @@
   "addr": "127.0.0.1:19090",
   "path": "/metrics",
   "writer_pool_metrics": true,
-  "broadcast_metrics": true
+  "broadcast_metrics": true,
+  "callback_metrics": false
 }
 ```
 
 边界说明：
 
-- **默认端点不变**：`prometheus.MetricsText`/`prometheus.Handler` 默认输出仍只包含既有默认指标子集，不包含 `WriterPool*`、`SpaceManagerShadowMismatches` 与广播阶段耗时/队列指标；只有显式启用 `metricsadmin` 或显式挂载 opt-in API 时才会出现这些指标。
-- **开关语义**：`writer_pool_metrics`/`broadcast_metrics` 仅在 `metricsadmin` 服务内生效；显式 `false` 可分别关闭对应合并段（例如只需默认 + WriterPool 指标时可设 `"broadcast_metrics": false`），`nil` 或省略默认开启。`metricsadmin` 的 `Validate`/JSON 严格加载仍拒绝未知字段。
+- **默认端点不变**：`prometheus.MetricsText`/`prometheus.Handler` 默认输出仍只包含既有默认指标子集，不包含 `WriterPool*`、`SpaceManagerShadowMismatches`、广播阶段耗时/队列指标与回调指标；只有显式启用 `metricsadmin` 或显式挂载对应 opt-in API 时才会出现这些指标（`metricsadmin` 默认三段不包含回调指标；`callback_metrics: true` 时才追加 `CallbackMetricsText`）。
+- **开关语义**：`writer_pool_metrics`/`broadcast_metrics`/`callback_metrics` 仅在 `metricsadmin` 服务内生效；`writer_pool_metrics`/`broadcast_metrics` 显式 `false` 可分别关闭对应合并段（例如只需默认 + WriterPool 指标时可设 `"broadcast_metrics": false`），`nil` 或省略默认开启；`callback_metrics` 的 `nil`/省略默认关闭，仅显式 `true` 开启。`metricsadmin` 的 `Validate`/JSON 严格加载仍拒绝未知字段。
 - **待决策**：是否将 `WriterPool*`/`SpaceManagerShadow`/广播阶段指标合入默认 `prometheus` 端点，仍待 PRF-2 默认化决策评审（见 [`../performance/prf2_defaultization_decision_2026-12-31.md`](../performance/prf2_defaultization_decision_2026-12-31.md)）；本文不改变默认导出边界，也不将 metricsadmin 合并输出描述为默认端点行为。
 
 ## 2. 监控清单（ServerStats 字段核对 + 建议告警阈值）
@@ -78,7 +80,7 @@
 | `WriterPoolPanics` | uint64 counter | opt-in（`WriteWriterPoolMetrics`：`ws_server_writer_pool_panics_total`） | writer 池 panic 恢复计数 | **>0 → P1** | 立即保存日志/堆栈，关闭 pool 回滚，排查并发/关闭竞态 |
 | `WriterPoolWriteP50/P95/P99Nanos`、`WriterPoolWriteMaxNanos` | int64 | opt-in（`WriteWriterPoolMetrics`：`ws_server_writer_pool_write_p50/p95/p99_nanoseconds`、`..._write_max_nanoseconds`） | 单次 socket 写耗时近似分位/最大（Tier B 写完成口径，单位 ns；约 1/8 桶内误差） | 建议 Tier B 基线：≤20k 为 `p50>50µs`、`p99>5ms`、`max>50ms`（5–10m 窗口）→ P2 告警/观察；50k 容量档 N100 参考为 `max>500ms`（`p99>5ms` 同前），仅作容量回归参考；production 需按硬件校准 | 对照 `SlowWriters`、慢消费者、CPU/GC；定位慢连接写阻塞与 worker 数；检查是否需调整 worker/溢出/写超时 |
 | `WriterPoolWaitP50/P95/P99Nanos`、`WriterPoolWaitMaxNanos` | int64 | opt-in（`WriteWriterPoolMetrics`：`ws_server_writer_pool_wait_p50/p95/p99_nanoseconds`、`..._wait_max_nanoseconds`） | 入队到 worker 取走的排队等待近似分位/最大（Tier B；P3 50k/pool4 观测 wait p99 436.2ms、max 1.007s，1h r2 复跑 wait p99 436.2ms、max 1.349s，均在 N100 50k 容量档参考阈值 p99≤500ms/max≤1.5s 内；50k 仅容量回归参考，非延迟承诺） | 建议基线：≤20k `wait p99>100ms` 或 `max>200ms`（持续）→ P2；50k 容量档 N100 参考 `wait p99>500ms` 或 `max>1.5s`（仅容量回归参考）；`PendingClients>0` 且上升 → P2/P1 | 检查 worker 饱和、慢写占住 worker、批处理/唤醒；评估 pool 回滚或 worker/溢出策略；结合 `BusyWorkers` |
-| `WriterPoolWakes` / `WriterPoolCoalescedWakes` / `WriterPoolBatchRequeues` | uint64 counter | opt-in（`WriteWriterPoolMetrics`：`ws_server_writer_pool_wakes_total`/`coalesced_wakes_total`/`batch_requeues_total`） | 唤醒/合并唤醒/批处理重入队（既有 10k/20k 负载 `CoalescedWakes=0`、`BatchRequeues=0`；慢消费者用例出现 coalesced） | 无固定阈值；若 `CoalescedWakes/Wakes` 长期为 0 且预期批处理场景，检查批处理/负载模型；`BatchRequeues` 异常增长 → P2 观察 | 对照消息间隔/广播频率/批处理配置（`SetSpaceBroadcastBatchSize`）；确认是否触发预期路径 |
+| `WriterPoolWakes` / `WriterPoolCoalescedWakes` / `WriterPoolBatchRequeues` | uint64 counter | opt-in（`WriteWriterPoolMetrics`：`ws_server_writer_pool_wakes_total`/`coalesced_wakes_total`/`batch_requeues_total`） | 唤醒/合并唤醒/批处理重入队（常规 10k/20k 负载 `CoalescedWakes=0`、`BatchRequeues=0`；50k soak/慢消费者场景可观测到非零值，如 50k soak `BatchRequeues=7`） | 无固定阈值；若 `CoalescedWakes/Wakes` 长期为 0 且预期批处理场景，检查批处理/负载模型；`BatchRequeues` 异常增长 → P2 观察 | 对照消息间隔/广播频率/批处理配置（`SetSpaceBroadcastBatchSize`）；确认是否触发预期路径 |
 
 ### 2.2 广播与空间队列
 
@@ -172,4 +174,4 @@
 - `prometheus/prometheus.go`：确认默认导出指标名（如 `ws_server_clients`、`ws_server_spaces`、`ws_server_space_broadcast_queue_full_total`、`ws_server_space_broadcast_failed_total`、`ws_server_stop_notify_dropped_total`、`ws_server_heartbeat_shadow_mismatches_total` 等）；**默认仍无 `WriterPool*` 与 `SpaceManagerShadowMismatches` 指标**（保持默认输出不变）；`prometheus/broadcast_metrics.go` 确认 opt-in 广播详细指标名。
 - `prometheus/writer_pool_metrics.go`：确认新增 opt-in API `WriterPoolMetricsText`/`WriteWriterPoolMetrics` 与对应 `ws_server_writer_pool_*`（27 个数值/布尔字段）及 `ws_server_space_manager_shadow_mismatches_total` 指标定义；默认 `MetricsText`/`Handler` 不含这些指标。
 - 缺口状态已更新：writer 池/SpaceManagerShadow 的 Prometheus 导出由“默认导出缺口”改为“已提供 opt-in 导出 API（默认输出仍不含，需显式接入）”；实现说明与示例见 [`prometheus_writerpool_export_2026-12-29.md`](prometheus_writerpool_export_2026-12-29.md)。
-- **2026-12-31 核对更新（`prometheus/metricsadmin/metricsadmin.go`）**：确认 `Config` 含 `WriterPoolMetrics *bool`（`IncludeWriterPoolMetrics()`：nil/默认 `true`）与 `BroadcastMetrics *bool`（`IncludeBroadcastMetrics()`：nil/默认 `true`）；`buildHandler` 依次合并 `prometheus.MetricsText(stats)` +（开启时）`prometheus.WriterPoolMetricsText(stats)` +（开启时）`prometheus.BroadcastMetricsText(stats)`。默认 `prometheus.MetricsText`/`prometheus.Handler` 实现未改变，仍不含 WriterPool/SpaceManagerShadow/广播阶段指标。默认端点是否合入这些指标待 PRF-2 决策评审。
+- **2026-12-31 核对更新（`prometheus/metricsadmin/metricsadmin.go`）**：确认 `Config` 含 `WriterPoolMetrics *bool`（`IncludeWriterPoolMetrics()`：nil/默认 `true`）、`BroadcastMetrics *bool`（`IncludeBroadcastMetrics()`：nil/默认 `true`）与 `CallbackMetrics *bool`（`IncludeCallbackMetrics()`：nil/默认 `false`，仅显式 `true`）；`buildHandler` 依次合并 `prometheus.MetricsText(stats)` +（开启时）`prometheus.WriterPoolMetricsText(stats)` +（开启时）`prometheus.BroadcastMetricsText(stats)` +（`callback_metrics=true` 时）`prometheus.CallbackMetricsText(stats)`。默认 `prometheus.MetricsText`/`prometheus.Handler` 实现未改变，仍不含 WriterPool/SpaceManagerShadow/广播阶段/回调指标。默认端点是否合入这些指标待 PRF-2 决策评审。

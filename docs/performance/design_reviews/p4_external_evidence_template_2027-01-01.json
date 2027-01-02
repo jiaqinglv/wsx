@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "status": "NOT_EXECUTED",
+  "fabricated_placeholder": false,
+  "note": "Template only; NOT external validation/sign-off evidence and NOT B17/B18 closure. Fill with real external execution artifacts, hashes, environment details and independent sign-off records, then validate with .github/scripts/p0_external_evidence_check.py.",
+  "environment": {
+    "independent_driver_host": false,
+    "real_network": false,
+    "target_hardware_baseline": false,
+    "driver_host": "",
+    "target_hardware": "",
+    "go_version": "",
+    "network_topology": "",
+    "tls_mode": "",
+    "proxy_mode": ""
+  },
+  "scenarios": [],
+  "signoff": {
+    "independent_reviewer": "",
+    "release_owner": "",
+    "decision": "",
+    "date": "",
+    "materials_manifest_sha256": ""
+  },
+  "rollback": {
+    "drill_ref": "",
+    "trigger_evidence_ref": ""
+  },
+  "notes": ""
+}

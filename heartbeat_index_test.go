@@ -98,13 +98,13 @@ func reloadHBConfig(t *testing.T, srv *Server, mutate func(*WSConfig)) {
 func TestHeartbeatScanConfigValidateAndDefaults(t *testing.T) {
 	cfg := &WSConfig{Addr: "x"}
 	cfg.ApplyDefaults()
-	if cfg.HeartbeatScanShards != 64 || cfg.HeartbeatScanMode != "" {
+	if cfg.HeartbeatScanShards != 64 || cfg.HeartbeatScanMode != "index" {
 		t.Fatalf("defaults shards=%d mode=%q", cfg.HeartbeatScanShards, cfg.HeartbeatScanMode)
 	}
 	cp := cfg.Clone()
 	cp.HeartbeatScanMode = "shadow"
 	cp.HeartbeatScanShards = 8
-	if cfg.HeartbeatScanMode != "" || cfg.HeartbeatScanShards != 64 {
+	if cfg.HeartbeatScanMode != "index" || cfg.HeartbeatScanShards != 64 {
 		t.Fatal("Clone aliased heartbeat scan config")
 	}
 	for _, mode := range []string{"", "legacy", "shadow", "index"} {

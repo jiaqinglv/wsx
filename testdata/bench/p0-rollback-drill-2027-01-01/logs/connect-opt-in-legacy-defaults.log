@@ -1,0 +1,32 @@
+$ ['go', 'test', '-count=1', '-v', '-run', '^(TestWriteEngineConfigValidationAndModes|TestAuthGateModesAndCompatMatrix|TestCloseOwnerIndexModeValidationAndBranches|TestReconnectSupervisorGenerationFencing|TestClientsRegistryModesAndApis|TestPF11ClientServerManualClientsAndRegistrySignature|TestOutboxConfigAndDisconnectedEnqueue)$', './connect']
+status=passed rc=0 duration=0.555s
+--- stdout ---
+=== RUN   TestWriteEngineConfigValidationAndModes
+2027/01/01 21:43:43 INFO connection closed name="" id=0
+2027/01/01 21:43:43 INFO connection closed name="" id=0
+--- PASS: TestWriteEngineConfigValidationAndModes (0.00s)
+=== RUN   TestAuthGateModesAndCompatMatrix
+2027/01/01 21:43:43 INFO connection closed name="" id=0
+2027/01/01 21:43:43 INFO connection closed name="" id=0
+2027/01/01 21:43:43 INFO connection closed name="" id=0
+2027/01/01 21:43:43 INFO connection closed name="" id=0
+--- PASS: TestAuthGateModesAndCompatMatrix (0.00s)
+=== RUN   TestCloseOwnerIndexModeValidationAndBranches
+--- PASS: TestCloseOwnerIndexModeValidationAndBranches (0.00s)
+=== RUN   TestReconnectSupervisorGenerationFencing
+2027/01/01 21:43:43 INFO connection closed name="" id=0
+2027/01/01 21:43:43 INFO connection closed name="" id=0
+--- PASS: TestReconnectSupervisorGenerationFencing (0.01s)
+=== RUN   TestPF11ClientServerManualClientsAndRegistrySignature
+--- PASS: TestPF11ClientServerManualClientsAndRegistrySignature (0.00s)
+=== RUN   TestClientsRegistryModesAndApis
+2027/01/01 21:43:43 INFO connection closed name="" id=0
+2027/01/01 21:43:43 INFO connection closed name="" id=0
+--- PASS: TestClientsRegistryModesAndApis (0.00s)
+=== RUN   TestOutboxConfigAndDisconnectedEnqueue
+--- PASS: TestOutboxConfigAndDisconnectedEnqueue (0.00s)
+PASS
+ok  	github.com/jiaqinglv/wsx/connect	0.015s
+
+--- stderr ---
+

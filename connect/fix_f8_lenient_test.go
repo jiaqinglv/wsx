@@ -14,8 +14,10 @@ func newFixF8ConnectLimitClient(t *testing.T, policy string, binaryCh chan<- str
 	t.Helper()
 	ts := newTestWSServer(t, nil)
 	c, err := NewWebSocketClientWithContext(context.Background(), &ClientConfig{
-		ConnectUrl:           ts.wsURL,
-		ProtocolVersion:      "v1",
+		ConnectUrl: ts.wsURL,
+		// auto 首帧嗅探 v1 后按共享协议解码与畸形策略处理；超限帧仍属协议级错误，
+		// default/lenient 策略继续，与根包 default 阈值 16/lenient 放行一致。
+		ProtocolVersion:      "auto",
 		MaxMessageSize:       8, // 4 字节头 + 4 字节 payload
 		MalformedFramePolicy: policy,
 		HeartbeatTime:        time.Hour,

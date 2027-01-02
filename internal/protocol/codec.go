@@ -85,23 +85,49 @@ func (CodecV1) EncodeFrame(msgType ClientMessageType, payload []byte) ([]byte, e
 	return EncodeFrame(msgType, payload), nil
 }
 
+// validateV1Frame 校验 v1 帧头/类型/长度并返回消息类型。
+func validateV1Frame(frame []byte) (ClientMessageType, error) {
+	if len(frame) < FrameHeaderSize {
+		return 0, fmt.Errorf("%w: message shorter than %d-byte header", ErrInvalidMessage, FrameHeaderSize)
+	}
+	msgType := ClientMessageType(binary.BigEndian.Uint32(frame[:FrameHeaderSize]))
+	if msgType == 0 {
+		return 0, fmt.Errorf("%w: message type is empty", ErrInvalidMessage)
+	}
+	if len(frame) > MaxFrameSize {
+		return 0, fmt.Errorf("%w: frame size %d exceeds limit %d", ErrMessageTooLarge, len(frame), MaxFrameSize)
+	}
+	return msgType, nil
+}
+
+// DecodeFrameView 解析 v1 帧并返回与输入 frame 共享底层数组的只读 payload 视图。
+//
+// 生命周期契约（内部 API，不改变 DecodeFrame 的独立拷贝语义）：
+//   - 返回的 payload 仅在 frame 未被修改、未被复用且调用方不保留它时有效；
+//     视图 cap 被夹取为 len，append 不会写回 frame 的尾部容量。
+//   - 视图只允许在同步处理路径内立即消费；任何回调持久保存、入队、异步任务、
+//     缓存或跨 goroutine 交付前必须通过 DecodeFrame 或显式复制获得独立 payload。
+//   - 错误校验顺序、错误值与非 nil 空 payload 语义与 DecodeFrame 完全一致。
+func (CodecV1) DecodeFrameView(frame []byte) (ClientMessageType, []byte, error) {
+	msgType, err := validateV1Frame(frame)
+	if err != nil {
+		return 0, nil, err
+	}
+	end := len(frame)
+	return msgType, frame[FrameHeaderSize:end:end], nil
+}
+
 // DecodeFrame 解析 v1 完整帧：4 字节大端类型头 + payload。
 // 校验顺序：短于 4 字节帧头 -> 类型 0 -> 整帧超过 MaxFrameSize。
 // 短帧/类型 0 返回 ErrInvalidMessage，超限返回 ErrMessageTooLarge。
 // 返回的 payload 始终是独立新分配切片（空 payload 返回非 nil 空切片），
 // 与输入 frame 不共享底层数组；输入 frame 不会被修改。
 func (CodecV1) DecodeFrame(frame []byte) (ClientMessageType, []byte, error) {
-	if len(frame) < FrameHeaderSize {
-		return 0, nil, fmt.Errorf("%w: message shorter than %d-byte header", ErrInvalidMessage, FrameHeaderSize)
+	msgType, view, err := (CodecV1{}).DecodeFrameView(frame)
+	if err != nil {
+		return 0, nil, err
 	}
-	msgType := ClientMessageType(binary.BigEndian.Uint32(frame[:FrameHeaderSize]))
-	if msgType == 0 {
-		return 0, nil, fmt.Errorf("%w: message type is empty", ErrInvalidMessage)
-	}
-	if len(frame) > MaxFrameSize {
-		return 0, nil, fmt.Errorf("%w: frame size %d exceeds limit %d", ErrMessageTooLarge, len(frame), MaxFrameSize)
-	}
-	payload := make([]byte, len(frame)-FrameHeaderSize)
-	copy(payload, frame[FrameHeaderSize:])
+	payload := make([]byte, len(view))
+	copy(payload, view)
 	return msgType, payload, nil
 }

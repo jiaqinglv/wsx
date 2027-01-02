@@ -71,28 +71,91 @@ type SpaceSnapshot struct {
 	Members  []Member // 按 ClientID 升序排序；空空间为 nil
 }
 
+// managerShardCount 是成员表分片数量；空间键按 FNV-1a 哈希固定路由到唯一分片。
+const managerShardCount = 32
+
+// spaceShard 承载一组空间键的正向成员表、token 上界与成员/删除版本。
+// 锁序：Manager.mu（跨空间协调）先于分片锁；多分片按索引升序加锁，分片锁内禁止回调。
+type spaceShard struct {
+	mu            sync.RWMutex
+	spaces        map[string]map[int64]uint64 // 空间键 -> (客户端 ID -> 成员 token)
+	memberSeq     map[string]uint64           // 空间键 -> 已分配/已观测成员 token 上界
+	memberVersion map[string]uint64           // 空间键 -> 成员/删除单调版本（删除后保留）
+}
+
 // Manager 是并发安全的 Space 成员关系与父子空间管理器。
 // Manager 的零值可直接使用，也可通过 New 创建。
 type Manager struct {
-	mu            sync.RWMutex
-	spaces        map[string]map[int64]uint64    // 空间键 -> (客户端 ID -> 成员 token)
-	clientSpaces  map[int64]map[string]uint64    // 客户端 ID -> (空间键 -> 成员 token)
-	parents       map[string]string              // 子空间键 -> 父空间键
-	children      map[string]map[string]struct{} // 父空间键 -> 子空间键集合
-	memberSeq     map[string]uint64              // 空间键 -> 已分配/已观测成员 token 上界
-	memberVersion map[string]uint64              // 空间键 -> 成员/删除单调版本（删除后保留）
+	mu           sync.RWMutex
+	shards       [managerShardCount]spaceShard  // 按空间键哈希分片的成员/token/版本表
+	clientSpaces map[int64]map[string]uint64    // 客户端 ID -> (空间键 -> 成员 token)
+	parents      map[string]string              // 子空间键 -> 父空间键
+	children     map[string]map[string]struct{} // 父空间键 -> 子空间键集合
 }
 
 // New 创建一个已初始化内部映射的 Manager。
-// 零值 Manager 同样可用；New 仅避免首次写入时的惰性初始化。
+// 零值 Manager 同样可用；分片映射在首次写入对应分片时惰性初始化。
 func New() *Manager {
 	return &Manager{
-		spaces:        make(map[string]map[int64]uint64),
-		clientSpaces:  make(map[int64]map[string]uint64),
-		parents:       make(map[string]string),
-		children:      make(map[string]map[string]struct{}),
-		memberSeq:     make(map[string]uint64),
-		memberVersion: make(map[string]uint64),
+		clientSpaces: make(map[int64]map[string]uint64),
+		parents:      make(map[string]string),
+		children:     make(map[string]map[string]struct{}),
+	}
+}
+
+// shardIndex 用 FNV-1a 计算空间键所属分片索引（确定性、无分配）。
+func shardIndex(spaceKey string) int {
+	h := uint32(2166136261)
+	for i := 0; i < len(spaceKey); i++ {
+		h ^= uint32(spaceKey[i])
+		h *= 16777619
+	}
+	return int(h % managerShardCount)
+}
+
+// shardFor 返回空间键对应的分片指针。
+func (m *Manager) shardFor(spaceKey string) *spaceShard {
+	return &m.shards[shardIndex(spaceKey)]
+}
+
+// lockAllShards 按分片索引升序获取全部分片写锁（固定锁序，避免死锁）。
+func (m *Manager) lockAllShards() {
+	for i := 0; i < managerShardCount; i++ {
+		m.shards[i].mu.Lock()
+	}
+}
+
+// unlockAllShards 按分片索引降序释放全部分片写锁。
+func (m *Manager) unlockAllShards() {
+	for i := managerShardCount - 1; i >= 0; i-- {
+		m.shards[i].mu.Unlock()
+	}
+}
+
+// rlockAllShards 按分片索引升序获取全部分片读锁（固定锁序，避免死锁）。
+func (m *Manager) rlockAllShards() {
+	for i := 0; i < managerShardCount; i++ {
+		m.shards[i].mu.RLock()
+	}
+}
+
+// runlockAllShards 按分片索引降序释放全部分片读锁。
+func (m *Manager) runlockAllShards() {
+	for i := managerShardCount - 1; i >= 0; i-- {
+		m.shards[i].mu.RUnlock()
+	}
+}
+
+// ensureShardLocked 在持有分片写锁时惰性初始化该分片映射。
+func ensureShardLocked(shard *spaceShard) {
+	if shard.spaces == nil {
+		shard.spaces = make(map[string]map[int64]uint64)
+	}
+	if shard.memberSeq == nil {
+		shard.memberSeq = make(map[string]uint64)
+	}
+	if shard.memberVersion == nil {
+		shard.memberVersion = make(map[string]uint64)
 	}
 }
 
@@ -101,11 +164,8 @@ func validSpaceKey(key string) bool {
 	return strings.TrimSpace(key) != ""
 }
 
-// ensureLocked 在持有写锁时惰性初始化零值 Manager 的内部映射。
+// ensureLocked 在持有写锁时惰性初始化零值 Manager 的跨空间映射。
 func (m *Manager) ensureLocked() {
-	if m.spaces == nil {
-		m.spaces = make(map[string]map[int64]uint64)
-	}
 	if m.clientSpaces == nil {
 		m.clientSpaces = make(map[int64]map[string]uint64)
 	}
@@ -115,47 +175,47 @@ func (m *Manager) ensureLocked() {
 	if m.children == nil {
 		m.children = make(map[string]map[string]struct{})
 	}
-	if m.memberSeq == nil {
-		m.memberSeq = make(map[string]uint64)
-	}
-	if m.memberVersion == nil {
-		m.memberVersion = make(map[string]uint64)
+}
+
+// spaceKnownLocked 在持有 Manager.mu 写锁（全部写入已互斥）时检查空间是否存活。
+func (m *Manager) spaceKnownLocked(spaceKey string) bool {
+	_, ok := m.shardFor(spaceKey).spaces[spaceKey]
+	return ok
+}
+
+// noteTokenLocked 在持有分片写锁时记录空间已使用的最大 token，避免自动分配复用旧 token。
+func (m *Manager) noteTokenLocked(shard *spaceShard, spaceKey string, token uint64) {
+	if token > shard.memberSeq[spaceKey] {
+		shard.memberSeq[spaceKey] = token
 	}
 }
 
-// noteTokenLocked 在持有写锁时记录空间已使用的最大 token，避免自动分配复用旧 token。
-func (m *Manager) noteTokenLocked(spaceKey string, token uint64) {
-	if token > m.memberSeq[spaceKey] {
-		m.memberSeq[spaceKey] = token
-	}
+// nextTokenLocked 在持有分片写锁时为空间分配严格递增的新成员 token（从 1 开始）。
+func (m *Manager) nextTokenLocked(shard *spaceShard, spaceKey string) uint64 {
+	shard.memberSeq[spaceKey]++
+	return shard.memberSeq[spaceKey]
 }
 
-// nextTokenLocked 在持有写锁时为空间分配严格递增的新成员 token（从 1 开始）。
-func (m *Manager) nextTokenLocked(spaceKey string) uint64 {
-	m.memberSeq[spaceKey]++
-	return m.memberSeq[spaceKey]
-}
-
-// bumpVersionLocked 在持有写锁时递增空间的成员/删除单调版本。
-func (m *Manager) bumpVersionLocked(spaceKey string) {
-	m.memberVersion[spaceKey]++
+// bumpVersionLocked 在持有分片写锁时递增空间的成员/删除单调版本。
+func (m *Manager) bumpVersionLocked(shard *spaceShard, spaceKey string) {
+	shard.memberVersion[spaceKey]++
 }
 
 // moveSpaceMetaLocked 在重命名时迁移 token 上界与成员版本，并覆盖目标键的历史元数据。
-func (m *Manager) moveSpaceMetaLocked(oldKey, newKey string) {
-	seq, hasSeq := m.memberSeq[oldKey]
-	version, hasVersion := m.memberVersion[oldKey]
-	delete(m.memberSeq, oldKey)
-	delete(m.memberVersion, oldKey)
+func (m *Manager) moveSpaceMetaLocked(oldShard, newShard *spaceShard, oldKey, newKey string) {
+	seq, hasSeq := oldShard.memberSeq[oldKey]
+	version, hasVersion := oldShard.memberVersion[oldKey]
+	delete(oldShard.memberSeq, oldKey)
+	delete(oldShard.memberVersion, oldKey)
 	if hasSeq && seq != 0 {
-		m.memberSeq[newKey] = seq
+		newShard.memberSeq[newKey] = seq
 	} else {
-		delete(m.memberSeq, newKey)
+		delete(newShard.memberSeq, newKey)
 	}
 	if hasVersion && version != 0 {
-		m.memberVersion[newKey] = version
+		newShard.memberVersion[newKey] = version
 	} else {
-		delete(m.memberVersion, newKey)
+		delete(newShard.memberVersion, newKey)
 	}
 }
 
@@ -171,13 +231,17 @@ func (m *Manager) CreateSpace(spaceKey string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.ensureLocked()
-	if _, ok := m.spaces[spaceKey]; ok {
+	shard := m.shardFor(spaceKey)
+	shard.mu.Lock()
+	defer shard.mu.Unlock()
+	ensureShardLocked(shard)
+	if _, ok := shard.spaces[spaceKey]; ok {
 		return ErrSpaceExists
 	}
 	// 显式创建新代空间：覆盖同键历史墓碑与 token 上界，避免新代沿用旧代版本。
-	delete(m.memberVersion, spaceKey)
-	delete(m.memberSeq, spaceKey)
-	m.spaces[spaceKey] = make(map[int64]uint64)
+	delete(shard.memberVersion, spaceKey)
+	delete(shard.memberSeq, spaceKey)
+	shard.spaces[spaceKey] = make(map[int64]uint64)
 	return nil
 }
 
@@ -194,12 +258,16 @@ func (m *Manager) EnsureSpace(spaceKey string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.ensureLocked()
-	if _, ok := m.spaces[spaceKey]; ok {
+	shard := m.shardFor(spaceKey)
+	shard.mu.Lock()
+	defer shard.mu.Unlock()
+	ensureShardLocked(shard)
+	if _, ok := shard.spaces[spaceKey]; ok {
 		return nil
 	}
-	delete(m.memberVersion, spaceKey)
-	delete(m.memberSeq, spaceKey)
-	m.spaces[spaceKey] = make(map[int64]uint64)
+	delete(shard.memberVersion, spaceKey)
+	delete(shard.memberSeq, spaceKey)
+	shard.spaces[spaceKey] = make(map[int64]uint64)
 	return nil
 }
 
@@ -220,13 +288,17 @@ func (m *Manager) Join(spaceKey string, clientID int64, token uint64) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.ensureLocked()
-	members, ok := m.spaces[spaceKey]
+	shard := m.shardFor(spaceKey)
+	shard.mu.Lock()
+	defer shard.mu.Unlock()
+	ensureShardLocked(shard)
+	members, ok := shard.spaces[spaceKey]
 	if !ok {
-		if _, tomb := m.memberVersion[spaceKey]; tomb {
+		if _, tomb := shard.memberVersion[spaceKey]; tomb {
 			return ErrSpaceDeleted
 		}
 		members = make(map[int64]uint64)
-		m.spaces[spaceKey] = members
+		shard.spaces[spaceKey] = members
 	}
 	if _, exists := members[clientID]; exists {
 		return ErrMemberExists
@@ -238,8 +310,8 @@ func (m *Manager) Join(spaceKey string, clientID int64, token uint64) error {
 		m.clientSpaces[clientID] = reverse
 	}
 	reverse[spaceKey] = token
-	m.noteTokenLocked(spaceKey, token)
-	m.bumpVersionLocked(spaceKey)
+	m.noteTokenLocked(shard, spaceKey, token)
+	m.bumpVersionLocked(shard, spaceKey)
 	return nil
 }
 
@@ -259,18 +331,22 @@ func (m *Manager) JoinAllocated(spaceKey string, clientID int64) (uint64, error)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.ensureLocked()
-	members, ok := m.spaces[spaceKey]
+	shard := m.shardFor(spaceKey)
+	shard.mu.Lock()
+	defer shard.mu.Unlock()
+	ensureShardLocked(shard)
+	members, ok := shard.spaces[spaceKey]
 	if !ok {
-		if _, tomb := m.memberVersion[spaceKey]; tomb {
+		if _, tomb := shard.memberVersion[spaceKey]; tomb {
 			return 0, ErrSpaceDeleted
 		}
 		members = make(map[int64]uint64)
-		m.spaces[spaceKey] = members
+		shard.spaces[spaceKey] = members
 	}
 	if _, exists := members[clientID]; exists {
 		return 0, ErrMemberExists
 	}
-	token := m.nextTokenLocked(spaceKey)
+	token := m.nextTokenLocked(shard, spaceKey)
 	members[clientID] = token
 	reverse := m.clientSpaces[clientID]
 	if reverse == nil {
@@ -278,7 +354,7 @@ func (m *Manager) JoinAllocated(spaceKey string, clientID int64) (uint64, error)
 		m.clientSpaces[clientID] = reverse
 	}
 	reverse[spaceKey] = token
-	m.bumpVersionLocked(spaceKey)
+	m.bumpVersionLocked(shard, spaceKey)
 	return token, nil
 }
 
@@ -298,7 +374,10 @@ func (m *Manager) Exit(spaceKey string, clientID int64) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.ensureLocked()
-	members, ok := m.spaces[spaceKey]
+	shard := m.shardFor(spaceKey)
+	shard.mu.Lock()
+	defer shard.mu.Unlock()
+	members, ok := shard.spaces[spaceKey]
 	if !ok {
 		return false, nil
 	}
@@ -311,7 +390,7 @@ func (m *Manager) Exit(spaceKey string, clientID int64) (bool, error) {
 	if len(reverse) == 0 {
 		delete(m.clientSpaces, clientID)
 	}
-	m.bumpVersionLocked(spaceKey)
+	m.bumpVersionLocked(shard, spaceKey)
 	return true, nil
 }
 
@@ -325,7 +404,10 @@ func (m *Manager) RemoveMemberIfMatch(spaceKey string, clientID int64, token uin
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	members := m.spaces[spaceKey]
+	shard := m.shardFor(spaceKey)
+	shard.mu.Lock()
+	defer shard.mu.Unlock()
+	members := shard.spaces[spaceKey]
 	if members == nil {
 		return false
 	}
@@ -339,7 +421,7 @@ func (m *Manager) RemoveMemberIfMatch(spaceKey string, clientID int64, token uin
 	if len(reverse) == 0 {
 		delete(m.clientSpaces, clientID)
 	}
-	m.bumpVersionLocked(spaceKey)
+	m.bumpVersionLocked(shard, spaceKey)
 	return true
 }
 
@@ -355,10 +437,13 @@ func (m *Manager) RemoveClient(clientID int64) int {
 	if len(spaces) == 0 {
 		return 0
 	}
+	m.lockAllShards()
+	defer m.unlockAllShards()
 	removed := len(spaces)
 	for spaceKey := range spaces {
-		delete(m.spaces[spaceKey], clientID)
-		m.bumpVersionLocked(spaceKey)
+		shard := m.shardFor(spaceKey)
+		delete(shard.spaces[spaceKey], clientID)
+		m.bumpVersionLocked(shard, spaceKey)
 	}
 	delete(m.clientSpaces, clientID)
 	return removed
@@ -379,7 +464,10 @@ func (m *Manager) DeleteSpace(spaceKey string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.ensureLocked()
-	members, ok := m.spaces[spaceKey]
+	shard := m.shardFor(spaceKey)
+	shard.mu.Lock()
+	defer shard.mu.Unlock()
+	members, ok := shard.spaces[spaceKey]
 	if !ok {
 		return ErrSpaceNotFound
 	}
@@ -390,7 +478,7 @@ func (m *Manager) DeleteSpace(spaceKey string) error {
 			delete(m.clientSpaces, clientID)
 		}
 	}
-	delete(m.spaces, spaceKey)
+	delete(shard.spaces, spaceKey)
 	if parent, ok := m.parents[spaceKey]; ok {
 		delete(m.parents, spaceKey)
 		siblings := m.children[parent]
@@ -405,7 +493,7 @@ func (m *Manager) DeleteSpace(spaceKey string) error {
 		}
 		delete(m.children, spaceKey)
 	}
-	m.bumpVersionLocked(spaceKey)
+	m.bumpVersionLocked(shard, spaceKey)
 	return nil
 }
 
@@ -437,7 +525,10 @@ func (m *Manager) renameSpace(oldKey, newKey string, requireEmpty bool) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.ensureLocked()
-	members, ok := m.spaces[oldKey]
+	m.lockAllShards()
+	defer m.unlockAllShards()
+	oldShard := m.shardFor(oldKey)
+	members, ok := oldShard.spaces[oldKey]
 	if !ok {
 		return ErrSpaceNotFound
 	}
@@ -447,11 +538,14 @@ func (m *Manager) renameSpace(oldKey, newKey string, requireEmpty bool) error {
 	if requireEmpty && len(members) > 0 {
 		return ErrSpaceNotEmpty
 	}
-	if _, ok := m.spaces[newKey]; ok {
+	newShard := m.shardFor(newKey)
+	ensureShardLocked(oldShard)
+	ensureShardLocked(newShard)
+	if _, ok := newShard.spaces[newKey]; ok {
 		return ErrSpaceExists
 	}
-	delete(m.spaces, oldKey)
-	m.spaces[newKey] = members
+	delete(oldShard.spaces, oldKey)
+	newShard.spaces[newKey] = members
 	for clientID, token := range members {
 		reverse := m.clientSpaces[clientID]
 		delete(reverse, oldKey)
@@ -471,7 +565,7 @@ func (m *Manager) renameSpace(oldKey, newKey string, requireEmpty bool) error {
 			m.parents[child] = newKey
 		}
 	}
-	m.moveSpaceMetaLocked(oldKey, newKey)
+	m.moveSpaceMetaLocked(oldShard, newShard, oldKey, newKey)
 	return nil
 }
 
@@ -494,10 +588,10 @@ func (m *Manager) SetParent(child, parent string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.ensureLocked()
-	if _, ok := m.spaces[child]; !ok {
+	if !m.spaceKnownLocked(child) {
 		return ErrSpaceNotFound
 	}
-	if _, ok := m.spaces[parent]; !ok {
+	if !m.spaceKnownLocked(parent) {
 		return ErrSpaceNotFound
 	}
 	if current, ok := m.parents[child]; ok && current == parent {
@@ -615,17 +709,18 @@ func (m *Manager) SnapshotMembers(spaceKey string) []Member {
 	if m == nil || !validSpaceKey(spaceKey) {
 		return nil
 	}
-	m.mu.RLock()
-	members := m.spaces[spaceKey]
+	shard := m.shardFor(spaceKey)
+	shard.mu.RLock()
+	members := shard.spaces[spaceKey]
 	if len(members) == 0 {
-		m.mu.RUnlock()
+		shard.mu.RUnlock()
 		return nil
 	}
 	out := make([]Member, 0, len(members))
 	for clientID, token := range members {
 		out = append(out, Member{ClientID: clientID, Token: token})
 	}
-	m.mu.RUnlock()
+	shard.mu.RUnlock()
 	sort.Slice(out, func(i, j int) bool { return out[i].ClientID < out[j].ClientID })
 	return out
 }
@@ -642,13 +737,14 @@ func (m *Manager) WalkSpaceMembers(spaceKey string, fn func(clientID int64, toke
 	if m == nil || !validSpaceKey(spaceKey) {
 		return 0, false
 	}
-	m.mu.RLock()
-	members, ok := m.spaces[spaceKey]
+	shard := m.shardFor(spaceKey)
+	shard.mu.RLock()
+	members, ok := shard.spaces[spaceKey]
 	if !ok {
-		m.mu.RUnlock()
+		shard.mu.RUnlock()
 		return 0, false
 	}
-	version := m.memberVersion[spaceKey]
+	version := shard.memberVersion[spaceKey]
 	if fn != nil {
 		for clientID, token := range members {
 			if !fn(clientID, token) {
@@ -656,7 +752,7 @@ func (m *Manager) WalkSpaceMembers(spaceKey string, fn func(clientID int64, toke
 			}
 		}
 	}
-	m.mu.RUnlock()
+	shard.mu.RUnlock()
 	return version, true
 }
 
@@ -686,9 +782,10 @@ func (m *Manager) HasSpace(spaceKey string) bool {
 	if m == nil || !validSpaceKey(spaceKey) {
 		return false
 	}
-	m.mu.RLock()
-	_, ok := m.spaces[spaceKey]
-	m.mu.RUnlock()
+	shard := m.shardFor(spaceKey)
+	shard.mu.RLock()
+	_, ok := shard.spaces[spaceKey]
+	shard.mu.RUnlock()
 	return ok
 }
 
@@ -697,9 +794,10 @@ func (m *Manager) HasMember(spaceKey string, clientID int64) bool {
 	if m == nil || !validSpaceKey(spaceKey) || clientID <= 0 {
 		return false
 	}
-	m.mu.RLock()
-	_, ok := m.spaces[spaceKey][clientID]
-	m.mu.RUnlock()
+	shard := m.shardFor(spaceKey)
+	shard.mu.RLock()
+	_, ok := shard.spaces[spaceKey][clientID]
+	shard.mu.RUnlock()
 	return ok
 }
 
@@ -709,9 +807,10 @@ func (m *Manager) MemberToken(spaceKey string, clientID int64) (uint64, bool) {
 	if m == nil || !validSpaceKey(spaceKey) || clientID <= 0 {
 		return 0, false
 	}
-	m.mu.RLock()
-	token, ok := m.spaces[spaceKey][clientID]
-	m.mu.RUnlock()
+	shard := m.shardFor(spaceKey)
+	shard.mu.RLock()
+	token, ok := shard.spaces[spaceKey][clientID]
+	shard.mu.RUnlock()
 	return token, ok
 }
 
@@ -720,9 +819,10 @@ func (m *Manager) Len(spaceKey string) int {
 	if m == nil || !validSpaceKey(spaceKey) {
 		return 0
 	}
-	m.mu.RLock()
-	n := len(m.spaces[spaceKey])
-	m.mu.RUnlock()
+	shard := m.shardFor(spaceKey)
+	shard.mu.RLock()
+	n := len(shard.spaces[spaceKey])
+	shard.mu.RUnlock()
 	return n
 }
 
@@ -732,9 +832,10 @@ func (m *Manager) MemberVersion(spaceKey string) uint64 {
 	if m == nil || !validSpaceKey(spaceKey) {
 		return 0
 	}
-	m.mu.RLock()
-	version := m.memberVersion[spaceKey]
-	m.mu.RUnlock()
+	shard := m.shardFor(spaceKey)
+	shard.mu.RLock()
+	version := shard.memberVersion[spaceKey]
+	shard.mu.RUnlock()
 	return version
 }
 
@@ -744,16 +845,22 @@ func (m *Manager) SpaceNames() []string {
 	if m == nil {
 		return nil
 	}
-	m.mu.RLock()
-	if len(m.spaces) == 0 {
-		m.mu.RUnlock()
+	m.rlockAllShards()
+	total := 0
+	for i := range m.shards {
+		total += len(m.shards[i].spaces)
+	}
+	if total == 0 {
+		m.runlockAllShards()
 		return nil
 	}
-	out := make([]string, 0, len(m.spaces))
-	for spaceKey := range m.spaces {
-		out = append(out, spaceKey)
+	out := make([]string, 0, total)
+	for i := range m.shards {
+		for spaceKey := range m.shards[i].spaces {
+			out = append(out, spaceKey)
+		}
 	}
-	m.mu.RUnlock()
+	m.runlockAllShards()
 	sort.Strings(out)
 	return out
 }
@@ -786,13 +893,14 @@ func (m *Manager) SnapshotSpace(spaceKey string) (SpaceSnapshot, bool) {
 	if m == nil || !validSpaceKey(spaceKey) {
 		return SpaceSnapshot{}, false
 	}
-	m.mu.RLock()
-	members, ok := m.spaces[spaceKey]
+	shard := m.shardFor(spaceKey)
+	shard.mu.RLock()
+	members, ok := shard.spaces[spaceKey]
 	if !ok {
-		m.mu.RUnlock()
+		shard.mu.RUnlock()
 		return SpaceSnapshot{}, false
 	}
-	snap := SpaceSnapshot{SpaceKey: spaceKey, Version: m.memberVersion[spaceKey]}
+	snap := SpaceSnapshot{SpaceKey: spaceKey, Version: shard.memberVersion[spaceKey]}
 
 	if len(members) > 0 {
 		snap.Members = make([]Member, 0, len(members))
@@ -800,7 +908,7 @@ func (m *Manager) SnapshotSpace(spaceKey string) (SpaceSnapshot, bool) {
 			snap.Members = append(snap.Members, Member{ClientID: clientID, Token: token})
 		}
 	}
-	m.mu.RUnlock()
+	shard.mu.RUnlock()
 	if len(snap.Members) > 0 {
 		sort.Slice(snap.Members, func(i, j int) bool { return snap.Members[i].ClientID < snap.Members[j].ClientID })
 	}
@@ -814,23 +922,30 @@ func (m *Manager) SnapshotSpaces() []SpaceSnapshot {
 	if m == nil {
 		return nil
 	}
-	m.mu.RLock()
-	if len(m.spaces) == 0 {
-		m.mu.RUnlock()
+	m.rlockAllShards()
+	total := 0
+	for i := range m.shards {
+		total += len(m.shards[i].spaces)
+	}
+	if total == 0 {
+		m.runlockAllShards()
 		return nil
 	}
-	out := make([]SpaceSnapshot, 0, len(m.spaces))
-	for spaceKey, members := range m.spaces {
-		snap := SpaceSnapshot{SpaceKey: spaceKey, Version: m.memberVersion[spaceKey]}
-		if len(members) > 0 {
-			snap.Members = make([]Member, 0, len(members))
-			for clientID, token := range members {
-				snap.Members = append(snap.Members, Member{ClientID: clientID, Token: token})
+	out := make([]SpaceSnapshot, 0, total)
+	for i := range m.shards {
+		shard := &m.shards[i]
+		for spaceKey, members := range shard.spaces {
+			snap := SpaceSnapshot{SpaceKey: spaceKey, Version: shard.memberVersion[spaceKey]}
+			if len(members) > 0 {
+				snap.Members = make([]Member, 0, len(members))
+				for clientID, token := range members {
+					snap.Members = append(snap.Members, Member{ClientID: clientID, Token: token})
+				}
 			}
+			out = append(out, snap)
 		}
-		out = append(out, snap)
 	}
-	m.mu.RUnlock()
+	m.runlockAllShards()
 	sort.Slice(out, func(i, j int) bool { return out[i].SpaceKey < out[j].SpaceKey })
 	for i := range out {
 		sort.Slice(out[i].Members, func(a, b int) bool { return out[i].Members[a].ClientID < out[i].Members[b].ClientID })
@@ -863,7 +978,10 @@ func (m *Manager) ReplaceMembers(spaceKey string, members []Member) ([]Member, e
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.ensureLocked()
-	current, ok := m.spaces[spaceKey]
+	shard := m.shardFor(spaceKey)
+	shard.mu.Lock()
+	defer shard.mu.Unlock()
+	current, ok := shard.spaces[spaceKey]
 	if !ok {
 		return nil, ErrSpaceNotFound
 	}
@@ -904,10 +1022,10 @@ func (m *Manager) ReplaceMembers(spaceKey string, members []Member) ([]Member, e
 			m.clientSpaces[clientID] = reverse
 		}
 		reverse[spaceKey] = token
-		m.noteTokenLocked(spaceKey, token)
+		m.noteTokenLocked(shard, spaceKey, token)
 	}
-	m.spaces[spaceKey] = desired
-	m.bumpVersionLocked(spaceKey)
+	shard.spaces[spaceKey] = desired
+	m.bumpVersionLocked(shard, spaceKey)
 	if len(removed) == 0 {
 		return nil, nil
 	}
@@ -940,8 +1058,10 @@ func (m *Manager) ReplaceClientSpaces(clientID int64, memberships []SpaceMembers
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.ensureLocked()
+	m.lockAllShards()
+	defer m.unlockAllShards()
 	for spaceKey := range desired {
-		if _, ok := m.spaces[spaceKey]; !ok {
+		if _, ok := m.shardFor(spaceKey).spaces[spaceKey]; !ok {
 			return nil, ErrSpaceNotFound
 		}
 	}
@@ -972,19 +1092,21 @@ func (m *Manager) ReplaceClientSpaces(clientID int64, memberships []SpaceMembers
 		m.clientSpaces[clientID] = reverse
 	}
 	for _, spaceKey := range removed {
-		delete(m.spaces[spaceKey], clientID)
+		shard := m.shardFor(spaceKey)
+		delete(shard.spaces[spaceKey], clientID)
 		delete(reverse, spaceKey)
-		m.bumpVersionLocked(spaceKey)
+		m.bumpVersionLocked(shard, spaceKey)
 	}
 	for spaceKey, token := range desired {
 		oldToken, existed := current[spaceKey]
 		if existed && oldToken == token {
 			continue
 		}
-		m.spaces[spaceKey][clientID] = token
+		shard := m.shardFor(spaceKey)
+		shard.spaces[spaceKey][clientID] = token
 		reverse[spaceKey] = token
-		m.noteTokenLocked(spaceKey, token)
-		m.bumpVersionLocked(spaceKey)
+		m.noteTokenLocked(shard, spaceKey, token)
+		m.bumpVersionLocked(shard, spaceKey)
 	}
 	if len(reverse) == 0 {
 		delete(m.clientSpaces, clientID)
@@ -1007,20 +1129,56 @@ func (m *Manager) Validate() error {
 	}
 	m.mu.RLock()
 	defer m.mu.RUnlock()
+	m.rlockAllShards()
+	defer m.runlockAllShards()
 	if err := m.validateMembersLocked(); err != nil {
 		return err
 	}
 	return m.validateParentsLocked()
 }
 
-// validateMembersLocked 在持锁状态下校验成员索引与反向索引一致。
+// CheckMembers 在单次分片读锁内原子核对一批成员关系，逐项返回 ClientID 与 Token 是否仍匹配。
+// 参数非法、nil Manager、空输入或空间不存在时返回长度等于 members 的全 false 切片；
+// 本方法不修改任何状态，也不执行回调，供广播批量复核预检使用（最终发送仍需精确锁内复核）。
+func (m *Manager) CheckMembers(spaceKey string, members []Member) []bool {
+	current := make([]bool, len(members))
+	if m == nil || !validSpaceKey(spaceKey) || len(members) == 0 {
+		return current
+	}
+	shard := m.shardFor(spaceKey)
+	shard.mu.RLock()
+	spaceMembers := shard.spaces[spaceKey]
+	if spaceMembers != nil {
+		for i, member := range members {
+			token, ok := spaceMembers[member.ClientID]
+			current[i] = ok && token == member.Token
+		}
+	}
+	shard.mu.RUnlock()
+	return current
+}
+
+// validateMembersLocked 在持有 Manager.mu 与全部分片读锁时校验成员索引与反向索引一致。
 func (m *Manager) validateMembersLocked() error {
-	spaceKeys := sortedStringKeys(m.spaces)
-	for _, spaceKey := range spaceKeys {
+	type shardSpace struct {
+		spaceKey string
+		shard    *spaceShard
+	}
+	var spaceRefs []shardSpace
+	for i := range m.shards {
+		shard := &m.shards[i]
+		for spaceKey := range shard.spaces {
+			spaceRefs = append(spaceRefs, shardSpace{spaceKey: spaceKey, shard: shard})
+		}
+	}
+	sort.Slice(spaceRefs, func(i, j int) bool { return spaceRefs[i].spaceKey < spaceRefs[j].spaceKey })
+	for _, ref := range spaceRefs {
+		spaceKey := ref.spaceKey
+		shard := ref.shard
 		if !validSpaceKey(spaceKey) {
 			return fmt.Errorf("%w: invalid space key %q", ErrInconsistent, spaceKey)
 		}
-		members := m.spaces[spaceKey]
+		members := shard.spaces[spaceKey]
 		if members == nil {
 			return fmt.Errorf("%w: space %q has nil members map", ErrInconsistent, spaceKey)
 		}
@@ -1030,8 +1188,8 @@ func (m *Manager) validateMembersLocked() error {
 				return fmt.Errorf("%w: space %q has invalid client %d", ErrInconsistent, spaceKey, clientID)
 			}
 			token := members[clientID]
-			if token > m.memberSeq[spaceKey] {
-				return fmt.Errorf("%w: space %q client %d token %d exceeds seq %d", ErrInconsistent, spaceKey, clientID, token, m.memberSeq[spaceKey])
+			if token > shard.memberSeq[spaceKey] {
+				return fmt.Errorf("%w: space %q client %d token %d exceeds seq %d", ErrInconsistent, spaceKey, clientID, token, shard.memberSeq[spaceKey])
 			}
 			reverse := m.clientSpaces[clientID]
 			if reverse == nil {
@@ -1052,7 +1210,7 @@ func (m *Manager) validateMembersLocked() error {
 			return fmt.Errorf("%w: client %d has empty reverse index", ErrInconsistent, clientID)
 		}
 		for _, spaceKey := range sortedStringKeys(spaces) {
-			members, ok := m.spaces[spaceKey]
+			members, ok := m.shardFor(spaceKey).spaces[spaceKey]
 			if !ok {
 				return fmt.Errorf("%w: client %d reverse references unknown space %q", ErrInconsistent, clientID, spaceKey)
 			}
@@ -1074,10 +1232,10 @@ func (m *Manager) validateParentsLocked() error {
 			return fmt.Errorf("%w: invalid parent child key %q", ErrInconsistent, child)
 		}
 		parent := m.parents[child]
-		if _, ok := m.spaces[child]; !ok {
+		if !m.spaceKnownLocked(child) {
 			return fmt.Errorf("%w: parent link child %q is not a known space", ErrInconsistent, child)
 		}
-		if _, ok := m.spaces[parent]; !ok {
+		if !m.spaceKnownLocked(parent) {
 			return fmt.Errorf("%w: parent link parent %q is not a known space", ErrInconsistent, parent)
 		}
 		if child == parent {
@@ -1094,7 +1252,7 @@ func (m *Manager) validateParentsLocked() error {
 		if len(kids) == 0 {
 			return fmt.Errorf("%w: parent %q has empty children set", ErrInconsistent, parent)
 		}
-		if _, ok := m.spaces[parent]; !ok {
+		if !m.spaceKnownLocked(parent) {
 			return fmt.Errorf("%w: children index parent %q is not a known space", ErrInconsistent, parent)
 		}
 		for _, child := range sortedStringSetKeys(kids) {

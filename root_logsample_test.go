@@ -321,7 +321,6 @@ func TestRootLogSampleServerApplyChain(t *testing.T) {
 		HttpServer:  &http.Server{},
 		serverMutex: new(sync.RWMutex),
 		stopCh:      make(chan struct{}),
-		stopDone:    make(chan struct{}),
 		wg:          new(sync.WaitGroup),
 		listenFn: func(string, string) (net.Listener, error) {
 			return nil, errors.New("listen stop")

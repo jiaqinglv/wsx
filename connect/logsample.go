@@ -87,13 +87,6 @@ func (c *ClientConfig) Validate() error {
 	if c == nil {
 		return configError(ws.ConfigErrorCodeNil, "config is nil")
 	}
-	readLimit := c.MaxMessageSize
-	if readLimit <= 0 {
-		readLimit = defaultMaxMessageSize
-	}
-	if readLimit < minMessageFrameSize {
-		return configError(ws.ConfigErrorCodeMaxMessageSize, "max message size is below minimum")
-	}
 	if _, err := normalizeEventNameWhitelist(c.EventNameWhitelist); err != nil {
 		return err
 	}
@@ -102,6 +95,15 @@ func (c *ClientConfig) Validate() error {
 		writeTimeout = defaultWriteTimeout
 	}
 	if _, err := normalizeSendQueueConfig(c.SendQueue, writeTimeout); err != nil {
+		return err
+	}
+	if err := validateWriteEngineMode(c.WriteEngineMode); err != nil {
+		return err
+	}
+	if err := validateAuthGateMode(c.AuthGateMode); err != nil {
+		return err
+	}
+	if err := validateWriteBatchMode(c.WriteBatchMode); err != nil {
 		return err
 	}
 	if err := validateRequireTLS(c); err != nil {

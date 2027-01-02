@@ -56,8 +56,14 @@ jobs:
       - name: Vet
         run: go vet ./...
 
-      - name: Check lockgraph baseline
-        run: go run scripts/lockgraph/main.go -check -baseline docs/design/lock_graph.json
+      - name: Check lockgraph baseline (unresolved trend)
+        run: |
+          set -euo pipefail
+          log=$(mktemp)
+          status=0
+          go run scripts/lockgraph/main.go -check -baseline docs/design/lock_graph.json 2>&1 | tee "$log" || status=$?
+          cat "$log" >> "${GITHUB_STEP_SUMMARY:-/dev/null}" 2>/dev/null || true
+          exit "$status"
 
       - name: Run releasecheck (docs/contracts/static gates)
         env:
@@ -158,6 +164,15 @@ jobs:
             echo "no packages found"
             exit 1
           fi
+          test_pkg=$(go list ./test)
+          required_test_names=(
+            TestServerIntegrationAuthMessagesHeartbeatSpace
+            TestSecurityScaleRamp
+            TestRootServerSYSMessageWithConnectClient
+            TestServerTLSIntegration
+            TestServerAuthTimeoutIntegration
+            TestServerSlowConsumerIsolationIntegration
+          )
           failed=0
           for pkg in "${packages[@]}"; do
             safe_name=$(printf '%s' "$pkg" | tr '/.' '__')
@@ -177,6 +192,20 @@ jobs:
                 echo "  [no statements] no Test functions found"
                 failed=1
                 continue
+              fi
+              if [ "$pkg" = "$test_pkg" ]; then
+                missing_tests=()
+                for name in "${required_test_names[@]}"; do
+                  if ! printf '%s\n' "$tests" | grep -qx "$name"; then
+                    missing_tests+=("$name")
+                  fi
+                done
+                if [ "${#missing_tests[@]}" -ne 0 ]; then
+                  echo "  [no statements] missing required integration tests in ${pkg}: ${missing_tests[*]}"
+                  failed=1
+                  continue
+                fi
+                echo "  [no statements] required integration tests present (${#required_test_names[@]})"
               fi
               echo "  [no statements] has Test functions, treated as passed"
               continue
@@ -455,6 +484,33 @@ jobs:
       - name: Test with ws_faultinject build tag and race detector
         run: |
           set -euo pipefail
+          tmpdir=$(mktemp -d)
+          trap 'rm -rf "$tmpdir"' EXIT
+          export LC_ALL=C
+          if ! tagged_list=$(go test -tags ws_faultinject -list '^Test' ./...); then
+            echo "ERROR: failed to list tests with ws_faultinject tag" >&2
+            exit 1
+          fi
+          if ! untagged_list=$(go test -list '^Test' ./...); then
+            echo "ERROR: failed to list normal-build tests" >&2
+            exit 1
+          fi
+          if ! printf '%s\n' "$tagged_list" | grep '^Test' | sort -u > "$tmpdir/tagged.txt"; then
+            echo "ERROR: no tests listed with ws_faultinject tag" >&2
+            exit 1
+          fi
+          if ! printf '%s\n' "$untagged_list" | grep '^Test' | sort -u > "$tmpdir/untagged.txt"; then
+            echo "ERROR: no tests listed in normal build" >&2
+            exit 1
+          fi
+          comm -23 "$tmpdir/tagged.txt" "$tmpdir/untagged.txt" > "$tmpdir/tagged_only.txt"
+          tagged_only=$(wc -l < "$tmpdir/tagged_only.txt")
+          echo "ws_faultinject tagged-exclusive tests: ${tagged_only}"
+          sed -n '1,20p' "$tmpdir/tagged_only.txt"
+          if [ "$tagged_only" -lt 8 ]; then
+            echo "ERROR: ws_faultinject tagged-exclusive tests too few: ${tagged_only} < 8 (tagged test files may have been removed)" >&2
+            exit 1
+          fi
           go test -tags ws_faultinject -race -count=1 -timeout=12m -shuffle=on ./...
 
       - name: Upload failure pprof
@@ -486,6 +542,33 @@ jobs:
       - name: Fault-injection race stress - critical concurrent packages
         run: |
           set -euo pipefail
+          tmpdir=$(mktemp -d)
+          trap 'rm -rf "$tmpdir"' EXIT
+          export LC_ALL=C
+          if ! tagged_list=$(go test -tags ws_faultinject -list '^Test' ./...); then
+            echo "ERROR: failed to list tests with ws_faultinject tag" >&2
+            exit 1
+          fi
+          if ! untagged_list=$(go test -list '^Test' ./...); then
+            echo "ERROR: failed to list normal-build tests" >&2
+            exit 1
+          fi
+          if ! printf '%s\n' "$tagged_list" | grep '^Test' | sort -u > "$tmpdir/tagged.txt"; then
+            echo "ERROR: no tests listed with ws_faultinject tag" >&2
+            exit 1
+          fi
+          if ! printf '%s\n' "$untagged_list" | grep '^Test' | sort -u > "$tmpdir/untagged.txt"; then
+            echo "ERROR: no tests listed in normal build" >&2
+            exit 1
+          fi
+          comm -23 "$tmpdir/tagged.txt" "$tmpdir/untagged.txt" > "$tmpdir/tagged_only.txt"
+          tagged_only=$(wc -l < "$tmpdir/tagged_only.txt")
+          echo "ws_faultinject tagged-exclusive tests: ${tagged_only}"
+          sed -n '1,20p' "$tmpdir/tagged_only.txt"
+          if [ "$tagged_only" -lt 8 ]; then
+            echo "ERROR: ws_faultinject tagged-exclusive tests too few: ${tagged_only} < 8 (tagged test files may have been removed)" >&2
+            exit 1
+          fi
           echo "==> ws_faultinject race stress: count=3 shuffle=on (root, connect, internal/pkg/pool)"
           go test -tags ws_faultinject -race -count=3 -timeout=15m -shuffle=on . ./connect ./internal/pkg/pool
 

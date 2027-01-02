@@ -44,7 +44,7 @@ func startProtocolE2EServer(
 			}
 			return nil
 		}
-		s.OnBinaryMessage = func(messageType uint32, c *ws.Client, message *[]byte) error {
+		s.SetOnBinaryMessage(func(messageType uint32, c *ws.Client, message *[]byte) error {
 			if onBinary != nil {
 				var payload []byte
 				if message != nil {
@@ -53,7 +53,7 @@ func startProtocolE2EServer(
 				onBinary(c, messageType, payload)
 			}
 			return nil
-		}
+		})
 	}, nil)
 	if err != nil {
 		t.Fatalf("NewServer: %v", err)

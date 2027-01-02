@@ -37,6 +37,7 @@ func TestCoverageAllowWindowCASFailures(t *testing.T) {
 		for round := 0; round < rounds; round++ {
 			var last atomic.Int64
 			setup(&last)
+			var allowed atomic.Int64
 			start := make(chan struct{})
 			var wg sync.WaitGroup
 			for i := 0; i < 32; i++ {
@@ -44,13 +45,20 @@ func TestCoverageAllowWindowCASFailures(t *testing.T) {
 				go func() {
 					defer wg.Done()
 					<-start
-					_ = AllowWindowWithTolerance(&last, at, window, tol)
+					if AllowWindowWithTolerance(&last, at, window, tol) {
+						allowed.Add(1)
+					}
 				}()
 			}
 			close(start)
 			wg.Wait()
+			if got := allowed.Load(); got != 1 {
+				t.Fatalf("%s round %d allowed = %d, want 1", name, round, got)
+			}
+			if got := last.Load(); got != at.UnixNano() {
+				t.Fatalf("%s round %d last = %d, want %d", name, round, got, at.UnixNano())
+			}
 		}
-		_ = name
 	}
 	// initial zero CAS failure
 	run("zero", 500, func(_ *atomic.Int64) {}, base, 0)

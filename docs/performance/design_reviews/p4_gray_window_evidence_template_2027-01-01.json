@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "status": "NOT_EXECUTED",
+  "fabricated_placeholder": false,
+  "note": "Template only; NOT gray-window evidence and NOT B14 closure. Fill with real production release-window timestamps, metrics and archived references after actual 14-day/default-switch operation, then validate with .github/scripts/p0_gray_window_check.py.",
+  "release_windows": [],
+  "observations": "",
+  "rollback_drill_ref": "",
+  "signed_off_by": null
+}

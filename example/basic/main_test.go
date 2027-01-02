@@ -193,6 +193,28 @@ func waitBasicAddr(t *testing.T, srv *ws.Server) {
 	}
 }
 
+func TestExampleDefaultConfigCurrentDefaults(t *testing.T) {
+	cfg, err := ws.LoadConfig("../config.json")
+	if err != nil {
+		t.Fatalf("load default example config: %v", err)
+	}
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("validate default example config: %v", err)
+	}
+	if cfg.ProtocolVersion != "auto" || cfg.MalformedFramePolicy != "strict" ||
+		cfg.SpaceManagerMode != "manager" || cfg.UnauthControlFramePolicy != "reject" {
+		t.Fatalf("default example protocol/security defaults mismatch: %+v", cfg)
+	}
+	if cfg.HeartbeatScanMode != "index" || cfg.ServerClientsShards != 16 ||
+		!cfg.SharedPayloadSingleCharge || !cfg.OnConnectCombinedQuota ||
+		cfg.ClientErrorReportMode != "sync" {
+		t.Fatalf("default example current defaults mismatch: %+v", cfg)
+	}
+	if cfg.DefaultAcceptAuth || cfg.AllowAllOrigins || cfg.TrustProxy || cfg.RequireTLS {
+		t.Fatalf("default example local config should keep secure defaults: %+v", cfg)
+	}
+}
+
 func TestExampleSecurityAndPerformanceConfigs(t *testing.T) {
 	security, err := ws.LoadConfig("../config.security.json")
 	if err != nil {
@@ -208,8 +230,10 @@ func TestExampleSecurityAndPerformanceConfigs(t *testing.T) {
 		security.UnauthControlFramePolicy != "reject" || security.SpaceManagerMode != "manager" {
 		t.Fatalf("security config protocol defaults mismatch: %+v", security)
 	}
-	if security.HeartbeatScanMode != "legacy" || security.SpaceBroadcastAsyncEnabled || security.ServerClientsShards != 0 {
-		t.Fatalf("security config should keep experimental opt-ins off: %+v", security)
+	if security.HeartbeatScanMode != "index" || security.SpaceBroadcastAsyncEnabled ||
+		security.ServerClientsShards != 16 || !security.SharedPayloadSingleCharge ||
+		!security.OnConnectCombinedQuota || security.ClientErrorReportMode != "sync" {
+		t.Fatalf("security config defaults mismatch: %+v", security)
 	}
 	if security.AuthTimeoutSeconds != 10 {
 		t.Fatalf("security config auth timeout = %d, want default 10", security.AuthTimeoutSeconds)
@@ -237,6 +261,9 @@ func TestExampleSecurityAndPerformanceConfigs(t *testing.T) {
 	if performance.DefaultAcceptAuth || performance.AllowAllOrigins || performance.MalformedFramePolicy != "strict" {
 		t.Fatalf("performance config weakened security defaults: %+v", performance)
 	}
+	if !performance.OnConnectCombinedQuota || performance.ClientErrorReportMode != "sync" {
+		t.Fatalf("performance config current defaults mismatch: %+v", performance)
+	}
 }
 
 func TestExampleSecurityScaleConfig(t *testing.T) {
@@ -260,6 +287,9 @@ func TestExampleSecurityScaleConfig(t *testing.T) {
 	}
 	if scale.SpaceBroadcastAsyncEnabled {
 		t.Fatalf("security-scale config must keep sync broadcast baseline: %+v", scale)
+	}
+	if !scale.SharedPayloadSingleCharge || !scale.OnConnectCombinedQuota || scale.ClientErrorReportMode != "sync" {
+		t.Fatalf("security-scale config current defaults mismatch: %+v", scale)
 	}
 	if !scale.CallbackControlEnabled || scale.StopNotifyMode != "async" || !scale.LogSampleEnabled {
 		t.Fatalf("security-scale config hardening flags mismatch: %+v", scale)

@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/gorilla/websocket"
 	"github.com/jiaqinglv/wsx"
 	"github.com/jiaqinglv/wsx/internal/clock"
 )
@@ -65,6 +66,23 @@ func (e *reconnectAuthError) Unwrap() error {
 // Is 支持按 ErrReconnectAuthFailed 哨兵匹配。
 func (e *reconnectAuthError) Is(target error) bool {
 	return target == ErrReconnectAuthFailed
+}
+
+const (
+	// ReconnectSupervisorLegacy 保持既有重连/会话语义（默认）。
+	ReconnectSupervisorLegacy = "legacy"
+	// ReconnectSupervisorSupervisor 启用会话 generation/epoch fencing（opt-in）。
+	ReconnectSupervisorSupervisor = "supervisor"
+)
+
+// validateReconnectSupervisorMode 校验重连 supervisor 模式；空值与 legacy 等价。
+func validateReconnectSupervisorMode(mode string) error {
+	switch mode {
+	case "", ReconnectSupervisorLegacy, ReconnectSupervisorSupervisor:
+		return nil
+	default:
+		return configError(ws.ErrorCodeInvalidArgument, fmt.Sprintf("reconnect supervisor_mode must be \"\", %q or %q, got %q", ReconnectSupervisorLegacy, ReconnectSupervisorSupervisor, mode))
+	}
 }
 
 const (
@@ -135,6 +153,11 @@ type ReconnectConfig struct {
 	TerminalNotifyQueueSize int
 	// CloseTimeout Close/CloseContext 等待重连循环与通知协程退出上限，<=0 使用默认 5s。
 	CloseTimeout time.Duration
+	// Outbox 可选的断线期有界内存 outbox 配置（默认关闭，显式 opt-in；至少一次语义）。
+	Outbox OutboxConfig
+	// SupervisorMode 重连会话代际管理模式：""/"legacy" 保持既有语义；
+	// "supervisor" opt-in 为每次会话分配递增 generation 并屏蔽旧会话迟到回调/错误。
+	SupervisorMode string
 	// Logger 可选日志器；为 nil 时使用 slog.Default()。
 	Logger *slog.Logger
 	// clock 可选时间源，用于重连退避等待与稳定期计时；nil 时使用真实时间。
@@ -215,6 +238,9 @@ type ReconnectClient struct {
 	notifyBackpressure     uint64
 	notifyGID              atomic.Uint64
 	stopNotifyErr          error
+	outbox                 *disconnectOutbox
+	generation             atomic.Uint64
+	activeGeneration       atomic.Uint64
 }
 
 // normalizeReconnectConfig 填充重连配置默认值并限制取值范围。
@@ -297,15 +323,21 @@ func NewReconnectClient(ctx context.Context, conf ReconnectConfig) (*ReconnectCl
 	if err := validateClientLogSampleConfig(&conf.Client); err != nil {
 		return nil, err
 	}
-	if conf.Client.MaxMessageSize > 0 && conf.Client.MaxMessageSize < minMessageFrameSize {
-		return nil, configError(ws.ConfigErrorCodeMaxMessageSize, fmt.Sprintf("max message size must be at least %d bytes, got %d", minMessageFrameSize, conf.Client.MaxMessageSize))
-	}
 	if err := validateProtocolConfig(&conf.Client); err != nil {
 		return nil, err
 	}
 	writeTimeout := conf.Client.WriteTimeout
 	if writeTimeout <= 0 {
 		writeTimeout = defaultWriteTimeout
+	}
+	if err := validateWriteEngineMode(conf.Client.WriteEngineMode); err != nil {
+		return nil, err
+	}
+	if err := validateAuthGateMode(conf.Client.AuthGateMode); err != nil {
+		return nil, err
+	}
+	if err := validateWriteBatchMode(conf.Client.WriteBatchMode); err != nil {
+		return nil, err
 	}
 	sendQueueCfg, err := normalizeSendQueueConfig(conf.Client.SendQueue, writeTimeout)
 	if err != nil {
@@ -326,10 +358,20 @@ func NewReconnectClient(ctx context.Context, conf ReconnectConfig) (*ReconnectCl
 		return nil, err
 	}
 	conf.Client.EventNameWhitelist = whitelist
+	if err := normalizeOutboxConfig(&conf.Outbox); err != nil {
+		return nil, err
+	}
+	if err := validateReconnectSupervisorMode(conf.SupervisorMode); err != nil {
+		return nil, err
+	}
 	normalizeReconnectConfig(&conf)
 
 	parent := ctx
 	ctx, cancel := context.WithCancel(parent)
+	var outbox *disconnectOutbox
+	if conf.Outbox.Enabled {
+		outbox = newDisconnectOutbox(conf.Outbox)
+	}
 	rc := &ReconnectClient{
 		ctx:       ctx,
 		parentCtx: parent,
@@ -337,6 +379,7 @@ func NewReconnectClient(ctx context.Context, conf ReconnectConfig) (*ReconnectCl
 		conf:      conf,
 		events:    make(map[string]ws.ClientEvent),
 		closed:    make(chan struct{}),
+		outbox:    outbox,
 	}
 	context.AfterFunc(parent, func() {
 		rc.ctxCanceled.Store(true)
@@ -480,12 +523,21 @@ func (c *ReconnectClient) connectSession() (*ClientConnect, <-chan error, error)
 		return nil, nil, err
 	}
 	c.bindSessionTerminalSlot(client)
+	client.sessionGeneration.Store(c.nextSessionGeneration())
 
 	// 事件表通过动态代理解析，安装新会话与 On/Off 无需事件快照，避免竞态。
 	client.eventResolver = c.resolveEvent
 
 	client.SetOnClose(func(id int64, name string) error {
 		c.mu.Lock()
+		if c.supervisorEnabled() {
+			gen := client.sessionGeneration.Load()
+			if gen == 0 || gen != c.activeGeneration.Load() || (c.current != nil && c.current != client) {
+				c.releaseSessionTerminalSlot(client)
+				c.mu.Unlock()
+				return nil
+			}
+		}
 		wasCurrent := c.current == client
 		if wasCurrent {
 			c.current = nil
@@ -519,6 +571,9 @@ func (c *ReconnectClient) connectSession() (*ClientConnect, <-chan error, error)
 	})
 
 	client.SetOnBinaryMessage(func(messageType uint32, session *ClientConnect, message *[]byte) error {
+		if !c.isCurrentSessionGeneration(session) {
+			return nil
+		}
 		c.mu.Lock()
 		handler := c.onBinary
 		c.mu.Unlock()
@@ -529,6 +584,9 @@ func (c *ReconnectClient) connectSession() (*ClientConnect, <-chan error, error)
 		return handler(messageType, session, message)
 	})
 	client.SetOnError(func(err ws.EventError, em error) {
+		if !c.isCurrentSessionGeneration(client) {
+			return
+		}
 		// 会话异步错误通知 worker 内直接同步派发会让用户 OnError 重入 Close 命中
 		// asyncNotifyGID 而返回 ErrCloseInProgress，导致底层连接未关闭；改由 reconnect
 		// 自己的 notifier 派发，保证回调内 Close 可正常完成会话关闭。
@@ -698,13 +756,24 @@ func (c *ReconnectClient) reconnectLoop(initialClosed <-chan error) {
 			}
 			attempt++
 			delay := c.reconnectDelay(attempt)
-			timer := clk.NewTimer(delay)
-			select {
-			case <-c.ctx.Done():
-				timer.Stop()
-				c.stop()
-				return
-			case <-timer.C():
+			if sched := c.conf.Client.TimerScheduler; sched != nil {
+				wait := sched.Schedule(delay, nil)
+				select {
+				case <-c.ctx.Done():
+					wait.Stop()
+					c.stop()
+					return
+				case <-wait.Done():
+				}
+			} else {
+				timer := clk.NewTimer(delay)
+				select {
+				case <-c.ctx.Done():
+					timer.Stop()
+					c.stop()
+					return
+				case <-timer.C():
+				}
 			}
 			if c.stoppedOrDone() {
 				c.stopIfCtxDone()
@@ -747,6 +816,11 @@ func (c *ReconnectClient) reconnectLoop(initialClosed <-chan error) {
 				return
 			}
 			client.Listen()
+			if c.outbox != nil {
+				if err := c.outbox.flush(client); err != nil {
+					safeLogError(c.logger(), "reconnect outbox flush failed", "error", redactLogError(err, c.conf.Client.ConnectUrl))
+				}
+			}
 			connectedAt = clk.Now()
 			// 成功建连后清空旧的拨号错误，避免耗尽时误报历史原因。
 			lastErr = nil
@@ -1078,6 +1152,9 @@ func (c *ReconnectClient) adoptSession(client *ClientConnect) bool {
 	c.reconnectWg.Add(1)
 	old := c.current
 	c.current = client
+	if c.supervisorEnabled() {
+		c.activeGeneration.Store(client.sessionGeneration.Load())
+	}
 	c.closeNotified = false
 	if old != nil && old != client {
 		c.releaseSessionTerminalSlot(old)
@@ -1403,6 +1480,33 @@ func (c *ReconnectClient) randomFloat() float64 {
 	return rand.Float64()
 }
 
+// supervisorEnabled 返回是否启用会话 generation/epoch fencing。
+func (c *ReconnectClient) supervisorEnabled() bool {
+	return c != nil && c.conf.SupervisorMode == ReconnectSupervisorSupervisor
+}
+
+// nextSessionGeneration 在 supervisor 模式下为每次会话分配递增代际；legacy 恒为 0。
+func (c *ReconnectClient) nextSessionGeneration() uint64 {
+	if !c.supervisorEnabled() {
+		return 0
+	}
+	return c.generation.Add(1)
+}
+
+// isCurrentSessionGeneration 返回会话代际是否仍为当前活动代际；legacy 模式始终放行。
+func (c *ReconnectClient) isCurrentSessionGeneration(client *ClientConnect) bool {
+	if !c.supervisorEnabled() {
+		return true
+	}
+	if client == nil {
+		return false
+	}
+	gen := client.sessionGeneration.Load()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return gen != 0 && gen == c.activeGeneration.Load() && c.current == client
+}
+
 // setCurrent 替换当前连接并重置关闭通知去重状态；客户端已停止时拒绝并关闭新连接。
 func (c *ReconnectClient) setCurrent(client *ClientConnect) bool {
 	c.mu.Lock()
@@ -1412,6 +1516,9 @@ func (c *ReconnectClient) setCurrent(client *ClientConnect) bool {
 	}
 	old := c.current
 	c.current = client
+	if c.supervisorEnabled() {
+		c.activeGeneration.Store(client.sessionGeneration.Load())
+	}
 	c.closeNotified = false
 	if old != nil && old != client {
 		c.releaseSessionTerminalSlot(old)
@@ -1537,6 +1644,9 @@ func (c *ReconnectClient) stop() {
 		} else {
 			close(closeDone)
 		}
+	}
+	if c.outbox != nil {
+		c.outbox.clear()
 	}
 	c.stopNotifier()
 	c.closeOnce.Do(func() {
@@ -1765,6 +1875,9 @@ func (c *ReconnectClient) SetOnClose(handler func(id int64, name string) error) 
 
 // Send 发送完整客户端消息。
 func (c *ReconnectClient) Send(m ws.ClientMessage) error {
+	if c.outboxEnabled() {
+		return c.outboxSendMessage(context.Background(), m)
+	}
 	current, err := c.conn()
 	if err != nil {
 		return err
@@ -1774,6 +1887,9 @@ func (c *ReconnectClient) Send(m ws.ClientMessage) error {
 
 // SendData 发送对象。
 func (c *ReconnectClient) SendData(Type ws.ClientMessageType, data any) error {
+	if c.outboxEnabled() {
+		return c.sendDataOutbox(context.Background(), Type, data)
+	}
 	current, err := c.conn()
 	if err != nil {
 		return err
@@ -1783,6 +1899,9 @@ func (c *ReconnectClient) SendData(Type ws.ClientMessageType, data any) error {
 
 // SendBytes 发送二进制帧。
 func (c *ReconnectClient) SendBytes(m *[]byte) error {
+	if c.outboxEnabled() {
+		return c.outboxSendBytes(context.Background(), websocket.BinaryMessage, m)
+	}
 	current, err := c.conn()
 	if err != nil {
 		return err
@@ -1792,6 +1911,9 @@ func (c *ReconnectClient) SendBytes(m *[]byte) error {
 
 // SendText 发送文本帧。
 func (c *ReconnectClient) SendText(m *[]byte) error {
+	if c.outboxEnabled() {
+		return c.outboxSendBytes(context.Background(), websocket.TextMessage, m)
+	}
 	current, err := c.conn()
 	if err != nil {
 		return err
@@ -1801,6 +1923,9 @@ func (c *ReconnectClient) SendText(m *[]byte) error {
 
 // SendContext 发送完整客户端消息并支持 context 取消（每会话独立队列/waiter，不跨重连迁移）。
 func (c *ReconnectClient) SendContext(ctx context.Context, m ws.ClientMessage) error {
+	if c.outboxEnabled() {
+		return c.outboxSendMessage(ctx, m)
+	}
 	current, err := c.conn()
 	if err != nil {
 		return err
@@ -1810,6 +1935,9 @@ func (c *ReconnectClient) SendContext(ctx context.Context, m ws.ClientMessage) e
 
 // SendBytesContext 发送二进制帧并支持 context 取消。
 func (c *ReconnectClient) SendBytesContext(ctx context.Context, m *[]byte) error {
+	if c.outboxEnabled() {
+		return c.outboxSendBytes(ctx, websocket.BinaryMessage, m)
+	}
 	current, err := c.conn()
 	if err != nil {
 		return err
@@ -1819,6 +1947,9 @@ func (c *ReconnectClient) SendBytesContext(ctx context.Context, m *[]byte) error
 
 // SendTextContext 发送文本帧并支持 context 取消。
 func (c *ReconnectClient) SendTextContext(ctx context.Context, m *[]byte) error {
+	if c.outboxEnabled() {
+		return c.outboxSendBytes(ctx, websocket.TextMessage, m)
+	}
 	current, err := c.conn()
 	if err != nil {
 		return err
@@ -1828,6 +1959,9 @@ func (c *ReconnectClient) SendTextContext(ctx context.Context, m *[]byte) error 
 
 // SendDataContext 发送对象并支持 context 取消。
 func (c *ReconnectClient) SendDataContext(ctx context.Context, Type ws.ClientMessageType, data any) error {
+	if c.outboxEnabled() {
+		return c.sendDataOutbox(ctx, Type, data)
+	}
 	current, err := c.conn()
 	if err != nil {
 		return err

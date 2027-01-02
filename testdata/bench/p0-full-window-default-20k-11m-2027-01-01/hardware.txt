@@ -1,0 +1,16 @@
+generated_at: 2027-01-01T14:06:36Z
+platform: Linux-6.6.165-1-MANJARO-x86_64-with-glibc2.44
+system/machine: Linux/x86_64
+cpu_model: Intel(R) N100
+cpu_count: 4
+kernel: 6.6.165-1-MANJARO (#1 SMP PREEMPT_DYNAMIC Mon Dec 14 17:38:09 UTC 2026)
+mem_total_kb: 16151808
+go_version: go1.27.5-X:nodwarf5
+runner.github_actions: 
+runner.runner_os: 
+runner.runner_arch: 
+runner.runner_environment: 
+runner.runner_name: 
+runner.image_os: 
+runner.image_version: 
+runner.ci: 

@@ -261,9 +261,7 @@ func TestServerLockSplitConcurrentPressure(t *testing.T) {
 			srv.addrMu.Lock()
 			srv.addr = fmt.Sprintf("127.0.0.1:%d", 41100+j)
 			srv.addrMu.Unlock()
-			srv.callbackCfgMu.Lock()
-			srv.OnBinaryMessage = func(uint32, *Client, *[]byte) error { return nil }
-			srv.callbackCfgMu.Unlock()
+			srv.SetOnBinaryMessage(func(uint32, *Client, *[]byte) error { return nil })
 		}
 	}()
 	for w := 0; w < 2; w++ {

@@ -1,0 +1,8 @@
+==> docs baseline and links
+==> gofmt
+==> go.mod verify and immutability
+==> go vet
+==> key contract tests
+==> diff whitespace
+  committed range: HEAD^..HEAD (no base supplied)
+releasecheck: OK

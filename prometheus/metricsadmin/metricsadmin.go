@@ -50,9 +50,12 @@ type Config struct {
 	WriterPoolMetrics *bool `json:"writer_pool_metrics,omitempty"`
 	// BroadcastMetrics 是否附加广播阶段耗时/队列指标；nil 默认开启。
 	BroadcastMetrics *bool `json:"broadcast_metrics,omitempty"`
+	// CallbackMetrics 是否附加回调观测指标；nil 默认关闭，需显式开启。
+	CallbackMetrics *bool `json:"callback_metrics,omitempty"`
 }
 
-// LoadConfig 严格加载 JSON 配置（拒绝未知字段与尾随数据）；path 为空时默认 "/metrics"。
+// LoadConfig 严格加载 JSON 配置（拒绝未知字段与尾随数据）；path 为配置文件路径，
+// cfg.Path 为空时默认 "/metrics"。
 func LoadConfig(path string) (*Config, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -83,6 +86,11 @@ func (c *Config) IncludeWriterPoolMetrics() bool {
 // 未显式配置时默认开启。
 func (c *Config) IncludeBroadcastMetrics() bool {
 	return c == nil || c.BroadcastMetrics == nil || *c.BroadcastMetrics
+}
+
+// IncludeCallbackMetrics 返回是否追加回调观测 opt-in 指标；未显式配置时默认关闭。
+func (c *Config) IncludeCallbackMetrics() bool {
+	return c != nil && c.CallbackMetrics != nil && *c.CallbackMetrics
 }
 
 // validate 校验 metricsadmin 配置字段与 TLS/认证组合。
@@ -206,6 +214,9 @@ func buildHandler(cfg *Config, source prometheus.StatsSource) http.Handler {
 		}
 		if cfg.IncludeBroadcastMetrics() {
 			body += prometheus.BroadcastMetricsText(stats)
+		}
+		if cfg.IncludeCallbackMetrics() {
+			body += prometheus.CallbackMetricsText(stats)
 		}
 		w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
 		w.Header().Set("Content-Length", strconv.Itoa(len(body)))

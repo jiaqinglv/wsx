@@ -48,5 +48,8 @@
   "log_sample_first": 10,
   "log_sample_thereafter": 0,
   "log_sample_period_seconds": 1,
-  "log_sample_max_keys": 1024
+  "log_sample_max_keys": 1024,
+  "shared_payload_single_charge": true,
+  "on_connect_combined_quota": true,
+  "client_error_report_mode": "sync"
 }

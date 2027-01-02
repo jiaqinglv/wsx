@@ -1,5 +1,7 @@
-# 安全配置 10k 连接爬坡自动验证记录（2026-12-27）
+# 安全配置 10k 连接爬坡验证记录（2026-12-27；完整 10k 需手动设置 `WS_SCALE_RAMP=1`，CI 默认仅 10/30/100 冒烟）
 
+> 口径澄清：`test/security_scale_ramp_test.go::TestSecurityScaleRamp` 默认（未设置 `WS_SCALE_RAMP`，包括常规 CI `go test ./...` 与逐包覆盖率测试）仅运行 `10 → 30 → 100` 快速冒烟档；**完整 10k 档不是默认自动验证**，需手工设置 `WS_SCALE_RAMP=1`（或覆盖 `WS_RAMP_STAGES`）运行；本文 §3.3 的 10k 结果为该手动入口的本地实测记录。
+>
 > 本文件记录 P1-1 验收中「10k 安全配置在推荐爬坡方式下 0 认证超时/0 错误的 100% 连接成功」的自动测试入口与本地实测输出。测试为驱动端与服务端同进程（同一 Go runtime），因此 goroutine/FD/RSS 为两端合计的保守上界，不等同于 server-only 指标，也不替代生产目标硬件/真实网络/长稳观测。
 
 ## 1. 验证入口
@@ -87,6 +89,6 @@ SECURITY_SCALE_RAMP_FINAL clients_total=10000 auth_ok=10000 auth_timeouts=0 auth
 - **推荐 worker 数**：16 并发拨号 worker（4 核机器）；避免 64 并发 TLS 握手突发。2026-12-24 记录中默认 64 worker 首跑 10k 失败（`auth_ok=9981`、19 个回调错误，TLS 握手突发撞 10s `auth_timeout`），降为 16 worker 后通过；本轮未重跑 64 worker 失败对照，但 16 worker 在 `config.security-scale.json` 下再次实测 10k 100% 通过。
 - **`auth_timeout_seconds` 与 TLS 握手关系**：认证截止时间在连接升级/`OnConnect` 成功后开始计时；批量 TLS 握手会争抢 4 核 CPU 并拉长握手/升级排队耗时。`config.security-scale.json` 使用 30s 吸收大连接爬坡长尾，默认 `config.security.json` 仍保持 10s 不放宽；生产优先用分批/低并发限速控制握手速率，而非无限调大超时。
 - **模板用法**：直接加载 `example/config.security-scale.json`，部署/测试时运行期注入 `tls_cert_file`/`tls_key_file`（或 `SetTLSConfig`）；保持 `require_tls=true` 与严格协议/认证/同源/未认证控制帧策略，不开启 `space_broadcast_async_enabled`（同步广播基线），按容量设置 `max_connections`。
-- **自动测试用法**：常规 CI 运行默认冒烟档（10→30→100）；发布/容量评审运行 `WS_SCALE_RAMP=1 go test ./test -run TestSecurityScaleRamp -v -count=1 -timeout 300s`，可用 `WS_RAMP_STAGES`/`WS_RAMP_WORKERS`/`WS_RAMP_HOLD` 调整档位、并发与保持时长。
+- **自动测试用法**：常规 CI/单测运行默认冒烟档（`10→30→100`；CI workflow 未设置 `WS_SCALE_RAMP`，不会自动跑完整 10k）；发布/容量评审需手工运行 `WS_SCALE_RAMP=1 go test ./test -run TestSecurityScaleRamp -v -count=1 -timeout 300s`，可用 `WS_RAMP_STAGES`/`WS_RAMP_WORKERS`/`WS_RAMP_HOLD` 调整档位、并发与保持时长。
 - **服务端升级并发准入**：`WSConfig` 新增 opt-in `max_concurrent_upgrades`（默认 0 不限制；正数 1..4096），限制同时进入升级/未注册流程的请求数，超限快速返回 503 + `Retry-After: 1`，用于大连接/TLS 突发保护；`scripts/loadtest` 另提供 `-dial-rate`（connections/s，默认 `0` 不限速）限速建连，例如 `-dial-rate 100 -ramp-workers 16`，作为 TLS 大连接分批/限速压测入口（见 `scripts/loadtest/README.md`）。
 - **边界说明**：本轮 10k 每档 hold 为 500ms（非 8s 长稳），echo 为每档抽样最多 16 个客户端、广播为每档一条小消息；结果证明推荐爬坡配置下连接/认证/收发/广播/关闭/无泄漏的自动门禁可重复通过，长期稳定性和 server-only 资源仍应按目标硬件/真实网络/独立进程观测复核（属 P1-3/P2-2 范围）。

@@ -1,0 +1,28 @@
+$ ['go', 'test', '-count=1', '-v', '-run', '^(TestServerClientsShardsPilot|TestShardedMapNormalizeAndShardCount|TestShardedMapMatrixNilAndZero|TestPF05ShardedSnapshotIntoConcurrentReuse)$', '.', './internal/pkg/concurrentmap']
+status=passed rc=0 duration=0.632s
+--- stdout ---
+=== RUN   TestServerClientsShardsPilot
+--- PASS: TestServerClientsShardsPilot (0.00s)
+PASS
+ok  	github.com/jiaqinglv/wsx	0.006s
+=== RUN   TestPF05ShardedSnapshotIntoConcurrentReuse
+--- PASS: TestPF05ShardedSnapshotIntoConcurrentReuse (0.00s)
+=== RUN   TestShardedMapMatrixNilAndZero
+=== RUN   TestShardedMapMatrixNilAndZero/int
+=== RUN   TestShardedMapMatrixNilAndZero/string
+=== RUN   TestShardedMapMatrixNilAndZero/struct
+=== RUN   TestShardedMapMatrixNilAndZero/pointer
+=== RUN   TestShardedMapMatrixNilAndZero/any
+--- PASS: TestShardedMapMatrixNilAndZero (0.00s)
+    --- PASS: TestShardedMapMatrixNilAndZero/int (0.00s)
+    --- PASS: TestShardedMapMatrixNilAndZero/string (0.00s)
+    --- PASS: TestShardedMapMatrixNilAndZero/struct (0.00s)
+    --- PASS: TestShardedMapMatrixNilAndZero/pointer (0.00s)
+    --- PASS: TestShardedMapMatrixNilAndZero/any (0.00s)
+=== RUN   TestShardedMapNormalizeAndShardCount
+--- PASS: TestShardedMapNormalizeAndShardCount (0.00s)
+PASS
+ok  	github.com/jiaqinglv/wsx/internal/pkg/concurrentmap	0.006s
+
+--- stderr ---
+

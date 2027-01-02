@@ -1,0 +1,30 @@
+{
+  "archive_version": 1,
+  "created_at": "2027-01-01T13:31:47Z",
+  "disclaimer": "local loopback summary only, not external sign-off",
+  "disclaimers": [
+    "local loopback summary only, not external sign-off",
+    "sanitized copy of local run artifacts; measurements are not altered",
+    "not external review, certification, or sign-off evidence"
+  ],
+  "files": [
+    {
+      "path": "summary.json",
+      "sanitization": "sanitized-json",
+      "sha256": "bc7e2eca4db1b0a13a15280fc3e30d7fafb5b3cf4661049bb303b8e1a3bb4805",
+      "size": 38122
+    }
+  ],
+  "include_raw": false,
+  "kind": "runs",
+  "manifest": "manifest.sha256",
+  "sanitization": {
+    "home_dir": "<HOME_DIR>",
+    "hostname": "<HOST>",
+    "measurements_altered": false,
+    "repo_root": "<REPO_ROOT>",
+    "source_dir": "<SOURCE_DIR>",
+    "tmp_paths": "<TMP_PATH>/..."
+  },
+  "source_label": "runs-tls-10k"
+}

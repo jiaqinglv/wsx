@@ -111,28 +111,28 @@ jobs:
                 next
               }
               if (!(name in want)) next
-              if (curfile == 0) base[name] = alloc
-              else {
-                cur[name] = alloc
+              if (curfile == 0) {
+                if (!(name in maxbase) || alloc + 0 > maxbase[name] + 0) maxbase[name] = alloc
+              } else {
                 if (!(name in maxcur) || alloc + 0 > maxcur[name] + 0) maxcur[name] = alloc
               }
             }
             END {
               for (name in want) {
-                if (!(name in base)) {
+                if (!(name in maxbase)) {
                   printf "ERROR: benchmark %s missing from baseline %s\n", name, basefile > "/dev/stderr"
                   bad = 1
                 }
-                if (!(name in cur)) {
+                if (!(name in maxcur)) {
                   printf "ERROR: benchmark %s missing from current output\n", name > "/dev/stderr"
                   bad = 1
                 }
-                if ((name in base) && (name in cur)) {
-                  if (maxcur[name] + 0 > base[name] + 0) {
-                    printf "ERROR: allocs/op regression %s: baseline=%s current_max=%s\n", name, base[name], maxcur[name] > "/dev/stderr"
+                if ((name in maxbase) && (name in maxcur)) {
+                  if (maxcur[name] + 0 > maxbase[name] + 0) {
+                    printf "ERROR: allocs/op regression %s: baseline_max=%s current_max=%s\n", name, maxbase[name], maxcur[name] > "/dev/stderr"
                     bad = 1
                   } else {
-                    printf "OK: %s allocs/op baseline=%s current_max=%s\n", name, base[name], maxcur[name]
+                    printf "OK: %s allocs/op baseline_max=%s current_max=%s\n", name, maxbase[name], maxcur[name]
                   }
                 }
               }
@@ -145,41 +145,126 @@ jobs:
             exit 1
           fi
           benchstat_csv="$tmpdir/benchstat.csv"
-          go run "golang.org/x/perf/cmd/benchstat@${BENCHSTAT_VERSION}" -alpha 0.05 -format csv "$benchstat_baseline" "$benchstat_current" > "$benchstat_csv"
+          benchstat_err="$tmpdir/benchstat.stderr"
+          if ! go run "golang.org/x/perf/cmd/benchstat@${BENCHSTAT_VERSION}" -alpha 0.05 -format csv "$benchstat_baseline" "$benchstat_current" > "$benchstat_csv" 2> "$benchstat_err"; then
+            echo "ERROR: benchstat invocation failed" >&2
+            if [ -s "$benchstat_err" ]; then cat "$benchstat_err" >&2; fi
+            exit 1
+          fi
           cat "$benchstat_csv"
+          if [ -s "$benchstat_err" ]; then
+            echo "benchstat stderr diagnostics:" >&2
+            cat "$benchstat_err" >&2
+            if grep -Eqi 'benchmark set differs from baseline|ratios must be >0 to compute geomean|^benchstat: ' "$benchstat_err"; then
+              echo "ERROR: benchstat reported critical warning/error (see diagnostics above)" >&2
+              exit 1
+            fi
+          fi
           if ! git diff --quiet -- go.mod go.sum; then
             echo "ERROR: benchstat invocation modified go.mod/go.sum" >&2
             git diff -- go.mod go.sum >&2
             exit 1
           fi
 
-          awk -F, '
+          expected_pkgs="github.com/jiaqinglv/wsx github.com/jiaqinglv/wsx/connect github.com/jiaqinglv/wsx/internal/pkg/pool"
+          awk -F, -v expected_pkgs="$expected_pkgs" '
             function trim(s) { gsub(/^[ \t\r]+|[ \t\r]+$/, "", s); return s }
+            function check_pkg_state(p) {
+              if (p == "") return
+              if (!(p in saw_sec)) {
+                printf "ERROR: benchstat sec/op table missing for package %s\n", p > "/dev/stderr"
+                bad = 1
+              } else if (!(p in geomean_ok)) {
+                printf "ERROR: benchstat sec/op geomean row missing for package %s\n", p > "/dev/stderr"
+                bad = 1
+              }
+            }
+            BEGIN {
+              np = split(expected_pkgs, pparts, " ")
+              for (i = 1; i <= np; i++) wantpkg[pparts[i]] = 1
+              pkg = ""; insec = 0; checked = 0; bad = 0
+            }
             {
-              if (trim($2) == "sec/op" && trim($3) == "CI") { insec = 1; next }
-              if (insec && trim($1) == "geomean") { delta = trim($6); found = 1 }
-              if (insec && found && trim($1) == "") insec = 0
+              line = trim($1)
+              if (line ~ /^pkg:/) {
+                check_pkg_state(pkg)
+                sub(/^pkg:[ \t]+/, "", line)
+                pkg = line
+                if (pkg in seen_pkg) {
+                  printf "ERROR: duplicate benchstat package section: %s\n", pkg > "/dev/stderr"
+                  bad = 1
+                }
+                seen_pkg[pkg] = 1
+                if (!(pkg in wantpkg)) {
+                  printf "ERROR: unexpected benchstat package: %s\n", pkg > "/dev/stderr"
+                  bad = 1
+                }
+                insec = 0
+                next
+              }
+              # 单位表头行：第一列为空、第三列为 CI；遇到非 sec/op 表头明确退出 sec/op 段，
+              # 避免 sec/op 缺少 geomean 时把后续 B/op/allocs/op 的 geomean 误当作 sec/op。
+              if (line == "" && trim($3) == "CI") {
+                unit = trim($2)
+                if (unit == "sec/op") {
+                  insec = 1
+                  if (pkg != "") saw_sec[pkg] = 1
+                  next
+                }
+                if (insec) {
+                  if (pkg != "" && !(pkg in geomean_ok)) {
+                    printf "ERROR: benchstat sec/op geomean row missing for package %s (left sec/op table on %s)\n", pkg, unit > "/dev/stderr"
+                    bad = 1
+                  }
+                  insec = 0
+                }
+                next
+              }
+              if (line == "geomean") {
+                if (!insec) next
+                if (pkg == "") {
+                  print "ERROR: benchstat geomean row before pkg header" > "/dev/stderr"
+                  bad = 1
+                  next
+                }
+                if (pkg in geomean_ok) next
+                geomean_ok[pkg] = 1
+                checked++
+                delta = trim($6)
+                if (delta == "" || delta == "~" || delta == "?") {
+                  printf "ERROR: benchstat sec/op geomean comparison unavailable for %s: %s (not statistically significant or ratio unavailable at alpha 0.05; cannot verify <= +10%% regression)\n", pkg, delta > "/dev/stderr"
+                  bad = 1
+                  next
+                }
+                pct = delta
+                sub(/%$/, "", pct)
+                if (pct !~ /^[+-]?[0-9]+(\.[0-9]+)?$/) {
+                  printf "ERROR: cannot parse benchstat sec/op geomean delta for %s: %s\n", pkg, delta > "/dev/stderr"
+                  bad = 1
+                  next
+                }
+                if (pct + 0 > 10.0) {
+                  printf "ERROR: benchmark sec/op geomean regression for %s: %.2f%% > 10%%\n", pkg, pct + 0 > "/dev/stderr"
+                  bad = 1
+                } else {
+                  printf "OK: benchmark sec/op geomean delta for %s: %s (threshold +10%%)\n", pkg, delta
+                }
+                next
+              }
             }
             END {
-              if (!found) {
-                print "ERROR: benchstat sec/op geomean row not found" > "/dev/stderr"
-                exit 1
+              check_pkg_state(pkg)
+              for (p in wantpkg) {
+                if (!(p in seen_pkg)) {
+                  printf "ERROR: expected benchstat package missing: %s\n", p > "/dev/stderr"
+                  bad = 1
+                }
               }
-              if (delta == "" || delta == "~") {
-                printf "ERROR: benchstat sec/op geomean comparison unavailable: %s\n", delta > "/dev/stderr"
-                exit 1
+              if (checked != np) {
+                printf "ERROR: benchstat sec/op geomean checked %d package(s), expected %d\n", checked, np > "/dev/stderr"
+                bad = 1
               }
-              pct = delta
-              sub(/%$/, "", pct)
-              if (pct !~ /^[+-]?[0-9]+(\.[0-9]+)?$/) {
-                printf "ERROR: cannot parse benchstat sec/op geomean delta %s\n", delta > "/dev/stderr"
-                exit 1
-              }
-              if (pct + 0 > 10.0) {
-                printf "ERROR: benchmark sec/op geomean regression %.2f%% > 10%%\n", pct + 0 > "/dev/stderr"
-                exit 1
-              }
-              printf "OK: benchmark sec/op geomean delta %s (threshold +10%%)\n", delta
+              if (bad) exit 1
             }
           ' "$benchstat_csv"
 

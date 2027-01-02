@@ -7,7 +7,7 @@
   "heartbeat_sleep_time": 1000,
   "heartbeat_time_seconds": 10,
   "enable_heartbeat": true,
-  "heartbeat_scan_mode": "legacy",
+  "heartbeat_scan_mode": "index",
   "heartbeat_scan_shards": 64,
   "max_message_size": 1048576,
   "protocol_version": "auto",
@@ -46,5 +46,9 @@
   "log_sample_first": 10,
   "log_sample_thereafter": 0,
   "log_sample_period_seconds": 1,
-  "log_sample_max_keys": 1024
+  "log_sample_max_keys": 1024,
+  "shared_payload_single_charge": true,
+  "server_clients_shards": 16,
+  "on_connect_combined_quota": true,
+  "client_error_report_mode": "sync"
 }

@@ -1,0 +1,88 @@
+{
+  "generated_at": "2027-01-01T14:06:36Z",
+  "status": "PASS",
+  "required_targets": [
+    "default-10000"
+  ],
+  "required_targets_hit": [
+    "default-10000"
+  ],
+  "hardware": {
+    "generated_at": "2027-01-01T13:55:28Z",
+    "platform": "Linux-6.6.165-1-MANJARO-x86_64-with-glibc2.44",
+    "system": "Linux",
+    "machine": "x86_64",
+    "cpu_model": "Intel(R) N100",
+    "cpu_count": 4,
+    "kernel_release": "6.6.165-1-MANJARO",
+    "kernel_version": "#1 SMP PREEMPT_DYNAMIC Mon Dec 14 17:38:09 UTC 2026",
+    "mem_total_kb": 16151808,
+    "go_version": "go1.27.5-X:nodwarf5",
+    "runner": {
+      "github_actions": "",
+      "runner_os": "",
+      "runner_arch": "",
+      "runner_environment": "",
+      "runner_name": "",
+      "image_os": "",
+      "image_version": "",
+      "ci": ""
+    }
+  },
+  "configs": {
+    "default": {
+      "file": "<SOURCE_DIR>/configs/default-config.json",
+      "writer_pool_enabled": false,
+      "heartbeat_scan_mode": "legacy",
+      "space_broadcast_async_enabled": false,
+      "server_clients_shards": 1,
+      "max_connections": 20000
+    },
+    "pool4": {
+      "file": "<SOURCE_DIR>/configs/pool4-config.json",
+      "writer_pool_enabled": true,
+      "writer_pool_workers": 4,
+      "heartbeat_scan_mode": "legacy",
+      "space_broadcast_async_enabled": false,
+      "server_clients_shards": 1,
+      "max_connections": 20000
+    }
+  },
+  "scenarios": [
+    {
+      "id": "default-10000",
+      "target": 10000,
+      "mode": "default",
+      "write_model": "perconn",
+      "write_workers": 0,
+      "status": "PASS",
+      "driver_rc": 0,
+      "server_rc": 0,
+      "check_rc": 0,
+      "duration_s": 667.9,
+      "errors": [],
+      "dir": "<SOURCE_DIR>/scenarios/default-10000",
+      "metrics": {
+        "echo_p50_ms": 0.33,
+        "echo_p95_ms": 20.39,
+        "echo_p99_ms": 41.14,
+        "bcast_p50_ms": 73.18,
+        "bcast_p95_ms": 102.18,
+        "bcast_p99_ms": 130.84,
+        "driver_goroutines_peak": 30006,
+        "driver_rss_peak_kb": 506508,
+        "driver_goroutines_after": 5,
+        "driver_fds_after": 7,
+        "server_bcast_p50_ms": 87.03,
+        "server_bcast_p95_ms": 100.14,
+        "server_bcast_p99_ms": 108.14,
+        "server_goroutines_peak": 20009,
+        "server_goroutines_after": 4,
+        "server_rss_peak_kb": 478416,
+        "server_fds_after": 7
+      }
+    }
+  ],
+  "slow_matrix": {},
+  "errors": []
+}

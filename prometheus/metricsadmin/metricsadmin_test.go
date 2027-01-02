@@ -9,6 +9,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"errors"
 	"io"
 	"math/big"
 	"net"
@@ -166,8 +167,22 @@ func TestLoadConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.IncludeWriterPoolMetrics() || !cfg.IncludeBroadcastMetrics() {
-		t.Fatalf("switch parse writer=%v broadcast=%v", cfg.IncludeWriterPoolMetrics(), cfg.IncludeBroadcastMetrics())
+	if cfg.IncludeWriterPoolMetrics() || !cfg.IncludeBroadcastMetrics() || cfg.IncludeCallbackMetrics() {
+		t.Fatalf("switch parse writer=%v broadcast=%v callback=%v", cfg.IncludeWriterPoolMetrics(), cfg.IncludeBroadcastMetrics(), cfg.IncludeCallbackMetrics())
+	}
+	cfg, err = LoadConfig(writeFile(t, "callback.json", `{"enabled":true,"addr":"127.0.0.1:0","callback_metrics":true}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.IncludeCallbackMetrics() {
+		t.Fatal("callback_metrics true should enable")
+	}
+	cfg, err = LoadConfig(writeFile(t, "callback-false.json", `{"enabled":true,"addr":"127.0.0.1:0","callback_metrics":false}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.IncludeCallbackMetrics() {
+		t.Fatal("callback_metrics false should disable")
 	}
 }
 
@@ -199,6 +214,22 @@ func TestIncludeBroadcastMetrics(t *testing.T) {
 		t.Fatal("explicit true should include")
 	}
 	if (&Config{BroadcastMetrics: &no}).IncludeBroadcastMetrics() {
+		t.Fatal("explicit false should exclude")
+	}
+}
+
+func TestIncludeCallbackMetrics(t *testing.T) {
+	if (*Config)(nil).IncludeCallbackMetrics() {
+		t.Fatal("nil config should default to exclude callback metrics")
+	}
+	if (&Config{}).IncludeCallbackMetrics() {
+		t.Fatal("unset option should exclude callback metrics")
+	}
+	yes, no := true, false
+	if !(&Config{CallbackMetrics: &yes}).IncludeCallbackMetrics() {
+		t.Fatal("explicit true should include")
+	}
+	if (&Config{CallbackMetrics: &no}).IncludeCallbackMetrics() {
 		t.Fatal("explicit false should exclude")
 	}
 }
@@ -271,7 +302,7 @@ func TestPlainHTTPHandlerAndLifecycle(t *testing.T) {
 	}
 
 	no := false
-	cfg := &Config{Enabled: true, Addr: "127.0.0.1:0", Path: "/metrics", WriterPoolMetrics: &no, BroadcastMetrics: &no}
+	cfg := &Config{Enabled: true, Addr: "127.0.0.1:0", Path: "/metrics", WriterPoolMetrics: &no, BroadcastMetrics: &no, CallbackMetrics: &no}
 	srv, err := Start(cfg, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -286,10 +317,12 @@ func TestPlainHTTPHandlerAndLifecycle(t *testing.T) {
 	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), "ws_server_clients 0") ||
 		strings.Contains(string(body), "ws_server_writer_pool_workers") ||
-		strings.Contains(string(body), "ws_server_space_broadcast_sync_calls_total") {
-		t.Fatalf("GET plain status=%d containsWriterPool=%v containsBroadcast=%v", resp.StatusCode,
+		strings.Contains(string(body), "ws_server_space_broadcast_sync_calls_total") ||
+		strings.Contains(string(body), "ws_server_callback_") {
+		t.Fatalf("GET plain status=%d containsWriterPool=%v containsBroadcast=%v containsCallback=%v", resp.StatusCode,
 			strings.Contains(string(body), "ws_server_writer_pool_workers"),
-			strings.Contains(string(body), "ws_server_space_broadcast_sync_calls_total"))
+			strings.Contains(string(body), "ws_server_space_broadcast_sync_calls_total"),
+			strings.Contains(string(body), "ws_server_callback_"))
 	}
 	// HEAD 无 body 且 Content-Length 与 GET 一致
 	headReq, _ := http.NewRequest(http.MethodHead, base+"/metrics", nil)
@@ -405,6 +438,9 @@ func TestDefaultMergedMetricsOutput(t *testing.T) {
 			t.Fatalf("body missing %q", want)
 		}
 	}
+	if strings.Contains(body, "ws_server_callback_") {
+		t.Fatal("default output should not include callback metrics")
+	}
 	if !strings.HasSuffix(body, "\n") {
 		t.Fatal("merged metrics should end with newline")
 	}
@@ -427,8 +463,44 @@ func TestDefaultMergedMetricsOutput(t *testing.T) {
 	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
 	body = rec.Body.String()
 	if !strings.Contains(body, "ws_server_writer_pool_workers 4\n") ||
-		strings.Contains(body, "ws_server_space_broadcast_sync_calls_total") {
+		strings.Contains(body, "ws_server_space_broadcast_sync_calls_total") ||
+		strings.Contains(body, "ws_server_callback_") {
 		t.Fatalf("broadcast-disabled body = %q", body)
+	}
+
+	// 显式开启回调指标
+	yes := true
+	handler = buildHandler(&Config{Path: "/metrics", CallbackMetrics: &yes}, fakeSource{stats: ws.ServerStats{
+		Clients:          1,
+		CallbackActive:   3,
+		CallbackResidual: 2,
+		CallbackTimeouts: 5,
+		CallbackAcquired: 9,
+		CallbackRejected: 4,
+	}})
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	body = rec.Body.String()
+	for _, want := range []string{
+		"ws_server_callback_active 3\n",
+		"ws_server_callback_residual 2\n",
+		"ws_server_callback_timeouts_total 5\n",
+		"ws_server_callback_acquired_total 9\n",
+		"ws_server_callback_rejected_total 4\n",
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("callback-enabled body missing %q", want)
+		}
+	}
+
+	// 显式关闭回调指标
+	no = false
+	handler = buildHandler(&Config{Path: "/metrics", CallbackMetrics: &no}, fakeSource{stats: ws.ServerStats{Clients: 1, CallbackActive: 3}})
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	body = rec.Body.String()
+	if strings.Contains(body, "ws_server_callback_") {
+		t.Fatalf("callback-disabled body = %q", body)
 	}
 }
 
@@ -580,5 +652,36 @@ func TestTLSClientCAOptional(t *testing.T) {
 	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("optional client cert status=%d", resp.StatusCode)
+	}
+}
+
+func TestServeDropsErrorWhenChannelFull(t *testing.T) {
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := lis.Close(); err != nil {
+		t.Fatal(err)
+	}
+	sentinel := errors.New("previous serve error")
+	errCh := make(chan error, 1)
+	errCh <- sentinel
+	s := &Server{
+		http:  &http.Server{Handler: http.NewServeMux()},
+		lis:   lis,
+		errCh: errCh,
+	}
+	done := make(chan struct{})
+	go func() {
+		s.serve()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("serve blocked on full error channel")
+	}
+	if got := <-errCh; !errors.Is(got, sentinel) {
+		t.Fatalf("buffered error = %v, want %v", got, sentinel)
 	}
 }

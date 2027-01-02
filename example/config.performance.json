@@ -52,5 +52,7 @@
   "log_sample_max_keys": 4096,
   "require_tls": false,
   "tls_cert_file": "",
-  "tls_key_file": ""
+  "tls_key_file": "",
+  "on_connect_combined_quota": true,
+  "client_error_report_mode": "sync"
 }

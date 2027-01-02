@@ -1,12 +1,12 @@
 # 性能架构审查报告（2026-12-30）
 
-> **审查状态（代码基线 `f097286` / `v2.2.1`；当前本地 main 文档提交 `3477fc0` 未推送、工作树含未提交修订，2026-12-30）**：本轮为**只读性能架构审查**，属仓库内静态审查初步结论，**非正式性能验收或独立评审签核**；未修改任何业务代码或测试，未重跑 10k/20k/50k 压测与长稳。前序基线门禁记录（见 [`design_issues_report_round6.md`](../design/design_issues_report_round6.md) 状态块）通过；本轮仅复跑 `releasecheck` 通过并做静态审查/文档交叉核对，未重复执行测试与压测。性能量级判断需以对应基准/压测复测为准；历史性能文档中的数值仅作为既有证据引用与交叉核对，不构成新的性能结论。
+> **审查状态（评审时点快照：代码基线 `f097286` / `v2.2.1`；评审时点 HEAD `3477fc0` 本地 main、当时未推送且工作树含未提交修订，2026-12-30；当前仓库 HEAD 已为 `e24faca`，2026-12-31 评审后修复已提交）**：本报告保留 2026-12-30 评审时点的行号、结论与状态快照；此后各批实施与当前状态以 [`performance_architecture_fix_plan_2026-12-30.md`](performance_architecture_fix_plan_2026-12-30.md) §8-§11 及 [`performance_implementation_review_2026-12-31.md`](performance_implementation_review_2026-12-31.md) §10 为准，当前状态引用 `e24faca`。本轮为**只读性能架构审查**，属仓库内静态审查初步结论，**非正式性能验收或独立评审签核**；未修改任何业务代码或测试，未重跑 10k/20k/50k 压测与长稳。前序基线门禁记录（见 [`design_issues_report_round6.md`](../design/design_issues_report_round6.md) 状态块）通过；本轮仅复跑 `releasecheck` 通过并做静态审查/文档交叉核对，未重复执行测试与压测。性能量级判断需以对应基准/压测复测为准；历史性能文档中的数值仅作为既有证据引用与交叉核对，不构成新的性能结论。
 
 - 日期：2026-12-30
-- 代码基线：`f097286`（tag `v2.2.1`）；当前 HEAD：`3477fc0`（本地 main，未推送；本报告尚未提交）
+- 代码基线：`f097286`（tag `v2.2.1`）；评审时点 HEAD：`3477fc0`（本地 main，当时未推送；本报告当时尚未提交）；当前仓库 HEAD：`e24faca`（2026-12-31，已提交）
 - 审查方式：12 个只读子代理分域独立检查 + 关键热路径人工核查 + 既有基准/压测文档交叉核对
 - 审查范围：根包消息收发/广播/心跳/空间/写路径、`internal/*` 并发原语与内存所有权、`connect` 客户端库、协议编解码、回调/停止/TLS/配置快照、`prometheus` 指标与 `scripts/loadtest`/CI 性能门禁、`docs/performance/*`
-- 说明：每条问题标注是否默认路径生效、是否已有文档记录、是否需实测确认；行号基于当前工作树。功能正确性/锁序细节见 [`design_issues_report_round6.md`](../design/design_issues_report_round6.md)，本报告聚焦性能影响
+- 说明：每条问题标注是否默认路径生效、是否已有文档记录、是否需实测确认；行号基于评审时点工作树（2026-12-30 快照，可能随整改漂移）。功能正确性/锁序细节见 [`design_issues_report_round6.md`](../design/design_issues_report_round6.md)，本报告聚焦性能影响
 
 ## 0. 结论概览
 
@@ -159,7 +159,7 @@
 
 ---
 
-## 4. 建议推进顺序（供评审，未实施）
+## 4. 建议推进顺序（供评审，评审时点未实施）
 
 > 本表 P0/P1/P2 为推进批次，不等同于前文问题严重度。
 
@@ -183,7 +183,7 @@
 - 50k 仅本地 loopback 容量证据（10m/30m/1h soak PASS），无延迟承诺；真实生产网络、TLS/Nginx 链路、目标硬件与独立评审未完成。
 - 已记录未达标/边界项：Tier B pool4 20k wait p99≈125.8ms 超 ≤20k 100ms；pool16 10k 105ms 超 Tier A 100ms、20k 扇出 p99≈279ms 紧邻 300ms 边界；Tier C pool4/pool16 部分超同机记录门槛。
 - 慢消费者隔离新模板下 fast cohort 100%，但瞬态 fast p99 仍为 1.8–4.7s，单帧超过队列预算需提高 `max_queued_bytes`（`docs/performance/slow_consumer_large_message_eval_2026-12-29.md`）。
-- 广播批处理默认保持 1（`docs/performance/broadcast_batch_validation_2026-12-29.md`）；writer 池整体 opt-in 关闭，池启用时 `writer_pool_batch_size` 默认 32，fast_gated 下仅 wake/requeue/吞吐控制面收益（pool wait p99 反恶化约 25 倍），分配不变且尾部恶化；`docs/performance/slo_decision_2026-12-29.md:125` 与 §30/123 的 pool16 50k 表述需统一。
+- 广播批处理默认保持 1（`docs/performance/broadcast_batch_validation_2026-12-29.md`）；writer 池整体 opt-in 关闭，池启用时 `writer_pool_batch_size` 默认 32，fast_gated 下仅 wake/requeue/吞吐控制面收益（pool wait p99 反恶化约 25 倍），分配不变且尾部恶化；`docs/performance/slo_decision_2026-12-29.md:125` 与 §30/123 的 pool16 50k 表述在评审时点需统一（后续 PRF-1 治理已统一，见 fix_plan §9/PF-14）。
 - 本报告中的性能影响大多来自静态代码分析，**未在本轮重新测量**；正式整改前应补充对应 profile/压测/长稳证据。
 
 ---
@@ -218,4 +218,4 @@
 统计与代码规模参考：
 
 - 根包生产代码 20,955 行 / 29 文件；`server.go` 4,243 行 / 160 字段；`client.go` 4,182 行 / 86 字段；`space_async.go` 2,336 行；`writer_pool.go` 1,154 行；`connect` 生产代码 7,912 行（详见第六轮报告的统计口径）。
-- lockgraph 基线：97 节点 / 53 边 / 157 未解析（`docs/design/lock_graph.json`）。
+- lockgraph 基线：当前 119 节点 / 103 边 / 197 未解析（100/56/157、98/54/157 为历史）（`docs/design/lock_graph.json`；评审时点为 80 节点 / 42 边 / 143 未解析）。

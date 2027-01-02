@@ -61,22 +61,22 @@ func TestF4AdapterPointerTablesCleanup(t *testing.T) {
 	a.join(sp, "clean-room", c, 1)
 	a.mu.RLock()
 	spacesLen := len(a.spaces)
-	clientsLen := len(a.clients)
+	indexLen := len(a.index)
+	memberLen := len(a.memberClients)
 	a.mu.RUnlock()
-	if spacesLen != 1 || clientsLen != 1 {
-		t.Fatalf("after join spaces=%d clients=%d", spacesLen, clientsLen)
+	if spacesLen != 1 || indexLen != 2 || memberLen != 1 {
+		t.Fatalf("after join spaces=%d index=%d memberClients=%d", spacesLen, indexLen, memberLen)
 	}
 	if _, err := a.deleteSpace(sp, "clean-room"); err != nil {
 		t.Fatal(err)
 	}
 	a.mu.RLock()
 	spacesLen = len(a.spaces)
-	clientsLen = len(a.clients)
-	byKeyLen := len(a.byKey)
-	byNameLen := len(a.byName)
+	indexLen = len(a.index)
+	memberLen = len(a.memberClients)
 	a.mu.RUnlock()
-	if spacesLen != 0 || clientsLen != 0 || byKeyLen != 0 || byNameLen != 0 {
-		t.Fatalf("after delete spaces=%d clients=%d byKey=%d byName=%d", spacesLen, clientsLen, byKeyLen, byNameLen)
+	if spacesLen != 0 || indexLen != 0 || memberLen != 0 {
+		t.Fatalf("after delete spaces=%d index=%d memberClients=%d", spacesLen, indexLen, memberLen)
 	}
 
 	sp2, _ := NewSpace("clean-remove", nil)
@@ -86,10 +86,10 @@ func TestF4AdapterPointerTablesCleanup(t *testing.T) {
 		t.Fatal("removeMemberFor failed")
 	}
 	a.mu.RLock()
-	clientsLen = len(a.clients)
+	memberLen = len(a.memberClients)
 	a.mu.RUnlock()
-	if clientsLen != 0 {
-		t.Fatalf("clients=%d after member removal", clientsLen)
+	if memberLen != 0 {
+		t.Fatalf("memberClients=%d after member removal", memberLen)
 	}
 }
 

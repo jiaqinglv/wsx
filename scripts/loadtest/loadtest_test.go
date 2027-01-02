@@ -842,6 +842,7 @@ func TestSelectedStatsBroadcastFieldsLinesAndJSON(t *testing.T) {
 		SpaceBroadcastAuthCapacityExhausted: 26,
 		SpaceBroadcastAuthRejected:          27,
 		SpaceManagerShadowMismatches:        28,
+		WriterPoolEnabled:                   true,
 	}
 	sel := selectStats(st)
 	if sel.SpaceBroadcastSyncCalls != 4 || sel.SpaceBroadcastSyncMaxNanos != 6 ||
@@ -850,8 +851,12 @@ func TestSelectedStatsBroadcastFieldsLinesAndJSON(t *testing.T) {
 		sel.SpaceBroadcastAuthRejected != 27 || sel.SpaceBroadcastAuthCapacityExhausted != 26 {
 		t.Fatalf("selectStats broadcast fields not mapped: %+v", sel)
 	}
-	if sel.WriterPoolMode != "" || sel.WriterPoolWrites != 0 || sel.WriterPoolWorkers != 0 {
-		t.Fatalf("absent ServerStats writer fields should default zero: %+v", sel)
+	if !sel.WriterPoolEnabled {
+		t.Fatalf("selectStats WriterPoolEnabled not mapped: %+v", sel)
+	}
+	zeroSel := selectStats(ws.ServerStats{})
+	if zeroSel.WriterPoolEnabled || zeroSel.WriterPoolMode != "" || zeroSel.WriterPoolWrites != 0 || zeroSel.WriterPoolWorkers != 0 {
+		t.Fatalf("absent ServerStats writer fields should default zero: %+v", zeroSel)
 	}
 	sel.WriterPoolMode = "pool"
 	sel.WriterPoolWorkers = 8
@@ -900,6 +905,7 @@ func TestSelectedStatsBroadcastFieldsLinesAndJSON(t *testing.T) {
 		"SpaceBroadcastAuthCapacityExhausted:26",
 		"SpaceBroadcastAuthRejected:27",
 		"WriterPoolMode:pool",
+		"WriterPoolEnabled:true",
 		"WriterPoolWorkers:8",
 		"WriterPoolBusyWorkers:3",
 		"WriterPoolPendingClients:5",
@@ -959,6 +965,7 @@ func TestSelectedStatsBroadcastFieldsLinesAndJSON(t *testing.T) {
 		"SpaceBroadcastAuthCapacityExhausted",
 		"SpaceBroadcastAuthRejected",
 		"WriterPoolMode",
+		"WriterPoolEnabled",
 		"WriterPoolWorkers",
 		"WriterPoolBusyWorkers",
 		"WriterPoolPendingClients",
@@ -983,6 +990,9 @@ func TestSelectedStatsBroadcastFieldsLinesAndJSON(t *testing.T) {
 		if _, ok := doc[key]; !ok {
 			t.Errorf("JSON missing field %q", key)
 		}
+	}
+	if doc["WriterPoolEnabled"] != true {
+		t.Fatalf("JSON WriterPoolEnabled = %v, want true", doc["WriterPoolEnabled"])
 	}
 }
 

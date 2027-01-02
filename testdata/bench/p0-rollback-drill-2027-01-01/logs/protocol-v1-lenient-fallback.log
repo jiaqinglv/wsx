@@ -1,0 +1,53 @@
+$ ['go', 'test', '-count=1', '-v', '-run', '^(TestProtocolDefaultE2E|TestMalformedFramePolicies|TestRound2MalformedFrameReportsAndCloses)$', '.']
+status=passed rc=0 duration=0.599s
+--- stdout ---
+=== RUN   TestRound2MalformedFrameReportsAndCloses
+2027/01/01 21:43:42 INFO [Close] connection closed name=cov id=703 log_keep=true
+2027/01/01 21:43:42 INFO [Close] connection closed name=cov id=704 log_keep=true
+--- PASS: TestRound2MalformedFrameReportsAndCloses (0.00s)
+=== RUN   TestMalformedFramePolicies
+2027/01/01 21:43:42 ERROR event error event=3 error="invalid message: parse event message: invalid character 'b' looking for beginning of object key string"
+2027/01/01 21:43:42 INFO [Close] connection closed name=cov id=501 log_keep=true
+2027/01/01 21:43:42 ERROR event error event=3 error="invalid message: parse event message: invalid character 'b' looking for beginning of object key string"
+2027/01/01 21:43:42 ERROR event error event=3 error="invalid message: parse event message: invalid character 'b' looking for beginning of object key string"
+2027/01/01 21:43:42 ERROR event error event=3 error="invalid message: parse event message: invalid character 'b' looking for beginning of object key string"
+2027/01/01 21:43:42 ERROR event error event=3 error="invalid message: parse event message: invalid character 'b' looking for beginning of object key string"
+2027/01/01 21:43:42 ERROR event error event=3 error="invalid message: parse event message: invalid character 'b' looking for beginning of object key string"
+2027/01/01 21:43:42 ERROR event error event=3 error="invalid message: parse event message: invalid character 'b' looking for beginning of object key string"
+2027/01/01 21:43:42 ERROR event error event=3 error="invalid message: parse event message: invalid character 'b' looking for beginning of object key string"
+2027/01/01 21:43:42 ERROR event error event=3 error="invalid message: parse event message: invalid character 'b' looking for beginning of object key string"
+2027/01/01 21:43:42 ERROR event error event=3 error="invalid message: parse event message: invalid character 'b' looking for beginning of object key string"
+2027/01/01 21:43:42 ERROR event error event=3 error="invalid message: parse event message: invalid character 'b' looking for beginning of object key string"
+2027/01/01 21:43:42 ERROR event error event=3 error="invalid message: parse event message: invalid character 'b' looking for beginning of object key string"
+2027/01/01 21:43:42 ERROR event error event=3 error="invalid message: parse event message: invalid character 'b' looking for beginning of object key string"
+2027/01/01 21:43:42 ERROR event error event=3 error="invalid message: parse event message: invalid character 'b' looking for beginning of object key string"
+2027/01/01 21:43:42 ERROR event error event=3 error="invalid message: parse event message: invalid character 'b' looking for beginning of object key string"
+2027/01/01 21:43:42 ERROR event error event=3 error="invalid message: parse event message: invalid character 'b' looking for beginning of object key string"
+2027/01/01 21:43:42 ERROR event error event=3 error="invalid message: parse event message: invalid character 'b' looking for beginning of object key string"
+2027/01/01 21:43:42 ERROR event error event=3 error="invalid message: parse event message: invalid character 'b' looking for beginning of object key string"
+2027/01/01 21:43:42 ERROR event error event=3 error="invalid message: parse event message: invalid character 'b' looking for beginning of object key string"
+2027/01/01 21:43:42 ERROR event error event=3 error="invalid message: parse event message: invalid character 'b' looking for beginning of object key string"
+2027/01/01 21:43:42 ERROR event error event=3 error="invalid message: parse event message: invalid character 'b' looking for beginning of object key string"
+2027/01/01 21:43:42 ERROR event error event=3 error="invalid message: parse event message: invalid character 'b' looking for beginning of object key string"
+2027/01/01 21:43:42 ERROR event error event=3 error="invalid message: parse event message: invalid character 'b' looking for beginning of object key string"
+2027/01/01 21:43:42 ERROR event error event=3 error="invalid message: parse event message: invalid character 'b' looking for beginning of object key string"
+2027/01/01 21:43:42 ERROR event error event=3 error="invalid message: parse event message: invalid character 'b' looking for beginning of object key string"
+2027/01/01 21:43:42 ERROR event error event=3 error="invalid message: parse event message: invalid character 'b' looking for beginning of object key string"
+2027/01/01 21:43:42 ERROR event error event=3 error="invalid message: parse event message: invalid character 'b' looking for beginning of object key string"
+2027/01/01 21:43:42 ERROR event error event=3 error="invalid message: parse event message: invalid character 'b' looking for beginning of object key string"
+2027/01/01 21:43:42 ERROR event error event=3 error="invalid message: parse event message: invalid character 'b' looking for beginning of object key string"
+2027/01/01 21:43:42 ERROR event error event=3 error="invalid message: parse event message: invalid character 'b' looking for beginning of object key string"
+2027/01/01 21:43:42 ERROR event error event=3 error="invalid message: parse event message: invalid character 'b' looking for beginning of object key string"
+2027/01/01 21:43:42 ERROR event error event=3 error="invalid message: parse event message: invalid character 'b' looking for beginning of object key string"
+2027/01/01 21:43:42 ERROR event error event=3 error="invalid message: parse event message: invalid character 'b' looking for beginning of object key string"
+2027/01/01 21:43:42 ERROR event error event=3 error="invalid message: parse event message: invalid character 'b' looking for beginning of object key string"
+2027/01/01 21:43:42 ERROR event error event=3 error="invalid message: parse event message: invalid character 'b' looking for beginning of object key string"
+2027/01/01 21:43:42 INFO [Close] connection closed name=cov id=504 log_keep=true
+2027/01/01 21:43:42 ERROR event error event=3 error="invalid message: parse event message: invalid character 'b' looking for beginning of object key string"
+2027/01/01 21:43:42 INFO [Close] connection closed name=cov id=503 log_keep=true
+--- PASS: TestMalformedFramePolicies (0.00s)
+PASS
+ok  	github.com/jiaqinglv/wsx	0.006s
+
+--- stderr ---
+

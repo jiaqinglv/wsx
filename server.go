@@ -121,24 +121,48 @@ func (e *stopClientError) Error() string { return e.err.Error() }
 // Unwrap 返回 stopClientError 包装的底层错误，保留 errors.Is/As 链。
 func (e *stopClientError) Unwrap() error { return e.err }
 
+// serverHooks 汇总 Server 的构造/测试可注入钩子（仅测试或实例级替换使用）。
+// 生产代码通过统一访问器读取；热路径不在结构体上散落多个可选注入字段。
+// 零值表示使用生产默认实现；字段保持原名称以兼容既有白盒测试赋值。
+type serverHooks struct {
+	clock                    clock.Clock                                // 实例级注入时钟，nil 使用真实时钟
+	listenFn                 func(string, string) (net.Listener, error) // 可注入监听函数，nil 使用 net.Listen
+	heartbeatCheckFn         func(*Server) error                        // 可注入心跳检查函数，nil 使用 CheckHeartbeat
+	nextClientIDFn           func() (int64, error)                      // 可注入客户端 ID 生成函数
+	newClientUUIDFn          func() (string, error)                     // 可注入客户端 UUID 生成函数
+	newSnowflakeFn           func(int64) (*idgen.Snowflake, error)      // 可注入雪花生成器构造
+	newPoolFn                func(pool.Options) (*pool.Pool, error)     // 可注入任务池构造
+	frameBudgetReserveHook   func(int64) (bool, bool)                   // 测试故障注入；nil 使用正常全局预算预留
+	heartbeatScanTimingFn    func() time.Time                           // 测试可注入扫描计时函数
+	heartbeatRebuildFailHook func() bool                                // 测试故障注入：索引重建失败
+	logNow                   func() time.Time                           // 限频日志时间注入（nil 回退真实时间）
+}
+
+// serverStopCompat 仅承接旧白盒测试直接注入的 Stop 投影兼容回退；
+// 生产 Stop 只读写 serverstate.StopState，不再写入这些字段（避免双写漂移）。
+type serverStopCompat struct {
+	running bool
+	done    <-chan struct{}
+	err     error
+}
+
 // Server WebSocket 服务器。
 // 字段按职责混合存放公开兼容字段与内部状态：公开回调和配置字段由调用方在启动前设置；
 // 注册表/生命周期/心跳/Stop 通知/异步广播等私有字段由各自锁保护（详见各字段注释与
 // docs/design/state_ownership_refactor_plan.md 的状态归属规划）。
 type Server struct {
-	EnableHeartbeat bool                                                            // 是否启用心跳监听
-	TimeOut         time.Duration                                                   // 超时时间
-	ID              string                                                          // 服务器ID uuid格式保证唯一
-	BaseContex      context.Context                                                 // 上下文
-	HttpServer      *http.Server                                                    //nolint:revive // http.Server；保持公开字段名 HttpServer 兼容
-	id              *idgen.Snowflake                                                // 雪花数生成
-	clients         *Map[int64, *Client]                                            // 客户端 key可变
-	data            *Map[string, any]                                               // 服务器端数据
-	OnAuth          func(c *Client, authData *[]byte) error                         // 认证事件
-	OnClosed        func(c *Client) error                                           // 关闭事件
-	OnBinaryMessage func(messageType uint32, client *Client, message *[]byte) error // 二进制消息处理
-	OnSystemMessage func(client *Client, eventName string, message *[]byte) error   // 自定义系统消息
-	OnTextMessage   func(client *Client, eventName string, message *[]byte) error   // 自定义文本消息
+	EnableHeartbeat bool                                                          // 是否启用心跳监听
+	TimeOut         time.Duration                                                 // 超时时间
+	ID              string                                                        // 服务器ID uuid格式保证唯一
+	BaseContex      context.Context                                               // 上下文
+	HttpServer      *http.Server                                                  //nolint:revive // http.Server；保持公开字段名 HttpServer 兼容
+	id              *idgen.Snowflake                                              // 雪花数生成
+	clients         *Map[int64, *Client]                                          // 客户端 key可变
+	data            *Map[string, any]                                             // 服务器端数据
+	OnAuth          func(c *Client, authData *[]byte) error                       // 认证事件
+	OnClosed        func(c *Client) error                                         // 关闭事件
+	OnSystemMessage func(client *Client, eventName string, message *[]byte) error // 自定义系统消息
+	OnTextMessage   func(client *Client, eventName string, message *[]byte) error // 自定义文本消息
 	// OnEventMessage 完整事件消息回调（含 MessageID/EventName/Data）。
 	// 非 nil 时，通过校验的 SYS_MESSAGE 与 TextMessage 事件将统一交给该回调，
 	// 且不再触发对应的旧 OnSystemMessage/OnTextMessage 回调（新回调优先替换旧回调）；
@@ -158,8 +182,11 @@ type Server struct {
 	spaces                    *Map[string, *Space]                       // 空间注册表（spacesMu 保护）
 	spacesMu                  sync.RWMutex                               // 保护 spaces 注册表（锁序：serverMutex -> spacesMu -> Space.spaceMutex）
 	addrMu                    sync.RWMutex                               // 保护 addr（锁序：serverMutex -> addrMu）
-	heartbeatIndexMu          sync.RWMutex                               // 保护 heartbeatIdx/heartbeatCompat（锁序：serverMutex -> heartbeatIndexMu -> heartbeatShard.mu）
-	callbackCfgMu             sync.RWMutex                               // 保护 OnBinaryMessage 发布/读取（叶子锁；启动后更新与热路径读取均经此锁）
+	heartbeatIndexMu          sync.RWMutex                               // 心跳索引发布/重排协调锁（锁序：serverMutex -> heartbeatIndexMu -> heartbeatCompatMu -> heartbeatShard.mu / Client.rwMutex）
+	heartbeatCompatMu         sync.RWMutex                               // compat 不可变快照独立发布锁（锁序：serverMutex -> heartbeatCompatMu；heartbeatIndexMu -> heartbeatCompatMu）
+	heartbeatPublished        atomic.Pointer[heartbeatPublishedState]    // 索引+兼容集合同一代次原子发布快照
+	heartbeatBuildJournal     *heartbeatBuildJournal                     // 心跳索引构建期间的 SetAuth 重排日志（heartbeatIndexMu 保护）
+	binaryHandler             atomic.Pointer[binaryHandlerState]         // SetOnBinaryMessage/BindServer 发布的不可变处理器快照
 	task                      *pool.Pool                                 // 当前任务池-接受消息,事件监听（taskMu 保护，首次使用时惰性创建）
 	taskMu                    sync.Mutex                                 // 保护 task/taskExplicit/任务池租约登记与 Stop 冻结切点
 	taskExplicit              bool                                       // SetTaskChecked 显式设置或清空后禁用惰性创建（taskMu 保护）
@@ -172,30 +199,24 @@ type Server struct {
 	taskCreateMu              sync.Mutex                                 // 串行化惰性任务池创建（锁序：taskCreateMu -> startMu -> taskMu）
 	stopCh                    chan struct{}                              // 停止心跳任务
 	stopOnce                  sync.Once                                  // 停止信号只触发一次
-	stopDone                  <-chan struct{}                            // 停止流程完成通知（StopAttempt 投影）
-	stopErr                   error                                      // 停止结果（兼容投影）
+	stopCompat                serverStopCompat                           // 旧测试注入的 Stop 兼容回退（生产不写入）
 	logger                    *slog.Logger                               // 服务器日志器（配置生效后为采样包装结果）
 	loggerPtr                 atomic.Pointer[slog.Logger]                // 并发安全发布已配置日志器（优先于 logger 读取）
 	loggerMu                  sync.Mutex                                 // 串行化日志采样包装一次性应用
 	logSampleApplied          bool                                       // 日志采样包装是否已应用（仅构造/启动配置链写入）
 	wg                        *sync.WaitGroup                            // 后台 goroutine 等待
-	state                     int32                                      // 生命周期状态（与 lifecycle 共享同一原子存储）
-	lifecycle                 serverstate.Lifecycle                      // 生命周期状态机（绑定 state 兼容投影）
+	state                     int32                                      // 生命周期状态（唯一原子存储，lifecycle 经 lc() 绑定只读/迁移）
+	handlerOnly               atomic.Bool                                // 是否经 StartHandlerOnly 成功启动（无监听端点）
+	lifecycle                 serverstate.Lifecycle                      // 生命周期状态机（绑定 state；不复制状态）
 	stopState                 serverstate.StopState                      // Stop 调度/尝试结果/阶段进度单一 owner
 	metrics                   serverstate.Metrics                        // 全局预算/共享帧/强关结算/Stop 统计单一原子容器
 	startMu                   sync.Mutex                                 // 启停互斥
 	addr                      string                                     // 实际监听地址
-	listenFn                  func(string, string) (net.Listener, error) // 可注入监听函数，nil 使用 net.Listen
-	heartbeatCheckFn          func(*Server) error                        // 可注入心跳检查函数，nil 使用 CheckHeartbeat
-	nextClientIDFn            func() (int64, error)                      // 可注入客户端 ID 生成函数
-	newClientUUIDFn           func() (string, error)                     // 可注入客户端 UUID 生成函数
-	newSnowflakeFn            func(int64) (*idgen.Snowflake, error)      // 可注入雪花生成器构造
-	newPoolFn                 func(pool.Options) (*pool.Pool, error)     // 可注入任务池构造
-	stopRunning               bool                                       // 是否正在执行停止流程（StopState 投影）
+	serverHooks                                                          // 构造/测试可注入钩子（匿名嵌入分组；生产经访问器读取）
 	wgWaitOnce                sync.Once                                  // 等待 wg 的 goroutine 只启动一次
 	wgWaitDone                chan struct{}                              // wg 排空通知
 	cfg                       *WSConfig                                  // 内部不可变配置快照
-	pendingConns              int                                        // 已预留但未注册连接配额的兼容投影（ServerMutex 保护；权威计数见 registry.Pending）
+	legacyPendingConns        int                                        // 无 registry 的遗留/手工 Server 回退计数（有 registry 时权威为 registry.Pending，生产不双写）
 	inFlight                  flightTracker                              // Upgrade/OnConnect 在途任务
 	closeTracker              flightTracker                              // Stop 启动的关闭 worker 跟踪
 	closingMu                 sync.Mutex                                 // 保护 closingClients
@@ -205,7 +226,6 @@ type Server struct {
 	cfgGenMu                  sync.Mutex                                 // 保护手工构造配置的配置代次缓存
 	manualCfgPtr              *WSConfig                                  // 手工 Server 配置指针（代次缓存键）
 	manualCfgGen              uint64                                     // 手工 Server 配置代次
-	frameBudgetReserveHook    func(int64) (bool, bool)                   // 测试故障注入；nil 使用正常全局预算预留
 	callbackGoroutines        goroutineSet                               // 当前执行服务器用户回调的 goroutine 集合
 	heartbeatScanMu           sync.Mutex                                 // 保护 heartbeatBuf 复用快照
 	heartbeatBuf              []mapEntry[int64, *Client]                 // 心跳扫描复用快照缓冲
@@ -213,7 +233,6 @@ type Server struct {
 	heartbeatTimeouts         atomic.Uint64                              // 心跳/认证超时触发计数
 	heartbeatScanNanos        atomic.Int64                               // 最近一次心跳扫描耗时（纳秒）
 	heartbeatCloseDispatch    atomic.Uint64                              // 心跳超时异步关闭投递计数
-	clock                     clock.Clock                                // 实例级注入时钟，nil 使用真实时钟
 	heartbeatClockBound       clock.Clock                                // 最近绑定的时钟实例（检测测试注入替换）
 	heartbeatStateMu          sync.Mutex                                 // 保护心跳配置/状态机/时间基准
 	monoOrigin                time.Time                                  // 构造时捕获的固定单调时间基准
@@ -233,8 +252,7 @@ type Server struct {
 	heartbeatEpoch            atomic.Uint64                              // 索引桶 epoch（重建/回退递增）
 	registry                  *internalregistry.Registry                 // 客户端注册表单一 owner（ServerMutex 保护字段指针；锁序 ServerMutex -> registry.mu）
 	connReservations          []internalregistry.Reservation             // 兼容无凭证 reserveConn/releaseConnReservation 的预留队列（ServerMutex 保护）
-	registryEpoch             atomic.Uint64                              // 注册表 Epoch 的原子只读投影
-	registrationTokenSeq      atomic.Uint64                              // registry 自动 token 序列的原子只读投影（兼容访问）
+	legacyRegistryEpoch       atomic.Uint64                              // 无 registry 遗留/手工路径的变更代数；有 registry 时权威为 registry.Epoch()
 	heartbeatIndexDue         atomic.Uint64                              // 索引到期命中计数
 	heartbeatIndexRearms      atomic.Uint64                              // 索引重排计数
 	heartbeatIndexRebuilds    atomic.Uint64                              // 索引重建计数
@@ -247,10 +265,7 @@ type Server struct {
 	heartbeatIndexSlowStreak  int                                        // 连续慢 index 扫描计数
 	heartbeatLastCalibRel     int64                                      // 最近一次只读校准扫描相对时间
 	heartbeatCalibSet         bool                                       // 是否已执行过校准
-	heartbeatScanTimingFn     func() time.Time                           // 测试可注入扫描计时函数
-	heartbeatRebuildFailHook  func() bool                                // 测试故障注入：索引重建失败
 	heartbeatFallbackLogNano  atomic.Int64                               // 限频回退日志上次输出时间（UnixNano）
-	logNow                    func() time.Time                           // 限频日志时间注入（nil 回退真实时间）
 	heartbeatRearmMu          sync.Mutex                                 // 保护延迟重排队列
 	heartbeatRearmPending     map[int64]heartbeatRearmRequest            // 有界 SetAuth 重排队列（id -> 请求）
 	stopNotifyMu              sync.Mutex                                 // 保护 stopNotify 惰性创建
@@ -262,6 +277,7 @@ type Server struct {
 	onConnectMu               sync.Mutex                                 // 保护 OnConnect 信号量惰性初始化
 	onConnectSem              chan struct{}                              // OnConnect 有界并发信号量
 	onConnectResidual         atomic.Int64                               // OnConnect 超时后仍阻塞的残留回调数
+	onConnectCombined         atomic.Int64                               // OnConnect opt-in active+residual 合并配额计数
 	onConnectTimeouts         atomic.Uint64                              // OnConnect 超时计数
 	upgradeSemOnce            sync.Once                                  // 惰性初始化升级准入信号量（opt-in，仅配置正数时创建）
 	upgradeSem                chan struct{}                              // 同时进入升级/未注册流程的有界并发信号量（nil 或容量 0 表示不限制）
@@ -271,6 +287,7 @@ type Server struct {
 	authMu                    sync.Mutex                                 // 保护 OnAuth 信号量惰性初始化
 	authSem                   chan struct{}                              // OnAuth 有界并发信号量
 	authResidual              atomic.Int64                               // OnAuth 超时后仍阻塞的残留回调数
+	authCombined              atomic.Int64                               // OnAuth opt-in active+residual 合并配额计数
 	authTimeouts              atomic.Uint64                              // OnAuth 超时计数
 	spaceMgr                  atomic.Pointer[spaceManagerAdapter]        // B20 S2 SpaceManager 权威适配层（懒创建，指针表+诊断统计）
 	spaceMgrCreateMu          sync.Mutex                                 // 串行化 spaceMgr 惰性创建
@@ -370,7 +387,8 @@ func (ws *Server) applyLogSampleConfig(cfg *WSConfig) {
 }
 
 // serverLock 返回客户端/注册表域锁（兼容入口），ServerMutex 为 nil 时使用包级兜底锁。
-// 空间注册表、addr、心跳索引与 OnBinaryMessage 分别由 spacesMu/addrMu/heartbeatIndexMu/callbackCfgMu 保护。
+// 空间注册表、addr 与心跳索引分别由 spacesMu/addrMu/heartbeatIndexMu 保护；
+// 二进制处理器由 SetOnBinaryMessage/BindServer 原子快照发布（binaryHandler）。
 func (ws *Server) serverLock() *sync.RWMutex {
 	if ws != nil && ws.serverMutex != nil {
 		return ws.serverMutex
@@ -389,10 +407,11 @@ func (ws *Server) stateValue() int32 {
 	return int32(ws.lc().Load())
 }
 
-// stopResultError 返回最近一次 Stop 结果：StopState 权威，兼容旧测试直接注入的 stopErr。
+// stopResultError 返回最近一次 Stop 结果：StopState 为生产唯一权威；
+// 仅在从未创建过 attempt 时回退到旧测试注入的兼容字段。
 func (ws *Server) stopResultError() error {
 	if ws.stopState.Attempts() == 0 {
-		return ws.stopErr
+		return ws.stopCompat.err
 	}
 	return ws.stopState.Error()
 }
@@ -928,8 +947,11 @@ func (ws *Server) connectTimeoutDuration() time.Duration {
 	return 10 * time.Second
 }
 
-// isTLSConfigured 判断是否配置了 TLS/wss。
+// isTLSConfigured 判断是否配置了 TLS/wss：自定义 tls.Config 优先，其次证书/私钥文件。
 func (ws *Server) isTLSConfigured() bool {
+	if ws.customTLSConfig() != nil {
+		return true
+	}
 	cfg := ws.configSnapshot()
 	if cfg == nil {
 		return false
@@ -999,40 +1021,40 @@ func isTrustedProxyRequest(r *http.Request, cfg *WSConfig) bool {
 
 // nextClientID 生成客户端 ID，支持测试注入。
 func (ws *Server) nextClientID() (int64, error) {
-	if ws.nextClientIDFn != nil {
-		return ws.nextClientIDFn()
+	if fn := ws.serverHooks.nextClientIDFn; fn != nil {
+		return fn()
 	}
 	return ws.id.NextIDWithError()
 }
 
 // newClientUUID 生成客户端 UUID，支持测试注入。
 func (ws *Server) newClientUUID() (string, error) {
-	if ws.newClientUUIDFn != nil {
-		return ws.newClientUUIDFn()
+	if fn := ws.serverHooks.newClientUUIDFn; fn != nil {
+		return fn()
 	}
 	return idgen.NewUUIDStringWithError()
 }
 
 // newSnowflake 创建雪花 ID 生成器，支持测试注入。
 func (ws *Server) newSnowflake(node int64) (*idgen.Snowflake, error) {
-	if ws.newSnowflakeFn != nil {
-		return ws.newSnowflakeFn(node)
+	if fn := ws.serverHooks.newSnowflakeFn; fn != nil {
+		return fn(node)
 	}
 	return idgen.NewSnowflake(idgen.SnowflakeOptions{Node: node})
 }
 
 // newPool 创建任务池，支持测试注入。
 func (ws *Server) newPool(opts pool.Options) (*pool.Pool, error) {
-	if ws.newPoolFn != nil {
-		return ws.newPoolFn(opts)
+	if fn := ws.serverHooks.newPoolFn; fn != nil {
+		return fn(opts)
 	}
 	return pool.New(opts)
 }
 
 // listen 创建 TCP/TLS 监听，支持测试注入。
 func (ws *Server) listen(network, address string) (net.Listener, error) {
-	if ws.listenFn != nil {
-		return ws.listenFn(network, address)
+	if fn := ws.serverHooks.listenFn; fn != nil {
+		return fn(network, address)
 	}
 	if tlsCfg := ws.customTLSConfig(); tlsCfg != nil {
 		return tls.Listen(network, address, tlsCfg)
@@ -1050,10 +1072,33 @@ func (ws *Server) listen(network, address string) (net.Listener, error) {
 
 // checkHeartbeat 执行心跳检查，支持测试注入。
 func (ws *Server) checkHeartbeat() error {
-	if ws.heartbeatCheckFn != nil {
-		return ws.heartbeatCheckFn(ws)
+	if fn := ws.serverHooks.heartbeatCheckFn; fn != nil {
+		return fn(ws)
 	}
 	return ws.CheckHeartbeat()
+}
+
+// reserveSharedFrameBudget 统一全局共享帧预算预留入口：测试注入 hook 优先，
+// nil 时执行正常全局预算 CAS；热路径只在此处判空。
+func (ws *Server) reserveSharedFrameBudget(size int64) (bool, bool) {
+	if hook := ws.serverHooks.frameBudgetReserveHook; hook != nil {
+		return hook(size)
+	}
+	return ws.reserveGlobalQueuedBytesCharged(size)
+}
+
+// logTimeFn 返回限频日志时间注入函数（nil 表示使用真实时间，由限频 helper 统一回退）。
+func (ws *Server) logTimeFn() func() time.Time {
+	return ws.serverHooks.logNow
+}
+
+// registryEpochValue 返回注册表变更代数：有 registry 时实时读取 owner，
+// 仅无 registry 的遗留/手工路径回退本地原子计数。
+func (ws *Server) registryEpochValue() uint64 {
+	if reg := ws.registry; reg != nil {
+		return reg.Epoch()
+	}
+	return ws.legacyRegistryEpoch.Load()
 }
 
 // isStoppingOrStopped 判断服务器是否正在停止或已停止。
@@ -1188,26 +1233,19 @@ func registryCapacityFromConfig(cfg *WSConfig) int {
 	return cfg.MaxConnections
 }
 
-// ensureRegistryLocked 在 ServerMutex 写锁下惰性创建注册表并同步只读投影。
+// ensureRegistryLocked 在 ServerMutex 写锁下惰性创建注册表；Epoch/token/Pending
+// 均直接由 registry owner 实时提供，不再维护根包镜像。
 func (ws *Server) ensureRegistryLocked(cfg *WSConfig) *internalregistry.Registry {
 	if ws.registry == nil {
 		reg, _ := internalregistry.New(registryCapacityFromConfig(cfg))
 		ws.registry = reg
-		ws.syncRegistryProjectionLocked(reg)
 	}
 	return ws.registry
-}
-
-// syncRegistryProjectionLocked 将 registry 的 Epoch/token 序列同步到根包原子只读投影。
-func (ws *Server) syncRegistryProjectionLocked(reg *internalregistry.Registry) {
-	ws.registryEpoch.Store(reg.Epoch())
-	ws.registrationTokenSeq.Store(reg.TokenSequence())
 }
 
 // syncRegistryCapacityLocked 在 ServerMutex 写锁下把 MaxConnections 同步为 registry 容量。
 func (ws *Server) syncRegistryCapacityLocked(reg *internalregistry.Registry, cfg *WSConfig) {
 	_ = reg.SetMax(registryCapacityFromConfig(cfg))
-	ws.syncRegistryProjectionLocked(reg)
 }
 
 // pendingConnectionsLocked 返回未决连接预留数量；registry 存在时以其为权威。
@@ -1215,7 +1253,7 @@ func (ws *Server) pendingConnectionsLocked() int {
 	if ws.registry != nil {
 		return ws.registry.Pending()
 	}
-	return ws.pendingConns
+	return ws.legacyPendingConns
 }
 
 // clientOwnerTag 将 *Client 指针身份映射为 registry owner 标签（保留 CAS 指针语义）。
@@ -1257,15 +1295,12 @@ func (ws *Server) reserveConnLocked(legacy bool) (internalregistry.Reservation, 
 	}
 	res, err := reg.Reserve()
 	if err != nil {
-		ws.syncRegistryProjectionLocked(reg)
 		mapped := ErrConnectionLimit
 		if errors.Is(err, internalregistry.ErrAdmissionClosed) {
 			mapped = ErrServerClosed
 		}
 		return internalregistry.Reservation{}, mapped
 	}
-	ws.syncRegistryProjectionLocked(reg)
-	ws.pendingConns = reg.Pending()
 	if legacy {
 		ws.connReservations = append(ws.connReservations, res)
 	}
@@ -1296,16 +1331,15 @@ func (ws *Server) releaseConnReservationCredential(res internalregistry.Reservat
 	ws.releaseConnReservationLocked(res)
 }
 
-// releaseConnReservationLocked 在 ServerMutex 写锁下归还预留并同步 pendingConns 投影。
+// releaseConnReservationLocked 在 ServerMutex 写锁下归还预留；registry 路径直接
+// 释放 owner 凭证，遗留无 registry 路径才递减本地回退计数。
 func (ws *Server) releaseConnReservationLocked(res internalregistry.Reservation) {
 	if ws.registry != nil {
 		_ = ws.registry.ReleaseReservation(res)
-		ws.syncRegistryProjectionLocked(ws.registry)
-		ws.pendingConns = ws.registry.Pending()
 		return
 	}
-	if ws.pendingConns > 0 {
-		ws.pendingConns--
+	if ws.legacyPendingConns > 0 {
+		ws.legacyPendingConns--
 	}
 }
 
@@ -1359,6 +1393,7 @@ func (ws *Server) invokeOnConnect(r *http.Request, client *Client) error {
 	if !ok {
 		return ErrOnConnectConcurrency
 	}
+	combined := ws.onConnectCombinedQuotaEnabled()
 	timeout := ws.connectTimeoutDuration()
 	ctx := r.Context()
 	if timeout > 0 {
@@ -1387,6 +1422,9 @@ func (ws *Server) invokeOnConnect(r *http.Request, client *Client) error {
 		finished = true
 		if wasAbandoned {
 			ws.onConnectResidual.Add(-1)
+			if combined {
+				ws.onConnectCombined.Add(-1)
+			}
 		}
 		mu.Unlock()
 		if wasAbandoned {
@@ -1394,6 +1432,9 @@ func (ws *Server) invokeOnConnect(r *http.Request, client *Client) error {
 		}
 		// 先释放槽位与在途计数再投递结果，保证调用方返回时资源已归还。
 		ws.releaseOnConnectSlot(sem, &released)
+		if combined {
+			ws.onConnectCombined.Add(-1)
+		}
 		done <- cbErr
 	}()
 	select {
@@ -1427,6 +1468,18 @@ func (ws *Server) releaseOnConnectSlot(sem chan struct{}, released *atomic.Bool)
 // 不阻塞调用；并发或残留回调达到上限时返回 false（由调用方记录日志并关闭已升级连接）。
 func (ws *Server) acquireOnConnectSlot() (chan struct{}, bool) {
 	sem, limit := ws.onConnectSemaphore()
+	if ws.onConnectCombinedQuotaEnabled() {
+		if !reserveCombinedCallbackQuota(&ws.onConnectCombined, limit) {
+			return nil, false
+		}
+		select {
+		case sem <- struct{}{}:
+			return sem, true
+		default:
+			ws.onConnectCombined.Add(-1)
+			return nil, false
+		}
+	}
 	if ws.onConnectResidual.Load() >= int64(limit) {
 		return nil, false
 	}
@@ -1436,6 +1489,23 @@ func (ws *Server) acquireOnConnectSlot() (chan struct{}, bool) {
 	default:
 		return nil, false
 	}
+}
+
+// onConnectCombinedQuotaEnabled 返回是否启用 OnConnect/OnAuth 的 active+residual 合并配额
+// （默认开启；显式关闭配置回退旧的分开检查行为）。
+func (ws *Server) onConnectCombinedQuotaEnabled() bool {
+	cfg := ws.configSnapshot()
+	return cfg != nil && cfg.OnConnectCombinedQuotaEnabled()
+}
+
+// reserveCombinedCallbackQuota 原子预留一个 active+residual 合并配额；
+// 超过 limit 时回滚并返回 false。
+func reserveCombinedCallbackQuota(counter *atomic.Int64, limit int) bool {
+	if counter.Add(1) > int64(limit) {
+		counter.Add(-1)
+		return false
+	}
+	return true
 }
 
 // 惰性初始化并返回 OnConnect 并发信号量及其容量（<=0 时使用默认并发上限）。
@@ -1468,6 +1538,18 @@ func (ws *Server) acquireAuthSlot() (chan struct{}, bool) {
 	sem := ws.authSem
 	limit := cap(sem)
 	ws.authMu.Unlock()
+	if ws.onConnectCombinedQuotaEnabled() {
+		if !reserveCombinedCallbackQuota(&ws.authCombined, limit) {
+			return nil, false
+		}
+		select {
+		case sem <- struct{}{}:
+			return sem, true
+		default:
+			ws.authCombined.Add(-1)
+			return nil, false
+		}
+	}
 	if ws.authResidual.Load() >= int64(limit) {
 		return nil, false
 	}
@@ -1823,15 +1905,11 @@ func (ws *Server) tryRegisterClientReserved(client *Client, res internalregistry
 				ws.connReservations = append(ws.connReservations, newRes)
 			}
 		}
-		ws.pendingConns = reg.Pending()
-		ws.syncRegistryProjectionLocked(reg)
 		return false
 	}
 	// 注册成功后同步客户端 token 投影、心跳索引与 pending 计数（读取协程由 Upgrade 锁外启动）。
 	client.connState.SetRegistrationToken(token)
 	ws.addClientToIndexLocked(client, token, nowInfo.wall, nowInfo.rel)
-	ws.pendingConns = reg.Pending()
-	ws.syncRegistryProjectionLocked(reg)
 	return true
 }
 
@@ -1896,6 +1974,20 @@ func (ws *Server) Addr() string {
 
 // Start 开始监听并启动心跳。
 func (ws *Server) Start(ctx context.Context) error {
+	return ws.start(ctx, false)
+}
+
+// StartHandlerOnly 启动 Server 生命周期（状态机、心跳、Stop/清理），但不绑定网络监听，
+// 不启动内部 HttpServer.Serve 与 TLS 证书 watcher；Addr() 在 handler-only 模式保持空字符串，
+// Endpoint() 返回状态错误（无监听端点）。
+// 仍执行与 Start 相同的配置校验（含 Addr 非空、HttpServer 非空、TLS 证书文件校验）。
+func (ws *Server) StartHandlerOnly(ctx context.Context) error {
+	return ws.start(ctx, true)
+}
+
+// start 是 Start 与 StartHandlerOnly 的共享实现。handlerOnly=true 时跳过监听绑定、
+// 内部 HttpServer.Serve goroutine 与 TLS 证书文件 watcher。
+func (ws *Server) start(ctx context.Context, handlerOnly bool) error {
 	if ws == nil {
 		return NewError(ErrorCategoryServer, ErrorCodeInvalidArgument, "server is nil", nil)
 	}
@@ -1944,25 +2036,36 @@ func (ws *Server) Start(ctx context.Context) error {
 	if ws.stopCh == nil {
 		ws.stopCh = make(chan struct{})
 	}
-	if ws.stopDone == nil {
-		ws.stopDone = make(chan struct{})
-	}
 	if ws.wg == nil {
 		ws.wg = new(sync.WaitGroup)
 	}
 
-	// 同步绑定端口，确保启动错误能够返回
-	ln, err := ws.listen("tcp", cfg.Addr)
-	if err != nil {
-		return err
+	var ln net.Listener
+	if !handlerOnly {
+		// 同步绑定端口，确保启动错误能够返回
+		var err error
+		ln, err = ws.listen("tcp", cfg.Addr)
+		if err != nil {
+			return err
+		}
 	}
 	lock := ws.serverLock()
 	lock.Lock()
 	ws.addrMu.Lock()
-	ws.addr = ln.Addr().String()
+	if handlerOnly {
+		ws.addr = ""
+	} else {
+		ws.addr = ln.Addr().String()
+	}
 	ws.addrMu.Unlock()
 	if err := lc.Start(); err != nil {
 		lock.Unlock()
+		if !handlerOnly && ln != nil {
+			_ = ln.Close()
+			ws.addrMu.Lock()
+			ws.addr = ""
+			ws.addrMu.Unlock()
+		}
 		switch {
 		case errors.Is(err, serverstate.ErrAlreadyStarted):
 			return ErrServerAlreadyStarted
@@ -1973,24 +2076,31 @@ func (ws *Server) Start(ctx context.Context) error {
 		}
 	}
 	lock.Unlock()
+	ws.handlerOnly.Store(handlerOnly)
 	faultpoint.Trigger(faultpoint.PointStateTransition)
 
-	ws.wg.Add(1)
-	go func() {
-		defer ws.wg.Done()
-		ws.loggerOrDefault().Info("websocket server start", "addr", ws.Addr(), logsample.KeepAttr())
-		if err := ws.HttpServer.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			ws.reportError(err)
-		}
-	}()
+	startupProfile := ws.startupPerformanceProfile()
+	ws.loggerOrDefault().Info("server performance profile",
+		append(startupProfile.logArgs(), logsample.KeepAttr())...)
 
-	// 证书文件轮询热更新 watcher（仅 opt-in interval>0 且使用证书文件路径时启动）
-	if ws.shouldWatchTLSCert(cfg) {
+	if !handlerOnly {
 		ws.wg.Add(1)
 		go func() {
 			defer ws.wg.Done()
-			ws.watchTLSCert(time.Duration(cfg.TLSReloadIntervalSeconds) * time.Second)
+			ws.loggerOrDefault().Info("websocket server start", "addr", ws.Addr(), logsample.KeepAttr())
+			if err := ws.HttpServer.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				ws.reportError(err)
+			}
 		}()
+
+		// 证书文件轮询热更新 watcher（仅 opt-in interval>0 且使用证书文件路径时启动）
+		if ws.shouldWatchTLSCert(cfg) {
+			ws.wg.Add(1)
+			go func() {
+				defer ws.wg.Done()
+				ws.watchTLSCert(time.Duration(cfg.TLSReloadIntervalSeconds) * time.Second)
+			}()
+		}
 	}
 
 	// 判断是否启用心跳
@@ -3113,9 +3223,9 @@ func (ws *Server) Stop(ctx context.Context) error {
 		ws.startMu.Unlock()
 		return err
 	}
-	// 兼容旧测试直接注入的 stopRunning/stopDone 等待语义（无 StopState attempt）。
-	if lc.Load() == serverstate.StateStopping && ws.stopRunning && !ws.stopState.Running() && ws.stopState.Attempts() == 0 {
-		done := ws.stopDone
+	// 仅兼容旧测试直接注入的 Stop 等待语义（生产不会进入该状态，始终以 StopState 为准）。
+	if lc.Load() == serverstate.StateStopping && ws.stopCompat.running && !ws.stopState.Running() && ws.stopState.Attempts() == 0 {
+		done := ws.stopCompat.done
 		ws.startMu.Unlock()
 		if done == nil {
 			return nil
@@ -3149,7 +3259,6 @@ func (ws *Server) Stop(ctx context.Context) error {
 	}
 	reg := ws.ensureRegistryLocked(ws.configSnapshot())
 	reg.CloseAdmission()
-	ws.syncRegistryProjectionLocked(reg)
 	lock.Unlock()
 	var attempt *serverstate.StopAttempt
 	if ws.stopState.Attempts() == 0 {
@@ -3157,8 +3266,6 @@ func (ws *Server) Stop(ctx context.Context) error {
 	} else {
 		attempt, _ = ws.stopState.Retry()
 	}
-	ws.stopDone = attempt.Done()
-	ws.stopRunning = true
 	ws.startMu.Unlock()
 	faultpoint.Trigger(faultpoint.PointStateTransition)
 
@@ -3179,8 +3286,6 @@ func (ws *Server) Stop(ctx context.Context) error {
 		ws.shutdownStopNotifier(shutdownDeadline)
 	}
 	ws.startMu.Lock()
-	ws.stopRunning = false
-	ws.stopErr = resultErr
 	if completed {
 		lock := ws.serverLock()
 		lock.Lock()
@@ -3264,6 +3369,9 @@ func (ws *Server) Kind() Kind {
 func (ws *Server) Endpoint() (*url.URL, error) {
 	if ws == nil || ws.configSnapshot() == nil {
 		return nil, NewError(ErrorCategoryConfig, ConfigErrorCodeNil, "config is nil", ErrConfigInvalid)
+	}
+	if ws.handlerOnly.Load() {
+		return nil, NewError(ErrorCategoryServer, ErrorCodeState, "server is handler-only and has no listening endpoint", nil)
 	}
 	addr := ws.Addr()
 	if addr == "" {
@@ -3381,10 +3489,7 @@ func NewServer(ctx context.Context, config *WSConfig, logger *slog.Logger, start
 	publicConfig := normalized.Clone()
 	// 超时时间设置
 	timeOut := clientTimeoutFromConfig(normalized)
-	clientsMap := NewMap[int64, *Client]()
-	if normalized.ServerClientsShards > 1 {
-		clientsMap = NewShardedMap[int64, *Client](normalized.ServerClientsShards)
-	}
+	clientsMap := NewShardedMap[int64, *Client](normalized.ServerClientsShards)
 	clientRegistry, _ := internalregistry.New(registryCapacityFromConfig(normalized))
 
 	wss := &Server{
@@ -3401,7 +3506,6 @@ func NewServer(ctx context.Context, config *WSConfig, logger *slog.Logger, start
 			return nil
 		}, // 关闭
 		stopCh:                 make(chan struct{}),
-		stopDone:               make(chan struct{}),
 		logger:                 logger,
 		wg:                     new(sync.WaitGroup),
 		cfg:                    normalized,
@@ -3842,11 +3946,13 @@ func (ws *Server) Stats() ServerStats {
 	if spaces != nil {
 		stats.Spaces = spaces.Len()
 	}
-	if idx := ws.heartbeatIdx; idx != nil {
-		stats.HeartbeatIndexTracked = int(idx.tracked.Load())
-		stats.HeartbeatIndexBuckets = int(idx.buckets.Load())
+	if published := ws.heartbeatPublished.Load(); published != nil {
+		if idx := published.idx; idx != nil {
+			stats.HeartbeatIndexTracked = int(idx.tracked.Load())
+			stats.HeartbeatIndexBuckets = int(idx.buckets.Load())
+		}
+		stats.HeartbeatIndexCompat = len(published.compat)
 	}
-	stats.HeartbeatIndexCompat = len(ws.heartbeatCompat)
 	stats.PendingConnections = ws.pendingConnectionsLocked()
 	stats.Stopping = ws.stateValue() == serverStateStopping
 	ws.heartbeatIndexMu.RUnlock()
@@ -4014,6 +4120,9 @@ func (ws *Server) JoinSpace(space *Space) error {
 }
 
 // joinSpace 在命名空间关系锁/spacesMu/SpaceMutex 内完成注册与 Manager 状态建立。
+// 已归属 Server 的空间只锁目标 Server 关系锁（跨 Server 冲突时按命名空间顺序加锁所属 Server），
+// 不触碰全局未注册命名空间 relMu；仅未注册空间持有 unreg.relMu，并在迁移出未注册命名空间后
+// 立即释放，避免全局 relMu 跨越目标命名空间的注册事务。
 func (ws *Server) joinSpace(space *Space) (*spaceManagerAdapter, error) {
 	if ws == nil {
 		return nil, NewError(ErrorCategoryServer, ErrorCodeInvalidArgument, "server is nil", nil)
@@ -4022,13 +4131,50 @@ func (ws *Server) joinSpace(space *Space) (*spaceManagerAdapter, error) {
 		return nil, newSpaceErrorWithCause(SPACE_ERROR_JOIN, "invalid space", ErrSpaceNotFound)
 	}
 
-	// 锁序：未注册命名空间关系锁 -> 本 Server 命名空间关系锁 -> spacesMu -> SpaceMutex -> adapter.mu -> Manager。
-	unreg := unregisteredSpaceAdapterForShadow()
-	unreg.relMu.Lock()
-	defer unreg.relMu.Unlock()
 	adapter := ws.spaceAdapter()
-	adapter.relMu.Lock()
-	defer adapter.relMu.Unlock()
+	unreg := unregisteredSpaceAdapterForShadow()
+	// 锁序：按命名空间稳定顺序嵌套关系锁 -> spacesMu -> SpaceMutex -> adapter.mu -> Manager；
+	// 未注册空间命名空间始终排在 server 命名空间之前，等价于 unreg.relMu -> adapter.relMu。
+	var first, second, ownerAdapter *spaceManagerAdapter
+	lockOwner := space.ownerServer()
+	switch {
+	case lockOwner == nil:
+		unreg.relMu.Lock()
+		adapter.relMu.Lock()
+		first, second, ownerAdapter = unreg, adapter, unreg
+	case lockOwner == ws:
+		adapter.relMu.Lock()
+		first, ownerAdapter = adapter, adapter
+	default:
+		ownerAdapter = lockOwner.spaceAdapter()
+		if adapter.namespace <= ownerAdapter.namespace {
+			adapter.relMu.Lock()
+			ownerAdapter.relMu.Lock()
+			first, second = adapter, ownerAdapter
+		} else {
+			ownerAdapter.relMu.Lock()
+			adapter.relMu.Lock()
+			first, second = ownerAdapter, adapter
+		}
+	}
+	if space.ownerServer() != lockOwner {
+		if second != nil {
+			second.relMu.Unlock()
+		}
+		first.relMu.Unlock()
+		return ws.joinSpace(space)
+	}
+	lockedOwner := lockOwner
+	unregLocked := lockedOwner == nil
+	firstLocked := true
+	defer func() {
+		if second != nil {
+			second.relMu.Unlock()
+		}
+		if firstLocked {
+			first.relMu.Unlock()
+		}
+	}()
 	ws.spacesMu.Lock()
 	defer ws.spacesMu.Unlock()
 	spaces := ws.spaces
@@ -4058,7 +4204,7 @@ func (ws *Server) joinSpace(space *Space) (*spaceManagerAdapter, error) {
 	case owner == ws:
 		father = adapter.parentSpace(name)
 	default:
-		father = owner.spaceAdapter().parentSpace(name)
+		father = ownerAdapter.parentSpace(name)
 	}
 	if father != nil {
 		if err := validateFatherRelationWithSpaces(space, father, ws, true, spaces); err != nil {
@@ -4082,11 +4228,17 @@ func (ws *Server) joinSpace(space *Space) (*spaceManagerAdapter, error) {
 		return nil, newSpaceErrorWithCause(SPACE_ERROR_JOIN, "space already registered on server", ErrSpaceConflict)
 	}
 	migratedMembers, migratedClients := unreg.detachSpaceForRegister(space, name)
+	// 先切换 owner 并释放全局未注册命名空间 relMu：后续未注册关系操作会经 owner 重试到目标
+	// relMu，而目标命名空间注册/父子写入仍由本事务持有的 adapter.relMu + spacesMu + sMu 保护。
+	space.owner = ws
+	if unregLocked {
+		unreg.relMu.Unlock()
+		firstLocked = false
+	}
 	adapter.registerSpaceWithMembers(space, name, migratedMembers, migratedClients)
 	if father != nil {
 		adapter.setParent(space, name, father, parentName)
 	}
-	space.owner = ws
 	spaces.Insert(name, space)
 	return adapter, nil
 }

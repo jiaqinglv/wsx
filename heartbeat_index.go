@@ -74,7 +74,7 @@ func (c *Client) recordActivityAt(now time.Time) {
 func (s *Server) serverClock() clock.Clock {
 	if s != nil {
 		s.heartbeatStateMu.Lock()
-		c := s.clock
+		c := s.serverHooks.clock
 		s.heartbeatStateMu.Unlock()
 		if c != nil {
 			return c
@@ -92,10 +92,10 @@ type heartbeatNowInfo struct {
 
 // heartbeatNow 捕获当前时间与相对固定 monoOrigin 的单调偏移。
 func (s *Server) resolveHeartbeatClockLocked() clock.Clock {
-	clk := s.clock
+	clk := s.serverHooks.clock
 	if clk == nil {
 		clk = clock.Real{}
-		s.clock = clk
+		s.serverHooks.clock = clk
 	}
 	if s.heartbeatClockBound == nil {
 		s.heartbeatClockBound = clk
@@ -438,6 +438,30 @@ type heartbeatCompatEntry struct {
 	token  uint64
 }
 
+// heartbeatPublishedState 是索引与兼容集合成对原子发布的不可变快照。
+// generation 每次发布递增，epoch 记录对应索引代次；读者同一时刻只能看到同一代快照。
+type heartbeatPublishedState struct {
+	idx        *heartbeatIndex
+	compat     map[int64]heartbeatCompatEntry
+	generation uint64
+	epoch      uint64
+}
+
+// storeHeartbeatPublishedLocked 在 heartbeatCompatMu 写锁下发布新的索引/兼容集合快照。
+func (s *Server) storeHeartbeatPublishedLocked(idx *heartbeatIndex, compat map[int64]heartbeatCompatEntry) *heartbeatPublishedState {
+	gen := uint64(1)
+	if prev := s.heartbeatPublished.Load(); prev != nil {
+		gen = prev.generation + 1
+	}
+	var epoch uint64
+	if idx != nil {
+		epoch = idx.epoch
+	}
+	state := &heartbeatPublishedState{idx: idx, compat: compat, generation: gen, epoch: epoch}
+	s.heartbeatPublished.Store(state)
+	return state
+}
+
 // 向下整除（除数为非正时返回 0）。
 func floorDiv(a, b int64) int64 { return internalheartbeat.FloorDiv(a, b) }
 
@@ -580,14 +604,18 @@ func (idx *heartbeatIndex) removeEntryByIDToken(id int64, token uint64) bool {
 	return idx.removeIndexedEntryLocked(shard, entry)
 }
 
-// addClientToIndexLocked 在 ServerMutex 下将客户端加入索引或兼容集合（内部获取 heartbeatIndexMu）。
+// addClientToIndexLocked 在 ServerMutex 下将客户端加入索引或兼容集合。
+// 常规索引注册与 compat 发布均基于原子发布快照；compat 使用独立发布锁与不可变 map 快照，
+// 不占用 heartbeatIndexMu 写锁，也不阻塞常规索引读写。
 func (s *Server) addClientToIndexLocked(c *Client, token uint64, nowWall time.Time, nowRel int64) {
 	if s == nil || c == nil {
 		return
 	}
-	s.heartbeatIndexMu.Lock()
-	defer s.heartbeatIndexMu.Unlock()
-	idx := s.heartbeatIdx
+	st := s.heartbeatPublished.Load()
+	var idx *heartbeatIndex
+	if st != nil {
+		idx = st.idx
+	}
 	if idx == nil {
 		return
 	}
@@ -617,20 +645,37 @@ func (s *Server) addClientToIndexLocked(c *Client, token uint64, nowWall time.Ti
 		}
 		return
 	}
-	if s.heartbeatCompat == nil {
-		s.heartbeatCompat = make(map[int64]heartbeatCompatEntry)
+	runHeartbeatCompatPublishHook()
+	s.heartbeatCompatMu.Lock()
+	cur := s.heartbeatPublished.Load()
+	if cur != nil && cur.idx != nil {
+		next := make(map[int64]heartbeatCompatEntry, len(cur.compat)+1)
+		for id, ce := range cur.compat {
+			next[id] = ce
+		}
+		next[c.ID] = heartbeatCompatEntry{client: c, token: token}
+		s.storeHeartbeatPublishedLocked(cur.idx, next)
+		s.heartbeatCompat = next
 	}
-	s.heartbeatCompat[c.ID] = heartbeatCompatEntry{client: c, token: token}
+	s.heartbeatCompatMu.Unlock()
 }
 
-// removeClientFromIndexLocked 在 ServerMutex 下删除指定客户端对应的索引/兼容条目（内部获取 heartbeatIndexMu）。
+// removeClientFromIndexLocked 在 ServerMutex 下删除指定客户端对应的索引/兼容条目。
+// 目标 shard 条目与 compat 不可变快照发布分别只持有各自锁域，不在全局写锁内遍历/构建。
 func (s *Server) removeClientFromIndexLocked(id int64, token uint64, expected *Client) {
 	if s == nil {
 		return
 	}
-	s.heartbeatIndexMu.Lock()
-	defer s.heartbeatIndexMu.Unlock()
-	if idx := s.heartbeatIdx; idx != nil {
+	st := s.heartbeatPublished.Load()
+	var idx *heartbeatIndex
+	var compat map[int64]heartbeatCompatEntry
+	if st != nil {
+		idx, compat = st.idx, st.compat
+	}
+	if idx == nil && len(compat) == 0 {
+		return
+	}
+	if idx != nil {
 		shard := idx.shardFor(id)
 		if shard != nil {
 			shard.mu.Lock()
@@ -640,13 +685,31 @@ func (s *Server) removeClientFromIndexLocked(id int64, token uint64, expected *C
 			shard.mu.Unlock()
 		}
 	}
-	if s.heartbeatCompat != nil {
-		if ce, ok := s.heartbeatCompat[id]; ok {
-			if token == 0 || ce.token == token || ce.client == expected {
-				delete(s.heartbeatCompat, id)
+	if len(compat) == 0 {
+		return
+	}
+	if ce, ok := compat[id]; !ok || !(token == 0 || ce.token == token || ce.client == expected) {
+		return
+	}
+	runHeartbeatCompatPublishHook()
+	s.heartbeatCompatMu.Lock()
+	cur := s.heartbeatPublished.Load()
+	if cur != nil && cur.compat != nil {
+		next := make(map[int64]heartbeatCompatEntry, len(cur.compat))
+		removed := false
+		for cid, ce := range cur.compat {
+			if cid == id && (token == 0 || ce.token == token || ce.client == expected) {
+				removed = true
+				continue
 			}
+			next[cid] = ce
+		}
+		if removed {
+			s.storeHeartbeatPublishedLocked(cur.idx, next)
+			s.heartbeatCompat = next
 		}
 	}
+	s.heartbeatCompatMu.Unlock()
 }
 
 // registerRegistryEntryLocked 在 ServerMutex 下通过 registry 原子注册客户端（可消费预留凭证）。
@@ -665,7 +728,6 @@ func (s *Server) registerRegistryEntryLocked(c *Client, res *internalregistry.Re
 		s.rebuildRegistryTokensLocked(nowInfo)
 		token, err = register()
 	}
-	s.syncRegistryProjectionLocked(reg)
 	return token, err
 }
 
@@ -680,19 +742,28 @@ func (s *Server) syncRegistryTokensLocked(reg *internalregistry.Registry) {
 }
 
 // rebuildRegistryTokensLocked 在注册表锁下重建全部 token 并同步客户端投影/心跳索引。
+// 索引构建在 heartbeatIndexMu 锁外完成，沿用构建 journal 记录期间 SetAuth 重排，
+// 仅在发布阶段短暂持有写锁替换索引/兼容集合并重放日志。
 func (s *Server) rebuildRegistryTokensLocked(nowInfo heartbeatNowInfo) bool {
 	if s == nil || s.registry == nil {
 		return false
 	}
 	reg := s.registry
 	_, _ = reg.RebuildTokensOrReset()
-	s.syncRegistryProjectionLocked(reg)
 	s.syncRegistryTokensLocked(reg)
-	s.heartbeatIndexMu.Lock()
-	if s.heartbeatIdx != nil || s.heartbeatCompat != nil {
-		_ = s.rebuildHeartbeatIndexLocked(s.heartbeatActiveConfigSnapshot(), nowInfo, false)
+	st := s.heartbeatPublished.Load()
+	needed := st != nil && (st.idx != nil || st.compat != nil)
+	if !needed {
+		return true
 	}
-	s.heartbeatIndexMu.Unlock()
+	cfg := s.heartbeatActiveConfigSnapshot()
+	s.beginHeartbeatBuildTracking()
+	idx, compat, err := s.buildHeartbeatIndex(cfg, nowInfo, false)
+	if err != nil {
+		s.abortHeartbeatBuildTracking()
+		return true
+	}
+	s.swapBuiltHeartbeatIndex(idx, compat)
 	return true
 }
 
@@ -751,9 +822,8 @@ func (s *Server) deleteClientOwnerLocked(id int64, expected *Client) bool {
 			delOwner = entry.Owner
 		}
 		_, _ = reg.CompareAndDelete(id, delOwner)
-		s.syncRegistryProjectionLocked(reg)
 	} else if reg == nil {
-		s.registryEpoch.Add(1)
+		s.legacyRegistryEpoch.Add(1)
 	}
 	var token uint64
 	if inRegistry {
@@ -777,22 +847,32 @@ func (s *Server) deleteClientOwner(id int64, expected *Client) bool {
 	return deleted
 }
 
-// rebuildHeartbeatIndexLocked 在 ServerMutex + heartbeatIndexMu 写锁下按当前配置与固定 monoOrigin 重建索引和兼容集合。
-func (s *Server) rebuildHeartbeatIndexLocked(cfg heartbeatRuntimeConfig, nowInfo heartbeatNowInfo, countRebuild bool) error {
+// heartbeatRebuildFailInjected 返回是否注入了索引重建失败故障（测试钩子集中读取）。
+func (s *Server) heartbeatRebuildFailInjected() bool {
+	if hook := s.serverHooks.heartbeatRebuildFailHook; hook != nil {
+		return hook()
+	}
+	return false
+}
+
+// buildHeartbeatIndex 根据当前配置与客户端快照构建新的索引与兼容集合（不访问共享索引字段）。
+// 构建过程可能遍历全部客户端并读取客户端锁，调用方应仅在 ServerMutex 写锁下构建，
+// 随后在 heartbeatIndexMu 写锁内仅做指针/集合替换，避免长临界区阻塞常规注册与删除。
+func (s *Server) buildHeartbeatIndex(cfg heartbeatRuntimeConfig, nowInfo heartbeatNowInfo, countRebuild bool) (*heartbeatIndex, map[int64]heartbeatCompatEntry, error) {
 	if s == nil {
-		return errors.New("nil server")
+		return nil, nil, errors.New("nil server")
 	}
 	if !cfg.validShards || cfg.fp.BucketWidthNs <= 0 || cfg.fp.MaxTimeoutNs <= 0 {
 		if countRebuild {
 			s.heartbeatIndexRebuilds.Add(1)
 		}
-		return errors.New("invalid heartbeat index config")
+		return nil, nil, errors.New("invalid heartbeat index config")
 	}
-	if s.heartbeatRebuildFailHook != nil && s.heartbeatRebuildFailHook() {
+	if s.heartbeatRebuildFailInjected() {
 		if countRebuild {
 			s.heartbeatIndexRebuilds.Add(1)
 		}
-		return errors.New("heartbeat index rebuild injected failure")
+		return nil, nil, errors.New("heartbeat index rebuild injected failure")
 	}
 	if countRebuild {
 		s.heartbeatIndexRebuilds.Add(1)
@@ -834,9 +914,7 @@ func (s *Server) rebuildHeartbeatIndexLocked(cfg heartbeatRuntimeConfig, nowInfo
 			return true
 		})
 	}
-	s.heartbeatIdx = idx
-	s.heartbeatCompat = compat
-	return nil
+	return idx, compat, nil
 }
 
 // 在 heartbeatStateMu 下读取当前生效心跳配置快照。
@@ -902,45 +980,42 @@ func (idx *heartbeatIndex) gatherDueEntriesReadOnly(shard *heartbeatShard, cutof
 	return out
 }
 
-// putEntryIfOwned 在 ServerMutex + heartbeatIndexMu 读锁下校验 owner/token 后重新插入索引条目。
+// putEntryIfOwned 在 ServerMutex 读锁下校验 owner/token 后按原子发布快照重新插入索引条目。
 func (s *Server) putEntryIfOwned(entry *heartbeatEntry, expected *Client, checkAuthEpoch bool, _ heartbeatNowInfo, countRearm bool) bool {
 	if s == nil || entry == nil || expected == nil {
 		return false
 	}
 	lock := s.serverLock()
 	lock.RLock()
-	s.heartbeatIndexMu.RLock()
-	idx := s.heartbeatIdx
+	st := s.heartbeatPublished.Load()
+	var idx *heartbeatIndex
+	if st != nil {
+		idx = st.idx
+	}
 	if idx == nil {
-		s.heartbeatIndexMu.RUnlock()
 		lock.RUnlock()
 		return false
 	}
 	cur, ok := s.clients.Get(entry.id)
 	if !ok || cur == nil || cur != expected {
-		s.heartbeatIndexMu.RUnlock()
 		lock.RUnlock()
 		return false
 	}
 	token := cur.connState.RegistrationToken()
 	if token == 0 || token != entry.token {
-		s.heartbeatIndexMu.RUnlock()
 		lock.RUnlock()
 		return false
 	}
 	if checkAuthEpoch && cur.connState.AuthEpoch() != entry.authEpoch {
-		s.heartbeatIndexMu.RUnlock()
 		lock.RUnlock()
 		return false
 	}
 	if idx.epoch != s.heartbeatEpoch.Load() {
-		s.heartbeatIndexMu.RUnlock()
 		lock.RUnlock()
 		return false
 	}
 	shard := idx.shardFor(entry.id)
 	if shard == nil {
-		s.heartbeatIndexMu.RUnlock()
 		lock.RUnlock()
 		return false
 	}
@@ -948,7 +1023,6 @@ func (s *Server) putEntryIfOwned(entry *heartbeatEntry, expected *Client, checkA
 	if existing, exists := shard.entries[entry.id]; exists {
 		// 已有更新条目时丢弃迟到重排。
 		shard.mu.Unlock()
-		s.heartbeatIndexMu.RUnlock()
 		lock.RUnlock()
 		_ = existing
 		return false
@@ -963,7 +1037,6 @@ func (s *Server) putEntryIfOwned(entry *heartbeatEntry, expected *Client, checkA
 	}
 	idx.putIndexedEntryLocked(shard, copyEntry)
 	shard.mu.Unlock()
-	s.heartbeatIndexMu.RUnlock()
 	lock.RUnlock()
 	if countRearm {
 		s.heartbeatIndexRearms.Add(1)
@@ -985,6 +1058,60 @@ type shadowObsWindowState struct {
 type heartbeatRearmRequest struct {
 	client *Client
 	epoch  uint64
+}
+
+// heartbeatBuildJournal 记录索引构建期间发生的 SetAuth 重排请求，用于 swap 时重放。
+type heartbeatBuildJournal struct {
+	rearms map[int64]heartbeatRearmRequest
+}
+
+// heartbeatBuildSwapHook 是测试注入的 swap 前屏障（生产为 nil）。
+var heartbeatBuildSwapHook atomic.Pointer[func()]
+
+// heartbeatCompatPublishHook 是测试注入的兼容集合快照发布前屏障（生产为 nil）。
+var heartbeatCompatPublishHook atomic.Pointer[func()]
+
+// runHeartbeatCompatPublishHook 在兼容集合快照发布前调用测试屏障。
+func runHeartbeatCompatPublishHook() {
+	if hook := heartbeatCompatPublishHook.Load(); hook != nil {
+		(*hook)()
+	}
+}
+
+// beginHeartbeatBuildTracking 在构建前开启重排日志记录。
+func (s *Server) beginHeartbeatBuildTracking() {
+	s.heartbeatIndexMu.Lock()
+	s.heartbeatBuildJournal = &heartbeatBuildJournal{rearms: make(map[int64]heartbeatRearmRequest)}
+	s.heartbeatIndexMu.Unlock()
+}
+
+// abortHeartbeatBuildTracking 在构建失败时丢弃重排日志。
+func (s *Server) abortHeartbeatBuildTracking() {
+	s.heartbeatIndexMu.Lock()
+	s.heartbeatBuildJournal = nil
+	s.heartbeatIndexMu.Unlock()
+}
+
+// swapBuiltHeartbeatIndex 在 heartbeatIndexMu 写锁内重放构建期间的 SetAuth 重排请求，
+// 随后在 heartbeatCompatMu 下原子发布新索引与兼容集合的同一代快照。
+func (s *Server) swapBuiltHeartbeatIndex(idx *heartbeatIndex, compat map[int64]heartbeatCompatEntry) {
+	if hook := heartbeatBuildSwapHook.Load(); hook != nil {
+		(*hook)()
+	}
+	s.heartbeatIndexMu.Lock()
+	journal := s.heartbeatBuildJournal
+	s.heartbeatBuildJournal = nil
+	if journal != nil {
+		for _, req := range journal.rearms {
+			s.rearmClientAfterAuthChangeForIndex(idx, req.client, req.epoch, false)
+		}
+	}
+	s.heartbeatCompatMu.Lock()
+	s.heartbeatIdx = idx
+	s.heartbeatCompat = compat
+	s.storeHeartbeatPublishedLocked(idx, compat)
+	s.heartbeatCompatMu.Unlock()
+	s.heartbeatIndexMu.Unlock()
 }
 
 // rearmClientAfterAuthChange 在 SetAuth 释放 Client 锁后立即按共享谓词重排索引候选；
@@ -1058,12 +1185,42 @@ func (s *Server) drainPendingAuthRearms() {
 	s.heartbeatIndexMu.Unlock()
 }
 
-// 在 heartbeatIndexMu 写锁下按认证代次/owner/token 重新计算并插入客户端索引条目。
-func (s *Server) rearmClientAfterAuthChangeLocked(c *Client, epoch uint64) {
+// 在 heartbeatIndexMu 写锁下记录构建期间的 SetAuth 重排请求。
+func (s *Server) recordHeartbeatBuildRearmLocked(c *Client, epoch uint64) {
 	if c == nil {
 		return
 	}
-	idx := s.heartbeatIdx
+	journal := s.heartbeatBuildJournal
+	if journal == nil {
+		return
+	}
+	if existing, ok := journal.rearms[c.ID]; !ok || epoch > existing.epoch {
+		journal.rearms[c.ID] = heartbeatRearmRequest{client: c, epoch: epoch}
+	}
+}
+
+// 在 heartbeatIndexMu 写锁下按认证代次/owner/token 重新计算并插入客户端索引条目。
+func (s *Server) rearmClientAfterAuthChangeLocked(c *Client, epoch uint64) {
+	s.recordHeartbeatBuildRearmLocked(c, epoch)
+	s.rearmClientAfterAuthChangeLockedCount(c, epoch, true)
+}
+
+// rearmClientAfterAuthChangeLockedCount 在 heartbeatIndexMu 写锁下按当前发布快照执行重排；
+// countRearm 控制是否累计重排计数。
+func (s *Server) rearmClientAfterAuthChangeLockedCount(c *Client, epoch uint64, countRearm bool) {
+	st := s.heartbeatPublished.Load()
+	var idx *heartbeatIndex
+	if st != nil {
+		idx = st.idx
+	}
+	s.rearmClientAfterAuthChangeForIndex(idx, c, epoch, countRearm)
+}
+
+// rearmClientAfterAuthChangeForIndex 针对指定索引实例执行重排（swap 重放尚未发布的新索引时使用）。
+func (s *Server) rearmClientAfterAuthChangeForIndex(idx *heartbeatIndex, c *Client, epoch uint64, countRearm bool) {
+	if c == nil {
+		return
+	}
 	if idx == nil || s.clients == nil {
 		return
 	}
@@ -1109,7 +1266,9 @@ func (s *Server) rearmClientAfterAuthChangeLocked(c *Client, epoch uint64) {
 	}
 	idx.putIndexedEntryLocked(shard, entry)
 	shard.mu.Unlock()
-	s.heartbeatIndexRearms.Add(1)
+	if countRearm {
+		s.heartbeatIndexRearms.Add(1)
+	}
 }
 
 // legacyScanResult 是全量心跳扫描得到的关闭/清理目标集合。
@@ -1202,14 +1361,17 @@ func (s *Server) applyLegacyScanResult(res *legacyScanResult) {
 	s.applyLegacyCleanupTargets(res.cleanupTargets)
 }
 
-// dropHeartbeatIndex 丢弃索引与兼容集合（legacy 模式/配置关闭）。
+// dropHeartbeatIndex 丢弃索引与兼容集合（legacy 模式/配置关闭），并发布新的空洞快照。
 func (s *Server) dropHeartbeatIndex() {
 	if s == nil {
 		return
 	}
 	s.heartbeatIndexMu.Lock()
+	s.heartbeatCompatMu.Lock()
 	s.heartbeatIdx = nil
 	s.heartbeatCompat = nil
+	s.storeHeartbeatPublishedLocked(nil, nil)
+	s.heartbeatCompatMu.Unlock()
 	s.heartbeatIndexMu.Unlock()
 	s.heartbeatEpoch.Add(1)
 }
@@ -1219,28 +1381,39 @@ func (s *Server) ensureHeartbeatIndex(cfg heartbeatRuntimeConfig, nowInfo heartb
 	lock := s.serverLock()
 	lock.Lock()
 	defer lock.Unlock()
-	s.heartbeatIndexMu.Lock()
-	defer s.heartbeatIndexMu.Unlock()
-	if s.heartbeatIdx != nil && s.heartbeatIdx.cfg.fp == cfg.fp && s.heartbeatIdx.shardCount == cfg.fp.EffectiveShards {
+	st := s.heartbeatPublished.Load()
+	match := st != nil && st.idx != nil && st.idx.cfg.fp == cfg.fp && st.idx.shardCount == cfg.fp.EffectiveShards
+	if match {
 		return nil
 	}
-	return s.rebuildHeartbeatIndexLocked(cfg, nowInfo, countRebuild)
+	s.beginHeartbeatBuildTracking()
+	idx, compat, err := s.buildHeartbeatIndex(cfg, nowInfo, countRebuild)
+	if err != nil {
+		s.abortHeartbeatBuildTracking()
+		return err
+	}
+	s.swapBuiltHeartbeatIndex(idx, compat)
+	return nil
 }
 
-// 获取注册表写锁并重建心跳索引。
+// 获取注册表写锁并重建心跳索引；客户端遍历与构建在全局索引写锁外完成，仅替换阶段持写锁。
 func (s *Server) rebuildHeartbeatIndex(cfg heartbeatRuntimeConfig, nowInfo heartbeatNowInfo, countRebuild bool) error {
 	lock := s.serverLock()
 	lock.Lock()
 	defer lock.Unlock()
-	s.heartbeatIndexMu.Lock()
-	defer s.heartbeatIndexMu.Unlock()
-	return s.rebuildHeartbeatIndexLocked(cfg, nowInfo, countRebuild)
+	s.beginHeartbeatBuildTracking()
+	idx, compat, err := s.buildHeartbeatIndex(cfg, nowInfo, countRebuild)
+	if err != nil {
+		s.abortHeartbeatBuildTracking()
+		return err
+	}
+	s.swapBuiltHeartbeatIndex(idx, compat)
+	return nil
 }
 
-// heartbeatHealthCheck 在 ServerMutex + heartbeatIndexMu 读锁下校验索引/兼容集合与注册表一致性。
-// 结构检查保持 O(shards)，并抽样校验 token 身份；索引/兼容集合在 heartbeatIndexMu
-// 保护下完成快照后即释放该全局锁，对 live Map 的 identity 校验在 ServerMutex 读锁内完成，
-// 保持与删除/注册事务的原子语义一致。
+// heartbeatHealthCheck 在 ServerMutex 读锁下基于同一原子发布快照校验索引/兼容集合与注册表一致性。
+// 结构检查保持 O(shards)，并抽样校验 token 身份；索引/兼容集合来自同一 generation/epoch
+// 快照，对 live Map 的 identity 校验在 ServerMutex 读锁内完成。
 func (s *Server) heartbeatHealthCheck() bool {
 	if s == nil {
 		return true
@@ -1249,9 +1422,14 @@ func (s *Server) heartbeatHealthCheck() bool {
 	lock.RLock()
 	defer lock.RUnlock()
 	s.heartbeatIndexMu.RLock()
-	idx := s.heartbeatIdx
+	st := s.heartbeatPublished.Load()
+	var idx *heartbeatIndex
+	var compatMap map[int64]heartbeatCompatEntry
+	if st != nil {
+		idx, compatMap = st.idx, st.compat
+	}
 	if idx == nil {
-		compatLen := len(s.heartbeatCompat)
+		compatLen := len(compatMap)
 		s.heartbeatIndexMu.RUnlock()
 		return s.clients == nil || s.clients.Len() == compatLen
 	}
@@ -1292,9 +1470,9 @@ func (s *Server) heartbeatHealthCheck() bool {
 	idxTracked := idx.tracked.Load()
 	idxBuckets := idx.buckets.Load()
 	var compat []compatSample
-	if n := len(s.heartbeatCompat); n > 0 {
+	if n := len(compatMap); n > 0 {
 		compat = make([]compatSample, 0, n)
-		for id, ce := range s.heartbeatCompat {
+		for id, ce := range compatMap {
 			compat = append(compat, compatSample{id: id, client: ce.client})
 		}
 	}
@@ -1417,8 +1595,10 @@ func (s *Server) heartbeatShadowQualifiedSnapshot() bool {
 
 // 返回扫描计时用当前时间（测试可注入计时函数）。
 func (s *Server) heartbeatScanNowReal() time.Time {
-	if s != nil && s.heartbeatScanTimingFn != nil {
-		return s.heartbeatScanTimingFn()
+	if s != nil {
+		if fn := s.serverHooks.heartbeatScanTimingFn; fn != nil {
+			return fn()
+		}
 	}
 	return time.Now()
 }
@@ -1449,7 +1629,7 @@ func (s *Server) logHeartbeatFallback(reason string) {
 	if s == nil {
 		return
 	}
-	if !rateLimitAllowWindow(&s.heartbeatFallbackLogNano, s.logNow, time.Second) {
+	if !rateLimitAllowWindow(&s.heartbeatFallbackLogNano, s.logTimeFn(), time.Second) {
 		return
 	}
 	safeLogError(s.loggerOrDefault(), "[Heartbeat] index fallback", "reason", reason)
@@ -1724,19 +1904,23 @@ type compatSnapshot struct {
 	entry  heartbeatCompatEntry
 }
 
-// 在 heartbeatIndexMu 读锁下抓取当前索引指针与兼容集合快照。
+// 从当前原子发布快照抓取同一代索引指针与兼容集合快照。
 func (s *Server) heartbeatIndexSnapshot() (*heartbeatIndex, []compatSnapshot) {
-	s.heartbeatIndexMu.RLock()
-	defer s.heartbeatIndexMu.RUnlock()
-	idx := s.heartbeatIdx
+	if s == nil {
+		return nil, nil
+	}
+	st := s.heartbeatPublished.Load()
+	if st == nil {
+		return nil, nil
+	}
 	var compat []compatSnapshot
-	if len(s.heartbeatCompat) > 0 {
-		compat = make([]compatSnapshot, 0, len(s.heartbeatCompat))
-		for id, ce := range s.heartbeatCompat {
+	if len(st.compat) > 0 {
+		compat = make([]compatSnapshot, 0, len(st.compat))
+		for id, ce := range st.compat {
 			compat = append(compat, compatSnapshot{id: id, client: ce.client, entry: ce})
 		}
 	}
-	return idx, compat
+	return st.idx, compat
 }
 
 // 扫描未入索引的兼容集合客户端并生成关闭/清理目标。
@@ -1969,7 +2153,7 @@ func (s *Server) runIndexModeScan(hbCfg heartbeatRuntimeConfig, nowInfo heartbea
 		width = int64(minHeartbeatBucketWidth)
 	}
 	cutoff := floorDiv(nowInfo.rel, width)
-	epochStart := s.registryEpoch.Load()
+	epochStart := s.registryEpochValue()
 	var closeTargets []heartbeatTarget
 	var cleanupTargets []heartbeatTarget
 	healthAnomaly := false
@@ -1994,7 +2178,7 @@ func (s *Server) runIndexModeScan(hbCfg heartbeatRuntimeConfig, nowInfo heartbea
 			token := cur.connState.RegistrationToken()
 			if token == 0 || token != entry.token {
 				s.heartbeatIndexStale.Add(1)
-				if s.registryEpoch.Load() == epochStart {
+				if s.registryEpochValue() == epochStart {
 					healthAnomaly = true
 				}
 				continue

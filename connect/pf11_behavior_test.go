@@ -339,10 +339,7 @@ func TestPF11BehaviorSharedClientReentrantStopBothServers(t *testing.T) {
 	if pf11BehaviorQuery(s1, gid) || pf11BehaviorQuery(s2, gid) {
 		t.Fatal("stale closing gid matched after client close")
 	}
-	s2.closingGIDMu.Lock()
-	_, stale := s2.closingGIDByClient[c]
-	s2.closingGIDMu.Unlock()
-	if stale {
+	if _, stale := shardingTestByClientGID(s2, c); stale {
 		t.Fatal("stale closing candidate not cleaned from second server index")
 	}
 	if c.ownerServer.Load() != s1 {
@@ -436,10 +433,7 @@ func TestPF11BehaviorGIDReuseStaleCandidateCleanupConcurrent(t *testing.T) {
 	}
 	wg.Wait()
 
-	s2.closingGIDMu.Lock()
-	_, stale := s2.closingGIDByClient[c]
-	s2.closingGIDMu.Unlock()
-	if stale {
+	if _, stale := shardingTestByClientGID(s2, c); stale {
 		t.Fatal("stale candidate c not cleaned from s2 while gid reused by d")
 	}
 	if !pf11BehaviorQuery(s2, gid) {

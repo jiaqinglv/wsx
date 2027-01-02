@@ -418,7 +418,7 @@ func TestSecurityScaleRamp(t *testing.T) {
 			ctr.authOK.Add(1)
 			return nil
 		}
-		s.OnBinaryMessage = func(messageType uint32, client *ws.Client, message *[]byte) error {
+		s.SetOnBinaryMessage(func(messageType uint32, client *ws.Client, message *[]byte) error {
 			if client == nil || message == nil || ws.ClientMessageType(messageType) != scaleRampEchoType {
 				return nil
 			}
@@ -427,7 +427,7 @@ func TestSecurityScaleRamp(t *testing.T) {
 				ctr.clientErr.Add(1)
 			}
 			return nil
-		}
+		})
 	}, nil)
 	if err != nil {
 		t.Fatalf("create security-scale server: %v", err)

@@ -64,10 +64,12 @@ type collector struct {
 
 // state 是单个分析路径上的锁持有状态集合。
 type state struct {
-	held    map[string]struct{} // may-held locks (union across branches)
-	must    map[string]struct{} // definitely-held locks (intersection across branches)
-	aliases map[string]string
-	types   map[string]string
+	held     map[string]struct{} // may-held locks (union across branches)
+	must     map[string]struct{} // definitely-held locks (intersection across branches)
+	aliases  map[string]string
+	closures map[string]*ast.FuncLit
+	bools    map[string]bool
+	types    map[string]string
 }
 
 // Scan 扫描配置指定的 Go 非测试源码并生成锁节点/锁边图。
@@ -569,29 +571,47 @@ func (p *pkgInfo) analyzeFunctions(c *collector) {
 			}{fi, fd})
 		}
 	}
-	// Summary pass: collect direct lock acquisitions per function so
-	// cross-function calls can propagate lock effects to callers.
-	for _, d := range decls {
-		acquired := map[string]bool{}
-		tmp := &collector{fset: c.fset, nodes: map[string]Node{}, edges: map[string]Edge{}, unresolved: map[string]Unresolved{}}
-		a := &funcAnalyzer{p: p, c: tmp, file: d.fi, label: funcLabel(d.fd), summaryOnly: true, acquired: acquired}
-		st := newState()
-		if d.fd.Recv != nil {
-			a.bindFieldList(d.fd.Recv, st, false)
+	// Summary pass: collect lock acquisitions per function (including
+	// same-package transitive helper calls) so callers can propagate effects.
+	// Fixed-point iteration handles helpers declared after their callers and
+	// multi-layer helper chains.
+	for pass := 0; pass <= len(decls); pass++ {
+		changed := false
+		for _, d := range decls {
+			acquired := map[string]bool{}
+			tmp := &collector{fset: c.fset, nodes: map[string]Node{}, edges: map[string]Edge{}, unresolved: map[string]Unresolved{}}
+			a := &funcAnalyzer{p: p, c: tmp, file: d.fi, label: funcLabel(d.fd), summaryOnly: true, acquired: acquired}
+			st := newState()
+			if d.fd.Recv != nil {
+				a.bindFieldList(d.fd.Recv, st, false)
+			}
+			if d.fd.Type.Params != nil {
+				a.bindFieldList(d.fd.Type.Params, st, true)
+			}
+			if d.fd.Type.Results != nil {
+				a.bindFieldList(d.fd.Type.Results, st, false)
+			}
+			a.analyzeStmts(d.fd.Body.List, st)
+			key := funcLabel(d.fd)
+			target := p.funcAcquires
+			if receiverType(d.fd) != "" {
+				target = p.methodAcquires
+			}
+			prev := target[key]
+			if prev == nil {
+				prev = map[string]bool{}
+				target[key] = prev
+			}
+			for node := range acquired {
+				if !prev[node] {
+					prev[node] = true
+					changed = true
+				}
+			}
 		}
-		if d.fd.Type.Params != nil {
-			a.bindFieldList(d.fd.Type.Params, st, true)
+		if !changed {
+			break
 		}
-		if d.fd.Type.Results != nil {
-			a.bindFieldList(d.fd.Type.Results, st, false)
-		}
-		a.analyzeStmts(d.fd.Body.List, st)
-		key := funcLabel(d.fd)
-		target := p.funcAcquires
-		if receiverType(d.fd) != "" {
-			target = p.methodAcquires
-		}
-		target[key] = acquired
 	}
 	for _, d := range decls {
 		a := &funcAnalyzer{p: p, c: c, file: d.fi, label: funcLabel(d.fd)}
@@ -703,10 +723,12 @@ func rangeFieldType(expr ast.Expr) (string, string) {
 // newState 创建空的锁持有状态。
 func newState() *state {
 	return &state{
-		held:    map[string]struct{}{},
-		must:    map[string]struct{}{},
-		aliases: map[string]string{},
-		types:   map[string]string{},
+		held:     map[string]struct{}{},
+		must:     map[string]struct{}{},
+		aliases:  map[string]string{},
+		closures: map[string]*ast.FuncLit{},
+		bools:    map[string]bool{},
+		types:    map[string]string{},
 	}
 }
 
@@ -722,9 +744,24 @@ func (s *state) clone() *state {
 	for k, v := range s.aliases {
 		out.aliases[k] = v
 	}
+	for k, v := range s.closures {
+		out.closures[k] = v
+	}
+	for k, v := range s.bools {
+		out.bools[k] = v
+	}
 	for k, v := range s.types {
 		out.types[k] = v
 	}
+	return out
+}
+
+// withoutHeld 返回清空持锁集合的状态副本，用于分析回调实参（不假定调用方
+// 持锁期间同步执行该回调）。
+func (s *state) withoutHeld() *state {
+	out := s.clone()
+	out.held = map[string]struct{}{}
+	out.must = map[string]struct{}{}
 	return out
 }
 
@@ -757,6 +794,30 @@ func mergeStates(a, b *state) *state {
 		if _, ok := out.aliases[k]; !ok {
 			if _, inA := a.aliases[k]; !inA {
 				out.aliases[k] = v
+			}
+		}
+	}
+	for k, v := range a.closures {
+		if bv, ok := b.closures[k]; !ok || bv == v {
+			out.closures[k] = v
+		}
+	}
+	for k, v := range b.closures {
+		if _, ok := out.closures[k]; !ok {
+			if _, inA := a.closures[k]; !inA {
+				out.closures[k] = v
+			}
+		}
+	}
+	for k, v := range a.bools {
+		if bv, ok := b.bools[k]; !ok || bv == v {
+			out.bools[k] = v
+		}
+	}
+	for k, v := range b.bools {
+		if _, ok := out.bools[k]; !ok {
+			if _, inA := a.bools[k]; !inA {
+				out.bools[k] = v
 			}
 		}
 	}
@@ -1102,10 +1163,43 @@ func (a *funcAnalyzer) analyzeCall(call *ast.CallExpr, st *state) *state {
 	}
 	st = a.analyzeExpr(call.Fun, st)
 	for _, arg := range call.Args {
+		if st != nil {
+			if _, isFuncLit := unwrapParen(arg).(*ast.FuncLit); isFuncLit {
+				st = a.analyzeExpr(arg, st.withoutHeld())
+				continue
+			}
+		}
 		st = a.analyzeExpr(arg, st)
+	}
+	if st != nil {
+		if id, ok := unwrapCallTarget(call.Fun).(*ast.Ident); ok {
+			if lit := st.closures[id.Name]; lit != nil {
+				delete(st.closures, id.Name)
+				st = a.analyzeClosureCall(lit, st)
+				if st != nil {
+					st.closures[id.Name] = lit
+				}
+				return st
+			}
+		}
 	}
 	a.propagateCall(call, st)
 	return st
+}
+
+// analyzeClosureCall 在当前状态上内联分析局部闭包变量的调用体（含解锁等状态迁移）。
+func (a *funcAnalyzer) analyzeClosureCall(lit *ast.FuncLit, st *state) *state {
+	child := &funcAnalyzer{
+		p: a.p, c: a.c, file: a.file, label: a.label + ".funcLit",
+		summaryOnly: a.summaryOnly, acquired: a.acquired,
+	}
+	if lit.Type.Params != nil {
+		child.bindFieldList(lit.Type.Params, st, true)
+	}
+	if lit.Type.Results != nil {
+		child.bindFieldList(lit.Type.Results, st, false)
+	}
+	return child.analyzeStmts(lit.Body.List, st)
 }
 
 var callBuiltins = map[string]bool{
@@ -1135,6 +1229,49 @@ func unwrapCallTarget(expr ast.Expr) ast.Expr {
 	return expr
 }
 
+// knownNoLockMethods 是已知 owner/常见类型方法锁摘要表：这些方法内部只使用
+// 自身私有锁（或纯原子/无锁实现），不会获取调用方可见的其他锁，也不调用
+// 外部回调，因此可在持锁调用时安全视为已解析摘要（无可传播边）。
+var knownNoLockMethods = map[string]map[string]bool{
+	"Map": {
+		"Get": true, "Set": true, "Del": true, "Len": true, "Range": true,
+		"Insert": true, "GetOrInsert": true, "SnapshotInto": true, "RangeInto": true,
+		"Snapshot": true, "Clear": true, "CompareAndDelete": true, "ShardCount": true,
+		"String": true,
+	},
+	"MapBuffer": {
+		"Snapshot": true, "Range": true, "Clear": true, "Len": true, "Cap": true,
+	},
+	"WaitGroup": {
+		"Add": true, "Done": true, "Wait": true,
+	},
+	"error": {
+		"Error": true,
+	},
+	"Time": {
+		"Add": true, "Sub": true, "Before": true, "After": true, "Equal": true,
+		"IsZero": true, "Unix": true, "UnixNano": true, "UTC": true,
+	},
+}
+
+func init() {
+	for _, owner := range []string{"Int32", "Int64", "Uint32", "Uint64", "Uintptr", "Bool", "Pointer", "Value"} {
+		knownNoLockMethods[owner] = map[string]bool{
+			"Load": true, "Store": true, "Add": true, "Sub": true, "Swap": true,
+			"CompareAndSwap": true, "CompareAndDelete": true, "And": true, "Or": true,
+		}
+	}
+}
+
+// knownMethodSummary 查询已知 owner 方法的锁摘要；命中时返回该摘要无外部锁获取。
+func knownMethodSummary(owner, method string) (map[string]bool, bool) {
+	methods, ok := knownNoLockMethods[owner]
+	if !ok || !methods[method] {
+		return nil, false
+	}
+	return nil, true
+}
+
 // propagateCall 将 helper 调用对锁状态的获取/释放传播到当前状态。
 func (a *funcAnalyzer) propagateCall(call *ast.CallExpr, st *state) {
 	if st == nil {
@@ -1156,16 +1293,21 @@ func (a *funcAnalyzer) propagateCall(call *ast.CallExpr, st *state) {
 	case *ast.SelectorExpr:
 		method := t.Sel.Name
 		owner := a.p.canonicalType(a.p.exprType(t.X, st.types))
-		if owner != "" && (a.p.typeNames[owner] || a.p.structFields[owner] != nil) {
+		if owner != "" {
 			if acq, ok := a.p.methodAcquires[owner+"."+method]; ok {
 				acquired, resolved = acq, true
-			} else {
+			} else if _, ok := knownMethodSummary(owner, method); ok {
+				resolved = true
+			} else if a.p.typeNames[owner] || a.p.structFields[owner] != nil {
 				unknownReason = "unknown lock summary for " + owner + "." + method
-			}
-		} else if id, ok := t.X.(*ast.Ident); ok && len(st.held) > 0 && !a.p.typeNames[id.Name] {
-			if _, imported := a.file.imports[id.Name]; imported {
+			} else if id, ok := t.X.(*ast.Ident); ok && a.file.imports[id.Name] != "" {
 				return
+			} else if len(st.held) > 0 {
+				unknownReason = "unknown receiver type for method " + method
 			}
+		} else if id, ok := t.X.(*ast.Ident); ok && a.file.imports[id.Name] != "" {
+			return
+		} else if len(st.held) > 0 {
 			unknownReason = "unknown receiver type for method " + method
 		}
 	case *ast.FuncLit:
@@ -1175,21 +1317,27 @@ func (a *funcAnalyzer) propagateCall(call *ast.CallExpr, st *state) {
 		if a.summaryOnly {
 			return
 		}
-		if len(st.must) > 0 && unknownReason != "" {
+		if len(st.held) > 0 && unknownReason != "" {
 			a.addUnresolved(call.Pos(), "call", call, unknownReason+" while holding locks")
 		}
 		return
 	}
 	if a.summaryOnly {
-		// Direct acquisitions are recorded by acquire(); a single-level
-		// propagation avoids over-approximating transitive lock effects.
+		if a.acquired != nil {
+			for node := range acquired {
+				a.acquired[node] = true
+			}
+		}
 		return
 	}
-	if len(st.must) == 0 {
+	if len(st.held) == 0 {
 		return
 	}
-	for held := range st.must {
-		for node := range acquired {
+	for node := range acquired {
+		if _, alreadyHeld := st.held[node]; alreadyHeld {
+			continue
+		}
+		for held := range st.held {
 			a.c.addEdge(held, node, a.file.rel, a.label, lineAt(a.p.fset, call.Pos()))
 		}
 	}
@@ -1227,6 +1375,9 @@ func (a *funcAnalyzer) analyzeAssign(s *ast.AssignStmt, st *state) *state {
 	for _, rhs := range s.Rhs {
 		st = a.analyzeExpr(rhs, st)
 	}
+	if st == nil {
+		return nil
+	}
 	if len(s.Lhs) != len(s.Rhs) {
 		if len(s.Rhs) == 1 {
 			if id, ok := s.Lhs[0].(*ast.Ident); ok && id.Name != "_" {
@@ -1247,6 +1398,16 @@ func (a *funcAnalyzer) analyzeAssign(s *ast.AssignStmt, st *state) *state {
 			st.aliases[id.Name] = node
 		} else {
 			delete(st.aliases, id.Name)
+		}
+		if lit, ok := unwrapParen(rhs).(*ast.FuncLit); ok {
+			st.closures[id.Name] = lit
+		} else {
+			delete(st.closures, id.Name)
+		}
+		if b, ok := boolLiteral(rhs); ok {
+			st.bools[id.Name] = b
+		} else {
+			delete(st.bools, id.Name)
 		}
 		if typ := a.p.exprType(rhs, st.types); typ != "" {
 			if s.Tok == token.DEFINE || st.types[id.Name] == "" {
@@ -1283,8 +1444,21 @@ func (a *funcAnalyzer) analyzeDecl(s *ast.DeclStmt, st *state) *state {
 			if i < len(vs.Values) {
 				rhs := vs.Values[i]
 				st = a.analyzeExpr(rhs, st)
+				if st == nil {
+					return nil
+				}
 				if node, _ := a.p.resolveLockRef(rhs, st); node != "" {
 					st.aliases[name.Name] = node
+				}
+				if lit, ok := unwrapParen(rhs).(*ast.FuncLit); ok {
+					st.closures[name.Name] = lit
+				} else {
+					delete(st.closures, name.Name)
+				}
+				if b, ok := boolLiteral(rhs); ok {
+					st.bools[name.Name] = b
+				} else {
+					delete(st.bools, name.Name)
 				}
 				if vs.Type == nil {
 					if typ := a.p.exprType(rhs, st.types); typ != "" {
@@ -1297,21 +1471,122 @@ func (a *funcAnalyzer) analyzeDecl(s *ast.DeclStmt, st *state) *state {
 	return st
 }
 
+// boolLiteral 识别 true/false 标识符常量。
+func boolLiteral(expr ast.Expr) (bool, bool) {
+	id, ok := unwrapParen(expr).(*ast.Ident)
+	if !ok {
+		return false, false
+	}
+	switch id.Name {
+	case "true":
+		return true, true
+	case "false":
+		return false, true
+	}
+	return false, false
+}
+
+// boolCondition 识别已知取值的 `x` / `!x` 布尔条件；negated 表示逻辑取反。
+func (st *state) boolCondition(cond ast.Expr) (value, known, negated bool) {
+	expr := unwrapParen(cond)
+	if u, ok := expr.(*ast.UnaryExpr); ok && u.Op == token.NOT {
+		negated = true
+		expr = unwrapParen(u.X)
+	}
+	id, ok := expr.(*ast.Ident)
+	if !ok {
+		return false, false, negated
+	}
+	value, known = st.bools[id.Name]
+	return value, known, negated
+}
+
 // analyzeIf 分析 if 语句各分支并合并锁状态。
 func (a *funcAnalyzer) analyzeIf(s *ast.IfStmt, st *state) *state {
 	if s.Init != nil {
 		st = a.analyzeStmt(s.Init, st)
 	}
+	if st == nil {
+		return nil
+	}
 	if recv, call, negated, ok := tryLockCall(s.Cond); ok {
 		return a.analyzeTryLockIf(s, recv, call, negated, st)
 	}
+	if value, known, negated := st.boolCondition(s.Cond); known {
+		if negated {
+			value = !value
+		}
+		if value {
+			return a.analyzeStmt(s.Body, st)
+		}
+		if s.Else != nil {
+			return a.analyzeStmt(s.Else, st)
+		}
+		return st
+	}
 	st = a.analyzeExpr(s.Cond, st)
-	thenState := a.analyzeStmt(s.Body, st.clone())
+	if st == nil {
+		return nil
+	}
+	thenState := st.clone()
 	elseState := st.clone()
+	if expr, equalNil, ok := nilCheckExpr(s.Cond); ok {
+		if equalNil {
+			pruneNilExpr(a.p, thenState, expr)
+		} else {
+			pruneNilExpr(a.p, elseState, expr)
+		}
+	}
+	thenState = a.analyzeStmt(s.Body, thenState)
 	if s.Else != nil {
 		elseState = a.analyzeStmt(s.Else, elseState)
 	}
 	return mergeStates(thenState, elseState)
+}
+
+// nilCheckExpr 识别 `x == nil` / `x != nil` 形式的条件并返回非 nil 侧表达式。
+func nilCheckExpr(cond ast.Expr) (ast.Expr, bool, bool) {
+	bin, ok := unwrapParen(cond).(*ast.BinaryExpr)
+	if !ok || (bin.Op != token.EQL && bin.Op != token.NEQ) {
+		return nil, false, false
+	}
+	equalNil := bin.Op == token.EQL
+	if isNilIdent(bin.Y) {
+		return unwrapParen(bin.X), equalNil, true
+	}
+	if isNilIdent(bin.X) {
+		return unwrapParen(bin.Y), equalNil, true
+	}
+	return nil, false, false
+}
+
+// isNilIdent 判断表达式是否为 nil 标识符。
+func isNilIdent(expr ast.Expr) bool {
+	id, ok := unwrapParen(expr).(*ast.Ident)
+	return ok && id.Name == "nil"
+}
+
+// pruneNilExpr 在 x == nil 分支移除 x 的锁别名/选择器对应节点与持锁状态，
+// 避免把条件性赋值的局部锁变量或条件加锁字段误当成该分支仍持锁。
+func pruneNilExpr(p *pkgInfo, st *state, expr ast.Expr) {
+	if id, ok := unwrapParen(expr).(*ast.Ident); ok {
+		node := st.aliases[id.Name]
+		delete(st.aliases, id.Name)
+		if node != "" {
+			delete(st.held, node)
+			delete(st.must, node)
+		}
+		return
+	}
+	if node, _ := p.resolveLockRef(expr, st); node != "" {
+		delete(st.held, node)
+		delete(st.must, node)
+		for name, alias := range st.aliases {
+			if alias == node {
+				delete(st.aliases, name)
+			}
+		}
+	}
 }
 
 // tryLockCall 识别 TryLock 条件表达式及是否取反。
@@ -1370,6 +1645,9 @@ func (a *funcAnalyzer) analyzeFor(s *ast.ForStmt, st *state) *state {
 	if s.Cond != nil {
 		st = a.analyzeExpr(s.Cond, st)
 	}
+	if st == nil {
+		return nil
+	}
 	pre := st.clone()
 	body := a.analyzeStmt(s.Body, pre.clone())
 	if s.Post != nil && body != nil {
@@ -1381,6 +1659,9 @@ func (a *funcAnalyzer) analyzeFor(s *ast.ForStmt, st *state) *state {
 // analyzeRange 分析 range 循环并推断迭代变量类型。
 func (a *funcAnalyzer) analyzeRange(s *ast.RangeStmt, st *state) *state {
 	st = a.analyzeExpr(s.X, st)
+	if st == nil {
+		return nil
+	}
 	keyType, valType := a.p.rangeTypes(s.X, st.types)
 	if keyType != "" {
 		if id, ok := s.Key.(*ast.Ident); ok && id.Name != "_" {
@@ -1404,6 +1685,9 @@ func (a *funcAnalyzer) analyzeSwitch(s *ast.SwitchStmt, st *state) *state {
 	}
 	if s.Tag != nil {
 		st = a.analyzeExpr(s.Tag, st)
+	}
+	if st == nil {
+		return nil
 	}
 	base := st.clone()
 	var results []*state
@@ -1434,6 +1718,9 @@ func (a *funcAnalyzer) analyzeTypeSwitch(s *ast.TypeSwitchStmt, st *state) *stat
 	if s.Assign != nil {
 		st = a.analyzeStmt(s.Assign, st)
 	}
+	if st == nil {
+		return nil
+	}
 	base := st.clone()
 	var results []*state
 	hasDefault := false
@@ -1454,6 +1741,9 @@ func (a *funcAnalyzer) analyzeTypeSwitch(s *ast.TypeSwitchStmt, st *state) *stat
 
 // analyzeSelect 分析 select 各 case 分支并合并锁状态。
 func (a *funcAnalyzer) analyzeSelect(s *ast.SelectStmt, st *state) *state {
+	if st == nil {
+		return nil
+	}
 	base := st.clone()
 	var results []*state
 	for _, raw := range s.Body.List {

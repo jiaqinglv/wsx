@@ -135,7 +135,7 @@ func runWithDeps(ctx context.Context, args []string, deps basicDeps) int {
 		// 自定义认证：客户端需发送 AUTH 帧，token 为 demo-token
 		s.OnAuth = h.onAuth
 		// 所有二进制消息统一在这里处理，message 为原始 payload
-		s.OnBinaryMessage = h.onBinary
+		s.SetOnBinaryMessage(h.onBinary)
 		// 文本消息按 EventMessage JSON 解析，message 为 data 字段
 		s.OnTextMessage = h.onText
 		s.OnSystemMessage = h.onSystem

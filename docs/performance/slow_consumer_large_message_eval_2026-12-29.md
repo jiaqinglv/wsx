@@ -2,11 +2,11 @@
 
 > **2026-12-29 后续处置（当前状态）**：三个生产模板（`example/config.performance.json`、`config.security.json`、`config.security-scale.json`）已统一收紧为 `max_queued_bytes=2MiB`、`slow_consumer_max_drops=1`；按新 performance 模板复跑 1MiB/10%/pool4 实测 fast echo/广播 100%（8995/8995、9000/9000，fast p99 1.97s/1.92s）。另测 512KiB 预算可把 10%/pool4/128KiB fast p99 降至约 1.7s，但无法容纳 ~1MiB 单帧；4MiB 预算升至 8.7s。剩余边界：隔离瞬态 fast p99 仍为 1.8–4.7s，且单帧超过队列预算需同步提高 `max_queued_bytes`。详见 §9。
 >
-> 状态：**评估完成（16 组受控实验，串行、独立进程、1000 clients、N100 4 核 loopback）。** 结论：
-> 1. **默认 `example/config.performance.json`（`max_queued_bytes=128MiB`、`slow_consumer_max_drops=128`）下，5%/10% 大消息慢消费者隔离不成立**：慢 echo 128KiB/1MiB 在 50–100 个慢连接下会占满 base+overflow 全部 writer（pool4 共 8 个、pool16 共 20 个），快速 cohort echo 完整率降至 **26.95%–72.38%**，写完成/排队最大耗时接近 `write_timeout=10s`；属于**配置/资源饱和触发**，不是数据竞争或消息损坏。
+> 状态：**评估完成（16 组受控实验，串行、独立进程、1000 clients、N100 4 核 loopback；以下 §1–§8 为当时旧模板 `max_queued_bytes=128MiB`/`slow_consumer_max_drops=128` 实验的历史记录，当前生产模板已收紧，当前结论以顶部 2026-12-29 后续处置与 §9 为准）。** 评估时结论：
+> 1. **评估时默认（旧模板）`example/config.performance.json`（`max_queued_bytes=128MiB`、`slow_consumer_max_drops=128`）下，5%/10% 大消息慢消费者隔离不成立**：慢 echo 128KiB/1MiB 在 50–100 个慢连接下会占满 base+overflow 全部 writer（pool4 共 8 个、pool16 共 20 个），快速 cohort echo 完整率降至 **26.95%–72.38%**，写完成/排队最大耗时接近 `write_timeout=10s`；属于**配置/资源饱和触发**，不是数据竞争或消息损坏。
 > 2. **小队列压力配置（`max_queued_bytes=2MiB`、`slow_consumer_max_drops=1`）下，5%/10% × pool4/pool16 × 128KiB/1MiB 全部 8 组快速 cohort echo/广播完整率 100%**；慢连接在首次入队超预算时被异步隔离（有界 `WriteErrors`/`DrainTimeouts`/`ForceClosed`，全部只对应慢连接），清理零残留。但隔离瞬态期间 fast p99 仍达到 **1.8–4.7s**（完整性 100% ≠ 延迟达标）。
 > 3. 严格矩阵脚本门禁下 16/16 均为 FAIL（默认组因 fast echo 缺失/写超时，小队列组因有界强制关闭/写错误/callback 错误非零）；这是预期边界/压力结果，**不伪造 PASS**，也不得用默认严格门禁直接放行生产配置。
-> 4. `slo_decision_2026-12-29.md` 未修改；对该文“5–10% 大消息慢消费者隔离边界”的建议状态见文末 §8。
+> 4. 实验时 `slo_decision_2026-12-29.md` 未修改；后续该文已将该跟踪项更新为“已处置（2026-12-29；模板已收紧，边界仍披露）”，当前结论见 §9。
 
 ## 1. 目的与范围
 
@@ -152,7 +152,7 @@ python3 .github/scripts/run_slow_consumer_matrix.py \
 - 本轮仅 1000 clients、同机 N100 4 核 loopback、明文 ws、10–15s hold；未覆盖 10k/50k 规模、真实网络 RTT/TLS、独立 driver 主机、长稳 soak。历史 10k/5% 128KiB 完整率 38.89% 与本轮 1000/5%/pool4 41.84% 量级一致，但绝对规模外推仍需独立 driver 验证。
 - 仅测试 `stall` 模式与 `slow_echo_payload`（广播 payload 保持 64B）；未测试大广播 payload、`slow` 延迟模式大消息、混合大小/新慢连接持续加入（churn）、以及非均匀慢连接分布。
 - 未调整/测试 `writer_pool_overflow_workers` 1–32、更短 `write_timeout_seconds`、动态预算/分档策略；这些是可能的优化方向，需另立专项与门禁评审。
-- 未改变默认配置或 Go 代码；本轮小队列结论仅证明“有界隔离路径在 5–10% 大消息下可成立”，不代表默认 `example/config.performance.json` 已满足大消息慢消费者隔离，也不代表延迟 SLO 达标。
+- 实验轮未改变默认配置或 Go 代码；本轮小队列结论仅证明“有界隔离路径在 5–10% 大消息下可成立”，当时默认 `example/config.performance.json` 尚不满足大消息慢消费者隔离，也不代表延迟 SLO 达标。（**2026-12-29 后续**：生产模板已统一收紧为 2MiB/1 drop，当前结论以 §9 为准。）
 - 矩阵脚本/驱动广播窗口口径（§2.3）会掩盖整轮广播缺失；如需作为正式门禁，建议后续单独修复脚本/驱动口径（本轮按要求只报告不改脚本）。
 - `writer_pool_enabled` 默认仍为 `false`；上述建议需在生产模板启用前结合目标硬件/外部 sign-off 复核。
 

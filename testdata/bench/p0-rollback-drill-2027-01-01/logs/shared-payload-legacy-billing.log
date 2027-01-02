@@ -1,0 +1,15 @@
+$ ['go', 'test', '-count=1', '-v', '-run', '^(TestSharedFrameBudgetSingleChargeCountsFrameOnce|TestSharedFrameBudgetDefaultLogicalRegression|TestDefaultizationContractDefaultsOff)$', '.']
+status=passed rc=0 duration=0.589s
+--- stdout ---
+=== RUN   TestSharedFrameBudgetDefaultLogicalRegression
+--- PASS: TestSharedFrameBudgetDefaultLogicalRegression (0.00s)
+=== RUN   TestSharedFrameBudgetSingleChargeCountsFrameOnce
+--- PASS: TestSharedFrameBudgetSingleChargeCountsFrameOnce (0.00s)
+=== RUN   TestDefaultizationContractDefaultsOff
+2027/01/01 21:43:39 INFO connection closed name="" id=0
+--- PASS: TestDefaultizationContractDefaultsOff (0.00s)
+PASS
+ok  	github.com/jiaqinglv/wsx	0.007s
+
+--- stderr ---
+

@@ -1,0 +1,144 @@
+name: Performance Periodic (PRF-1)
+
+# PRF-1 周期/自托管性能门禁：10k/20k 默认路径（per-conn/legacy 心跳/同步广播/单分片）
+# 与 pool4 路径对照 + 慢消费者矩阵（0/1/5/10% x workers 1/4/8/16）。
+# 默认在 ubuntu-latest 运行，不会因未配置自托管 runner 永久排队；
+# 仅在仓库变量 PERF_RUNNER_ENABLED=true 或 workflow_dispatch self_hosted=true 时
+# 才切换到自托管 runner（labels 可用 vars.PERF_RUNNER_LABELS 配置，逗号分隔，
+# 默认 self-hosted,linux,x64）。
+on:
+  schedule:
+    - cron: '43 3 * * 0'
+  workflow_dispatch:
+    inputs:
+      self_hosted:
+        description: 'Use self-hosted runner (requires configured runner; default false uses ubuntu-latest)'
+        required: false
+        default: false
+        type: boolean
+      targets:
+        description: 'Comma-separated ramp targets for default/pool4 comparison'
+        required: false
+        default: '10000,20000'
+        type: string
+      run_slow_matrix:
+        description: 'Run slow consumer matrix (0/1/5/10% x workers 1/4/8/16)'
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: performance-periodic-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  select-runner:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      runner: ${{ steps.pick.outputs.runner }}
+      selection: ${{ steps.pick.outputs.selection }}
+    steps:
+      - name: Select perf runner safely
+        id: pick
+        env:
+          PERF_RUNNER_ENABLED: ${{ vars.PERF_RUNNER_ENABLED }}
+          PERF_RUNNER_LABELS: ${{ vars.PERF_RUNNER_LABELS }}
+          INPUT_SELF_HOSTED: ${{ inputs.self_hosted }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${PERF_RUNNER_ENABLED:-}" = "true" ] || [ "${INPUT_SELF_HOSTED:-}" = "true" ]; then
+            labels="${PERF_RUNNER_LABELS:-self-hosted,linux,x64}"
+            json=$(python3 -c 'import json,sys; print(json.dumps([x.strip() for x in sys.argv[1].split(",") if x.strip()]))' "$labels")
+            echo "runner=$json" >> "$GITHUB_OUTPUT"
+            echo "selection=self-hosted ($labels)" >> "$GITHUB_OUTPUT"
+            echo "Perf gate runner: self-hosted labels $json"
+            selection="self-hosted ($json)"
+          else
+            echo 'runner=["ubuntu-latest"]' >> "$GITHUB_OUTPUT"
+            echo 'selection=ubuntu-latest (self-hosted disabled)' >> "$GITHUB_OUTPUT"
+            echo "Perf gate runner: ubuntu-latest fallback."
+            echo "Self-hosted runner disabled (vars.PERF_RUNNER_ENABLED != true and inputs.self_hosted != true);"
+            echo "using ubuntu-latest so the job never queues indefinitely for a missing self-hosted runner."
+            echo "Set repository variable PERF_RUNNER_ENABLED=true (optionally PERF_RUNNER_LABELS=...) or dispatch with self_hosted=true to use self-hosted."
+            selection="ubuntu-latest (self-hosted disabled)"
+          fi
+          {
+            echo "### Performance periodic runner"
+            echo "- selection: ${selection}"
+          } >> "$GITHUB_STEP_SUMMARY" || true
+
+  perf-gate:
+    needs: select-runner
+    runs-on: ${{ fromJSON(needs.select-runner.outputs.runner) }}
+    timeout-minutes: 240
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Capture P0 baseline/environment manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/p0_matrix_check.py --self-test
+          python3 .github/scripts/p0_matrix_check.py
+          python3 .github/scripts/p0_network_fault_harness.py --self-test
+          python3 .github/scripts/p0_scheduler_stress.py --self-test
+          python3 .github/scripts/p0_scheduler_stress.py --dry-run --count 1
+          python3 .github/scripts/p0_threshold_packet_check.py --self-test
+          python3 .github/scripts/p0_threshold_packet_check.py
+          python3 .github/scripts/p0_baseline_archive.py --self-test
+          python3 .github/scripts/p0_baseline_runs.py --self-test
+          python3 .github/scripts/p0_baseline_runs.py --dry-run --rounds 1 --targets 10000
+          python3 .github/scripts/p0_hard_gate_archive.py --self-test
+          python3 .github/scripts/p0_hard_gate_archive.py --dry-run
+          python3 .github/scripts/p0_p4_candidate_manifest.py --self-test
+          python3 .github/scripts/p0_p4_readiness.py --self-test
+          python3 .github/scripts/p0_baseline_manifest.py --self-test
+          python3 .github/scripts/p0_baseline_manifest.py --output artifacts/performance/periodic/baseline_manifest.json
+
+      - name: Run periodic performance gate
+        shell: bash
+        env:
+          PERF_TARGETS: ${{ inputs.targets }}
+          PERF_RUN_SLOW_MATRIX: ${{ inputs.run_slow_matrix }}
+        run: |
+          set -euo pipefail
+          targets="${PERF_TARGETS:-}"
+          if [ -z "$targets" ]; then
+            targets="10000,20000"
+          fi
+          args=(
+            --output-dir artifacts/performance/periodic
+            --targets "$targets"
+            --driver-timeout 900
+            --server-ready-timeout 60
+            --server-stop-timeout 60
+            --slow-matrix-timeout 7200
+            --slow-matrix-stage 10000
+            --slow-matrix-ratios "0,1,5,10"
+            --slow-matrix-workers "1,4,8,16"
+          )
+          if [ "${PERF_RUN_SLOW_MATRIX:-}" = "false" ]; then
+            args+=(--skip-slow-matrix)
+          fi
+          python3 .github/scripts/run_perf_gate.py "${args[@]}"
+
+      - name: Upload performance artifacts (always, including failures)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: performance-periodic-${{ github.run_attempt }}
+          path: artifacts/performance/periodic
+          if-no-files-found: ignore
+          retention-days: 14

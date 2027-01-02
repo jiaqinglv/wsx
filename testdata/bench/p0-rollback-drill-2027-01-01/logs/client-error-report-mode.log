@@ -1,0 +1,18 @@
+$ ['go', 'test', '-count=1', '-v', '-run', '^(TestClientErrorReportAsyncServerQueueOrderAndDrain|TestClientErrorReportAsyncServerNilFallback|TestClientErrorReportWaitConfigErrorAliasContract|TestClientErrorReportModeConfig)$', '.', './internal/config']
+status=passed rc=0 duration=0.631s
+--- stdout ---
+=== RUN   TestClientErrorReportAsyncServerQueueOrderAndDrain
+--- PASS: TestClientErrorReportAsyncServerQueueOrderAndDrain (0.00s)
+=== RUN   TestClientErrorReportAsyncServerNilFallback
+--- PASS: TestClientErrorReportAsyncServerNilFallback (0.00s)
+=== RUN   TestClientErrorReportWaitConfigErrorAliasContract
+--- PASS: TestClientErrorReportWaitConfigErrorAliasContract (0.00s)
+PASS
+ok  	github.com/jiaqinglv/wsx	0.012s
+=== RUN   TestClientErrorReportModeConfig
+--- PASS: TestClientErrorReportModeConfig (0.00s)
+PASS
+ok  	github.com/jiaqinglv/wsx/internal/config	0.007s
+
+--- stderr ---
+

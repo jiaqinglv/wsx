@@ -1173,7 +1173,7 @@ func TestCov100ClientEdgeBranches(t *testing.T) {
 	_ = c7.handleMessageWithScope(websocket.BinaryMessage, covEventFrame(t, SYS_MESSAGE, "allowed", nil), cc3, nil)
 	srv.OnTextMessage = func(*Client, string, *[]byte) error { panic("text panic") }
 	_ = c7.handleMessageWithScope(websocket.TextMessage, covEventFrame(t, SYS_MESSAGE, "allowed", nil)[4:], cc3, nil)
-	srv.OnBinaryMessage = func(uint32, *Client, *[]byte) error { panic("bin panic") }
+	srv.SetOnBinaryMessage(func(uint32, *Client, *[]byte) error { panic("bin panic") })
 	_ = c7.handleMessageWithScope(websocket.BinaryMessage, covFrame(ClientMessageType(120), []byte("x")), cc3, nil)
 	c7.OnPing = func(*[]byte) error { panic("ping panic") }
 	_ = c7.handleMessageWithScope(websocket.BinaryMessage, covFrame(PING, nil), cc3, nil)
@@ -1194,7 +1194,7 @@ func TestCov100ClientEdgeBranches(t *testing.T) {
 	_ = c8.handleMessageWithScope(websocket.BinaryMessage, covEventFrame(t, SYS_MESSAGE, "allowed", nil), cc3, nil)
 	srv.OnTextMessage = func(*Client, string, *[]byte) error { return errors.New("text err") }
 	_ = c8.handleMessageWithScope(websocket.TextMessage, covEventFrame(t, SYS_MESSAGE, "allowed", nil)[4:], cc3, nil)
-	srv.OnBinaryMessage = func(uint32, *Client, *[]byte) error { return errors.New("bin err") }
+	srv.SetOnBinaryMessage(func(uint32, *Client, *[]byte) error { return errors.New("bin err") })
 	_ = c8.handleMessageWithScope(websocket.BinaryMessage, covFrame(ClientMessageType(121), []byte("x")), cc3, nil)
 	c8.OnPing = func(*[]byte) error { return errors.New("ping err") }
 	_ = c8.handleMessageWithScope(websocket.BinaryMessage, covFrame(PING, nil), cc3, nil)
@@ -1203,7 +1203,7 @@ func TestCov100ClientEdgeBranches(t *testing.T) {
 	c8.OnReConnect = func(*[]byte) error { return errors.New("reconnect err") }
 	_ = c8.handleMessageWithScope(websocket.BinaryMessage, covFrame(RES_CONNECT, nil), cc3, nil)
 	// unknown binary no handler branch with server nonnil no handler.
-	srv.OnBinaryMessage = nil
+	srv.SetOnBinaryMessage(nil)
 	_ = c8.handleMessageWithScope(websocket.BinaryMessage, covFrame(ClientMessageType(122), []byte("x")), cc3, nil)
 	// unknown websocket message default branch.
 	if !c8.handleMessageWithScope(websocket.TextMessage, []byte(`{"event_name":"allowed"}`), cc3, nil) {

@@ -1,6 +1,6 @@
 # 当前设计问题审查报告（第二轮）
 
-> **当前状态（2026-12-24，基线 `572fdbd`，B16–B23 已完成）**：本报告为 **2026-12-19 第二轮审查历史快照（审查时 HEAD `38ab78c`，历史基线）**，正文问题/建议/行号保持历史原样。截至 2026-12-24，后续 B1–B23 已收尾：重连显式 `Start`/状态机/回调隔离/终态通知/真实 Ping-Pong/`AuthProvider` 与 `NoAuth`、SpaceManager 单一数据源（V2-1）、字段/锁私有化与 live Map 收紧（V2-2/V2-3/V2-4）、协议 v2/Legacy 与 V2-5 默认 `auto`/V2-6 默认 `strict`/V2-7 默认 reject、TLS/可信代理/`RequireTLS`/热更新 opt-in、gin/Kratos 根包移除（V2-10）、旧 Pool API/`SetTask` 移除（V2-12）、状态 owner/拆锁、日志采样/限流/traceparent/Prometheus（含 Histogram）均已完成；`NOTICE` 定稿、lockgraph 76 节点 / 41 边 / 143 未解析。**仍保持范围外**：服务端 AUTH ACK/会话恢复、每 IP 限流、严格 `wss` 默认、`Origin` 白名单；**发布流程项**：生产长期 shadow、`ubuntu-latest` benchstat、正式 release signoff（见 [`remaining_batches_blockers.md`](remaining_batches_blockers.md)、[`v2_breaking_changes.md`](v2_breaking_changes.md)）。
+> **当前状态（2026-12-24，基线 `572fdbd`，B16–B23 已完成）**：本报告为 **2026-12-19 第二轮审查历史快照（审查时 HEAD `38ab78c`，历史基线）**，正文问题/建议/行号保持历史原样。截至 2026-12-24，后续 B1–B23 已收尾：重连显式 `Start`/状态机/回调隔离/终态通知/真实 Ping-Pong/`AuthProvider` 与 `NoAuth`、SpaceManager 单一数据源（V2-1）、字段/锁私有化与 live Map 收紧（V2-2/V2-3/V2-4）、协议 v2/Legacy 与 V2-5 默认 `auto`/V2-6 默认 `strict`/V2-7 默认 reject、TLS/可信代理/`RequireTLS`/热更新 opt-in、gin/Kratos 根包移除（V2-10）、旧 Pool API/`SetTask` 移除（V2-12）、状态 owner/拆锁、日志采样/限流/traceparent/Prometheus（含 Histogram）均已完成；`NOTICE` 定稿、lockgraph 当时基线 76 节点 / 41 边 / 143 未解析（2026-12-31 当时 100 节点 / 56 边 / 157 未解析为历史；当前 2027-01-01 工作树 119 节点 / 103 边 / 197 未解析）。**仍保持范围外**：服务端 AUTH ACK/会话恢复、每 IP 限流、严格 `wss` 默认、`Origin` 白名单；**发布流程项**：生产长期 shadow、`ubuntu-latest` benchstat、正式 release signoff（见 [`remaining_batches_blockers.md`](remaining_batches_blockers.md)、[`v2_breaking_changes.md`](v2_breaking_changes.md)）。
 
 - 日期：2026-12-19
 - 审查快照：`HEAD = 38ab78c`，并包含工作树中尚已提交的 `connect/reconnect.go`、`connect/reconnect_test.go`、`example/reconnect/` 与 README 重连文档
@@ -378,7 +378,7 @@
 
 ### 8.4 CI 门禁/基准/fuzz/遗留测试不足
 
-- **证据**：`.github/workflows/ci.yml:35-47`、`benchmark_test.go:16,29`、`test/bf_test.go:27-59`、`test/message_test.go:18-39`
+- **证据**：`.github/workflows/ci.yml:35-47`、`benchmark_test.go:16,29`、`test/bf_test.go:27-59`（**历史失效引用**：当前仓库及历史提交均无 `test/bf_test.go`，正文保留审查时原文不伪造；有效参考 `test/message_test.go:18-39` 与 `test/server_test.go`）、`test/message_test.go:18-39`
 - **问题**：CI 覆盖率只打印不设阈值；fuzz 仅 root 两目标各 2s，未覆盖 connect/reconnect/文本；无 benchmark/泄漏检查；benchmark 依赖 coverage 测试常量 `covBinaryType`；test 中仍有 1MB/无断言/panic/fixture 未被引用。
 - **建议**：覆盖率阈值/脚本、fuzz 扩展、benchmark/leak、清理 test 演示与常量依赖。
 

@@ -1,5 +1,7 @@
 # Writer 池 SLO 分层决策与内部验收/观测基线定案（2026-12-29）
 
+> **2027-01-01 工作树实施备注（未提交；不改本文件冻结的 SLO 阈值/证据口径，不伪造外部签核/测量）**：本轮 PF-01/02/03/04/05/07/08/09/10/11/12 实施与默认化已落地（`heartbeat_scan_mode` 默认 index、`shared_payload_single_charge` 默认 true、`server_clients_shards` 默认 16/`NewMap` 默认 16 分片、`on_connect_combined_quota` 默认开启，均带显式回退；`client_error_report_mode` 默认 sync/显式 async；writer 池启用时默认 PF-08 快慢队列/优先级/老化/慢写驱逐但 `writer_pool_enabled` 默认仍 false；异步广播默认仍 false；FramePool 默认自动接入/默认 DecodeFrame view 未启用）；lockgraph 当前 119 节点 / 103 边 / 197 未解析（100/56/157、98/54/157 为历史）。上述实现/默认变化**不新增/不覆盖** Tier A/B/C/D 冻结阈值与已有测量，固定证据归档/生产长期 shadow/独立 driver/目标硬件复测与对外 SLA/外部签核仍待完成（NOT EXECUTED）。**2027-01-01 后续工作树（未提交）**：PF-02 完整 Option C（独立 `heartbeatCompatMu` + compat 不可变 COW 快照 + `heartbeatPublished` 成对发布）、connect 新 opt-in 模式（`AuthGateMode`/`WriteBatchMode`/`CloseOwnerIndexMode=owner_token`/`ReconnectSupervisorMode=supervisor`；默认仍 legacy/同步）、根包 `write_engine.go` P2（`writer_pool_enabled` 默认仍 false）、Round6 A1–A7 与 PRF-6c 模板 §4.6 生产/预发长期 shadow 与灰度清单已完成/补齐；lockgraph 119/103/197；外部项仍 NOT EXECUTED。
+
 > 状态：**内部验收/观测基线定案（2026-12-29）**；采纳 [`writer_pool_target_redefinition_proposal_2026-12-27.md`](writer_pool_target_redefinition_proposal_2026-12-27.md) 的 Tier A/B/C/D 建议阈值作为内部验收口径，并冻结其适用边界。**2026-12-29 目标修订**：原 P1-2 的 10k≤20ms / 20k≤100ms 目标与 N100 4 核同机 loopback 的 O(N) 写 syscall 下界矛盾，判定为**目标设置不合理、正式撤销**，不再作为未达成项/验收目标；当前验收目标按 **Intel N100 4 核基线**设置为 Tier A（10k p99≤100ms / 20k p99≤300ms、p50≤10ms）与 Tier C 同机上界（10k echo≤80ms/广播≤150ms；20k echo≤120ms/广播≤300ms），详见 §2/§4。**本文档不是独立外部评审签字，仓库内没有独立评审签字记录；凡涉及对外承诺、真实网络 SLA 与目标硬件容量结论，均须外部独立 driver/评审签核后再成立。** 本决策不改动默认开关与实现。
 
 ## 1. 背景与依据
@@ -53,9 +55,12 @@ Tier C 归一化口径补充：`每 1k 收件人广播 CPU-ms = hold 阶段 serv
 
 ## 5. 验收命令（可复现入口）
 
-以下命令为已执行/可复现入口；2026-12-29 已完成 16 组完整慢消费者矩阵实测（16/16 PASS，结果与证据见 [`writer_pool_slow_consumer_matrix_2026-12-29.md`](writer_pool_slow_consumer_matrix_2026-12-29.md) §5 与 `testdata/bench/writer-pool-slow-consumer-matrix-2026-12-29/summary.json`），并完成 pool16 50k 容量实测（见 [`writer_pool_pool16_50k_2026-12-29.md`](writer_pool_pool16_50k_2026-12-29.md)）。
+> 说明：2026-12-29 已完成 16 组完整慢消费者矩阵实测（16/16 PASS，结果与证据见 [`writer_pool_slow_consumer_matrix_2026-12-29.md`](writer_pool_slow_consumer_matrix_2026-12-29.md) §5 与 `testdata/bench/writer-pool-slow-consumer-matrix-2026-12-29/summary.json`），并完成 pool16 50k 容量实测（见 [`writer_pool_pool16_50k_2026-12-29.md`](writer_pool_pool16_50k_2026-12-29.md)）。**历史命令形态说明**：第 3/4 项历史执行曾使用固定 `-server-duration 180s/660s`（固定时长从 server 启动即计时，可能早于 driver ramp+hold+drain 结束而提前停机），第 5 项历史记录使用 `--rc 0` 且未传收尾资源参数；这些历史记录不能原样作为当前可复现门禁命令。当前可复现形态统一使用 `-server-duration 0` + driver 完成后显式 `SIGINT`/`SIGTERM` 停止 server 并保存 server rc，driver 保存真实 rc，`check_loadtest.py` 对 driver 报告传 `--role client`、真实 `--rc` 与收尾资源参数；server 报告使用 `check_loadtest.py --role server`（`--rc` 取 server.rc、`--max-goroutines-peak` 等资源阈值；`--kind` 可省略），并按签名模板 §5 清单核对 `server.write_model`/`write_pool_workers`；保存解析输出与 rc。以下命令不改变 §2/§4 冻结阈值数值。
 
 ```bash
+# 0) 构建 loadtest 二进制（driver 与 server 使用同一 commit 构建）
+go build -o /tmp/wsx-loadtest ./scripts/loadtest
+
 # 1) 矩阵脚本语法与自检（不启动进程）
 python3 -m py_compile .github/scripts/run_slow_consumer_matrix.py
 python3 .github/scripts/run_slow_consumer_matrix.py --dry-run
@@ -70,40 +75,76 @@ python3 .github/scripts/run_slow_consumer_matrix.py \
   --slow-consumer-mode stall \
   --output-dir testdata/bench/writer-pool-slow-consumer-matrix-2026-12-29
 
-# 3) 独立进程 10k/20k 复核（Tier A/B/C 同机上界口径，示例为 pool4）
-# server
-go run ./scripts/loadtest -role server -profile performance \
+# 3) 独立进程 10k/20k 复核（Tier A/B/C 同机上界口径，示例为 pool4；当前可复现形态）
+# server 后台启动并记录 PID；driver 完成并排空后显式停止并保存 server rc（跨主机按签名模板 §4 拆分主机块）
+/tmp/wsx-loadtest -role server -profile performance \
   -config example/config.performance.json \
-  -listen 127.0.0.1:18165 -server-duration 180s \
+  -listen 127.0.0.1:18165 -server-duration 0 \
   -stats-interval 2s -broadcast-interval 1s \
-  -write-model pool -write-workers 4 -out /tmp/slo-server.json
-# driver（另开终端；pool4 替换为 pool8/pool16 对照）
-go run ./scripts/loadtest -role client -profile performance \
+  -write-model pool -write-workers 4 -out /tmp/slo-server.json &
+SERVER_PID=$!
+printf '%s\n' "$SERVER_PID" > /tmp/slo-server.pid
+# driver（pool4 替换为 pool8/pool16 对照）
+set +e
+/tmp/wsx-loadtest -role client -profile performance \
   -config example/config.performance.json \
   -server-url ws://127.0.0.1:18165/ \
   -mode ramp -stages 10000,20000 -hold 5s \
   -send-interval 2s -broadcast-interval 1s -ramp-workers 16 \
   -stagger-echo=true -out /tmp/slo-driver.json
+rc=$?
+set -e
+printf '%s\n' "$rc" > /tmp/slo-driver.rc
+kill -INT "$SERVER_PID" 2>/dev/null || true
+set +e
+wait "$SERVER_PID"
+srv_rc=$?
+set -e
+printf '%s\n' "$srv_rc" > /tmp/slo-server.rc
 
 # 4) 50k 容量证据（Tier D；示例命令与 soak r3 一致，10m 为当前本地证据上限）
-go run ./scripts/loadtest -role server -profile performance \
+# server 使用 -server-duration 0 + 显式停止/rc；历史固定 660s 命令仅作记录、非当前模板形态
+/tmp/wsx-loadtest -role server -profile performance \
   -config example/config.performance.json \
-  -listen 127.0.0.1:18165 -server-duration 660s \
+  -listen 127.0.0.1:18165 -server-duration 0 \
   -stats-interval 2s -broadcast-interval 1s \
-  -write-model pool -write-workers 4 -out /tmp/soak-server.json
-go run ./scripts/loadtest -role client -profile performance \
+  -write-model pool -write-workers 4 -out /tmp/soak-server.json &
+SOAK_SERVER_PID=$!
+printf '%s\n' "$SOAK_SERVER_PID" > /tmp/soak-server.pid
+set +e
+/tmp/wsx-loadtest -role client -profile performance \
   -config example/config.performance.json \
   -server-url ws://127.0.0.1:18165/ \
   -mode ramp -stages 50000 -hold 10m \
   -send-interval 2s -broadcast-interval 1s -ramp-workers 64 \
   -source-ips 127.0.0.4,127.0.0.5,127.0.0.6 -max-goroutines 300000 \
   -out /tmp/soak-driver.json
+soak_rc=$?
+set -e
+printf '%s\n' "$soak_rc" > /tmp/soak-driver.rc
+kill -INT "$SOAK_SERVER_PID" 2>/dev/null || true
+set +e
+wait "$SOAK_SERVER_PID"
+soak_srv_rc=$?
+set -e
+printf '%s\n' "$soak_srv_rc" > /tmp/soak-server.rc
 
-# 5) 既有 nightly 校验器（driver ramp 报告；--max-goroutines-peak/--max-rss-peak-kb 按档位设置）
-python3 .github/scripts/check_loadtest.py --kind ramp \
-  --report /tmp/slo-driver.json --rc 0 --label slo-ramp \
+# 5) 校验器（driver ramp 报告；--role client 校验 driver-only 报告并跳过 server_stats/server 清理字段）
+# 历史记录曾用 `--rc 0` 且未传收尾资源参数，不能作为当前可复现门禁复核；
+# 当前可复现形态使用真实退出码文件 + 收尾资源阈值（阈值按执行环境/档位登记）：
+: "${MAX_GOROUTINES_AFTER_SLACK:?set per environment}"
+: "${MAX_FDS_AFTER:?set per environment}"
+rc=$(cat /tmp/slo-driver.rc)
+python3 .github/scripts/check_loadtest.py --kind ramp --role client \
+  --report /tmp/slo-driver.json --rc "$rc" --label slo-ramp \
+  --expected-stages 10000,20000 \
   --min-completeness 99.9 --max-goroutines-peak 150000 \
-  --max-rss-peak-kb 4194304
+  --max-rss-peak-kb 4194304 \
+  --max-goroutines-after-slack "$MAX_GOROUTINES_AFTER_SLACK" \
+  --max-fds-after "$MAX_FDS_AFTER"
+# 50k soak 校验时替换：--report /tmp/soak-driver.json --rc "$(cat /tmp/soak-driver.rc)" --expected-stages 50000
+# server 报告使用 check_loadtest.py --role server（--rc 取 server.rc、--max-goroutines-peak 等资源阈值）；
+# 另按签名模板 §5 清单核对 write_model/write_pool_workers，不得以 driver-only 校验声称完整 server+driver 门禁。
 ```
 
 验收判定：

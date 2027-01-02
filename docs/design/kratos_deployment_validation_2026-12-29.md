@@ -1,8 +1,10 @@
 # Kratos 本地实际部署验证记录（2026-12-29）
 
+> **历史说明（2027-01-01）**：本文记录的 2026-12-29 验证使用当时 `Addr=127.0.0.1:0` 自建内部监听的生命周期方式；2027-01-01 工作树新增 `StartHandlerOnly`/`MountedServer`，混合挂载不再自建内部监听，复现请使用新入口（见 [`../kratos_integration.md`](../kratos_integration.md)）。该历史记录仍为当时本地/部署验证，不替代外部签核。
+>
 > 状态：**本地部署验证记录，不构成独立外部评审或正式生产签核**。本文记录在本地按 Kratos HTTP Server 接入 `adapters/kratos` 实际部署 `wsx` 后，按阻塞项逐项执行的验证结果；证据归档于 [`../../testdata/bench/kratos-deploy-2026-12-29/`](../../testdata/bench/kratos-deploy-2026-12-29/)。
 >
-> 验证代码基线：`5016eed`（wsx 库代码与 2026-12-29 发布目标一致；后续 `c7a5240`/`8d12b24` 仅修改 `.github/workflows/release.yml`）。环境：本地 Linux amd64、4 逻辑核、Go `1.27.5-X:nodwarf5`、`github.com/go-kratos/kratos/v3 v3.0.0`。
+> 验证代码基线：`5016eed`（wsx 库代码与 2026-12-29 发布目标一致；后续 `c7a5240`/`8d12b24` 仅修改 `.github/workflows/release.yml`；当前仓库 HEAD 为 `e24faca`，本验证不覆盖当前 HEAD）。环境：本地 Linux amd64、4 逻辑核、Go `1.27.5-X:nodwarf5`、`github.com/go-kratos/kratos/v3 v3.0.0`。
 
 ## 1. 部署拓扑与配置
 
@@ -47,16 +49,16 @@
 | 2 | 部署侧 mTLS/SNI 长稳 | **本地部署验证通过**：Kratos 终止 mTLS+双 SNI，9m soak 三档 100% 完成、证书轮换生效（loads 3、errors 0）、无客户端证书/错误 SNI 被拒绝、轮换后新连接正常、优雅停止/重启通过 | 自签证书与本地 Kratos/loopback，非外部 CA/代理/DNS/过期窗口真实部署链；真实部署环境长稳仍需在目标环境复跑 |
 | 3 | 正式独立评审签字 | **未关闭（人工项）**：本次为仓库内自动化/本地部署验证记录，未替代独立 reviewer 签字 | 需独立评审人/发布负责人签字 |
 | 4 | 生产外部部署与灰度 | **本地部署验证通过**：Kratos 实际部署、健康检查、mTLS/SNI 流量、9m 灰度 soak、canary 50 连接、重启、优雅停止与资源/端口回收均通过 | 本地部署≠外部生产机房/真实业务流量；生产外部部署仍需按发布流程执行并保留线上指标/告警/回滚演练 |
-| 5 | 远端 `release.yml` 实际运行 | **已关闭（PASS）**：修复 release-gate 缺少 `go mod download` 预热模块缓存后，远端 `Release Gate` run `52514471246` 5/5 job success（https://github.com/jiaqinglv/wsx/actions/runs/52514471246） | 保留 run 链接与修复记录；后续正式发布 tag 仍应按发布流程复跑 |
+| 5 | 远端 `release.yml` 实际运行 | **已关闭（PASS，历史提交 `8d12b24`）**：修复 release-gate 缺少 `go mod download` 预热模块缓存后，远端 `Release Gate` run `52514471246` 5/5 job success（https://github.com/jiaqinglv/wsx/actions/runs/52514471246） | 仅覆盖历史提交 `8d12b24`，不代表当前 HEAD `e24faca`；后续正式发布 tag 仍应按发布流程复跑 |
 
 ## 6. 远端 `release.yml` 实跑
 
 - 触发方式：推送受控门禁 tag（`v2.1.0-gatecheck-*`）触发远端 `Release Gate` workflow；相关运行记录均挂在该提交 SHA 上。
 - 首次及诊断过程发现 release-gate 失败根因：`release.yml` 的 release-gate job 未在 `releasecheck`（内部 `GOPROXY=off`）前预热 Go 模块缓存，fresh runner 上 `go mod verify` 报 `github.com/go-playground/assert/v2@v2.2.0: module lookup disabled by GOPROXY=off`；已在 release.yml 增加 `go mod download` 步骤并提交（`8d12b24`），同时在 releasecheck 失败时输出 check annotation 诊断信息（`c7a5240`）。
-- 修复后实跑：`Release Gate` run `52514471246`（head `8d12b24`，https://github.com/jiaqinglv/wsx/actions/runs/52514471246）**5/5 job 全部 success**：`lockgraph`、`coverage`、`leak`、`vulncheck` 及 `release-gate`（`Download Go modules` → `Run releasecheck` → `Full race compatibility regression` → `Full ws_faultinject race regression` → `ws_faultinject race stress - critical concurrent packages`）全部成功；`release-gate` job 完成于 2026-12-29T11:57:41Z。
+- 修复后实跑：`Release Gate` run `52514471246`（head `8d12b24`，https://github.com/jiaqinglv/wsx/actions/runs/52514471246；**仅覆盖历史提交，不代表当前 HEAD `e24faca`**）**5/5 job 全部 success**：`lockgraph`、`coverage`、`leak`、`vulncheck` 及 `release-gate`（`Download Go modules` → `Run releasecheck` → `Full race compatibility regression` → `Full ws_faultinject race regression` → `ws_faultinject race stress - critical concurrent packages`）全部成功；`release-gate` job 完成于 2026-12-29T11:57:41Z。
 
 ## 7. 证据与复现
 
 - 驱动报告：`testdata/bench/kratos-deploy-2026-12-29/soak-driver.{json,txt}`、`sni-alt-driver.json`、`restart-driver.json`
 - 服务端关键事件与汇总实测值：`soak-server-events.txt`、`restart-server-events.txt`、`summary.txt`（含 sha256 记录）
-- 复现要点：Kratos v3 `khttp.NewServer(khttp.Address(...), khttp.Timeout(0), khttp.TLSConfig(tlsConf))` + `kratosadapter.RegisterPath(hs, "/ws", wsSrv)`；`wsx.Server` 使用 `Addr=127.0.0.1:0` 启动内部生命周期/心跳，监听与 TLS 由 Kratos 负责。
+- 复现要点：Kratos v3 `khttp.NewServer(khttp.Address(...), khttp.Timeout(0), khttp.TLSConfig(tlsConf))` + `kratosadapter.RegisterPath(hs, "/ws", wsSrv)`；`wsx.Server` 使用 `Addr=127.0.0.1:0` 启动内部生命周期/心跳，监听与 TLS 由 Kratos 负责。（**历史方式说明**：2027-01-01 起混合挂载应使用 `StartHandlerOnly`/`MountedServer`，不再绑定 `Addr=127.0.0.1:0` 内部监听，见文首与 [`../kratos_integration.md`](../kratos_integration.md)。）

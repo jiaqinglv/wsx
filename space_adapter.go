@@ -12,7 +12,6 @@ package ws
 
 import (
 	"fmt"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -61,7 +60,18 @@ var (
 	spaceManagerShadowServers  atomic.Int32
 )
 
-// spaceManagerAdapter 承载单个命名空间的权威 Manager、指针解析表与诊断统计。
+// space_manager_adapter 结构职责收敛：
+//   - 权威状态（空间存活、成员、token、版本、墓碑、父子）全部由 spacemanager.Manager 持有；
+//   - 适配器仅做根包类型 ↔ Manager 纯数据类型转换与锁序协调，并保留最小指针解析缓存：
+//   - spaces: *Space -> (name,key,seq) 指针登记，不代表空间/成员权威；rename 更新、
+//     delete/detach 删除；Manager 已无该空间键时必须无残留（不变量测试覆盖）。
+//   - index: 由 spaces 派生的 O(1) 索引：scoped key -> *Space，以及合成名称键 ->
+//     同名主指针；与 spaces 同锁同步更新，drop/rename 时必须同步清理。
+//   - memberClients: spaceKey -> clientID -> *Client 指针解析缓存，仅用于把 Manager
+//     的纯 ID 成员转换为根包 *Client；join 成功后写入，成员移除/空间删除/改名时
+//     同步迁移或清理；Manager 无对应成员时不得保留条目（不变量测试覆盖）。
+//
+// spaceManagerAdapter 承载单个命名空间的权威 Manager 与最小指针解析索引/诊断统计。
 // 所有 Manager 调用均为叶锁操作；比对/快照校验只在释放业务锁后执行。
 type spaceManagerAdapter struct {
 	namespace string
@@ -74,12 +84,8 @@ type spaceManagerAdapter struct {
 
 	mu            sync.RWMutex
 	spaceSeq      uint64
-	spaces        map[*Space]uint64
-	spaceKeys     map[*Space]string
-	spaceNames    map[*Space]string
-	byName        map[string]*Space
-	byKey         map[string]*Space
-	clients       map[int64]*Client
+	spaces        map[*Space]spacePointerEntry
+	index         map[string]*Space
 	memberClients map[string]map[int64]*Client
 
 	checks     atomic.Uint64
@@ -120,44 +126,50 @@ func decodeManagerClientID(id int64) int64 {
 
 // ensurePositiveSpaceKey 兼容入口...
 
+// spacePointerEntry 是适配器内 *Space 指针登记项（非成员/存活权威）。
+type spacePointerEntry struct {
+	name string
+	key  string
+	seq  uint64
+}
+
+// spaceIndexNameKey 生成名称主指针在 index 中的合成键，避免与 scoped space key 冲突。
+func spaceIndexNameKey(name string) string {
+	return "\x00name:" + name
+}
+
 // newSpaceManagerAdapter 创建带独立 Manager 的命名空间适配器。
 func newSpaceManagerAdapter(namespace string) *spaceManagerAdapter {
 	return &spaceManagerAdapter{
 		namespace:     namespace,
 		manager:       spacemanager.New(),
-		spaces:        make(map[*Space]uint64),
-		spaceKeys:     make(map[*Space]string),
-		spaceNames:    make(map[*Space]string),
-		byName:        make(map[string]*Space),
-		byKey:         make(map[string]*Space),
-		clients:       make(map[int64]*Client),
+		spaces:        make(map[*Space]spacePointerEntry),
+		index:         make(map[string]*Space),
 		memberClients: make(map[string]map[int64]*Client),
 	}
 }
 
-// ensureMapsLocked 在持有 adapter.mu 写锁时惰性初始化内部指针表。
+// ensureMapsLocked 在持有 adapter.mu 写锁时惰性初始化内部指针索引。
 func (a *spaceManagerAdapter) ensureMapsLocked() {
 	if a.spaces == nil {
-		a.spaces = make(map[*Space]uint64)
+		a.spaces = make(map[*Space]spacePointerEntry)
 	}
-	if a.spaceKeys == nil {
-		a.spaceKeys = make(map[*Space]string)
-	}
-	if a.spaceNames == nil {
-		a.spaceNames = make(map[*Space]string)
-	}
-	if a.byName == nil {
-		a.byName = make(map[string]*Space)
-	}
-	if a.byKey == nil {
-		a.byKey = make(map[string]*Space)
-	}
-	if a.clients == nil {
-		a.clients = make(map[int64]*Client)
+	if a.index == nil {
+		a.index = make(map[string]*Space)
 	}
 	if a.memberClients == nil {
 		a.memberClients = make(map[string]map[int64]*Client)
 	}
+}
+
+// primarySpaceLocked 返回名称当前主指针（仅名称兼容路径使用）。调用方需持有 adapter.mu。
+func (a *spaceManagerAdapter) primarySpaceLocked(name string) *Space {
+	return a.index[spaceIndexNameKey(name)]
+}
+
+// keyOwnerLocked 返回 scoped key 当前登记的存活空间指针。调用方需持有 adapter.mu。
+func (a *spaceManagerAdapter) keyOwnerLocked(key string) *Space {
+	return a.index[key]
 }
 
 // serverNamespace 返回按 Server 指针身份隔离的稳定命名空间标识。
@@ -331,20 +343,20 @@ func (a *spaceManagerAdapter) pointerKey(name string, sp *Space) string {
 
 // spaceKeyLocked 返回空间对应的 Manager 键：同一命名空间内的首个同名空间保留
 // 兼容的纯名称键，其余同名不同指针使用独立指针键；sp 为 nil 时按主指针解析。
-// 调用方必须持有 adapter.mu（读或写锁）；本方法只读映射，不修改状态。
+// 调用方必须持有 adapter.mu（读或写锁）；本方法只读索引，不修改状态。
 func (a *spaceManagerAdapter) spaceKeyLocked(sp *Space, name string) string {
 	if sp != nil {
-		if k := a.spaceKeys[sp]; k != "" {
-			return k
+		if entry, ok := a.spaces[sp]; ok && entry.key != "" {
+			return entry.key
 		}
-		if primary := a.byName[name]; primary == nil || primary == sp {
+		if primary := a.primarySpaceLocked(name); primary == nil || primary == sp {
 			return a.key(name)
 		}
 		return a.pointerKey(name, sp)
 	}
-	if primary := a.byName[name]; primary != nil {
-		if k := a.spaceKeys[primary]; k != "" {
-			return k
+	if primary := a.primarySpaceLocked(name); primary != nil {
+		if entry, ok := a.spaces[primary]; ok && entry.key != "" {
+			return entry.key
 		}
 	}
 	return a.key(name)
@@ -366,39 +378,6 @@ func (a *spaceManagerAdapter) unkey(scoped string) (string, bool) {
 		name = name[:idx]
 	}
 	return name, true
-}
-
-// trackSpace 登记已知空间指针（含已删除空间），仅用于指针身份解析。
-func (a *spaceManagerAdapter) trackSpace(sp *Space) {
-	if sp == nil {
-		return
-	}
-	a.mu.Lock()
-	a.ensureMapsLocked()
-	if _, ok := a.spaces[sp]; !ok {
-		a.spaceSeq++
-		a.spaces[sp] = a.spaceSeq
-	}
-	a.mu.Unlock()
-}
-
-// bindClient 记录命名空间内客户端 ID 与当前指针映射。
-func (a *spaceManagerAdapter) bindClient(id int64, c *Client) {
-	if c == nil {
-		return
-	}
-	a.mu.Lock()
-	a.ensureMapsLocked()
-	a.clients[id] = c
-	a.mu.Unlock()
-}
-
-// resolveClient 返回命名空间内最近绑定的客户端指针。
-func (a *spaceManagerAdapter) resolveClient(id int64) (*Client, bool) {
-	a.mu.RLock()
-	c, ok := a.clients[id]
-	a.mu.RUnlock()
-	return c, ok
 }
 
 // removeClientSpaceRefsLocked 清理客户端反向指针投影中指向指定空间的条目（含别名 key）。
@@ -432,62 +411,53 @@ func (a *spaceManagerAdapter) ensureSpaceLocked(sp *Space, name string) {
 	var key string
 	if sp != nil {
 		key = a.spaceKeyLocked(sp, name)
-		if _, ok := a.spaces[sp]; !ok {
+		entry, ok := a.spaces[sp]
+		if !ok {
 			a.spaceSeq++
-			a.spaces[sp] = a.spaceSeq
+			entry.seq = a.spaceSeq
 		}
-		a.spaceKeys[sp] = key
-		a.spaceNames[sp] = name
+		entry.name = name
+		entry.key = key
+		a.spaces[sp] = entry
+		a.index[key] = sp
 		// 名称兼容路径解析到最近使用的同名空间指针；旧指针仍以独立键保留自身状态。
-		a.byName[name] = sp
-		a.byKey[key] = sp
+		a.index[spaceIndexNameKey(name)] = sp
 	} else {
 		key = a.key(name)
 	}
 	_ = a.manager.EnsureSpace(key)
 }
 
-// dropSpaceMapsLocked 清理空间指针解析表（不删除 Manager 墓碑/权威状态），
+// dropSpaceMapsLocked 清理空间指针解析索引（不删除 Manager 墓碑/权威状态），
 // 并在主指针被移除时为同名存活空间选择新的主指针。
 func (a *spaceManagerAdapter) dropSpaceMapsLocked(sp *Space, name, key string) {
 	if name == "" && sp != nil {
-		name = a.spaceNames[sp]
+		if entry, ok := a.spaces[sp]; ok {
+			name = entry.name
+		}
 	}
-	delete(a.byKey, key)
+	delete(a.index, key)
 	delete(a.memberClients, key)
 	if sp != nil {
 		delete(a.spaces, sp)
-		delete(a.spaceKeys, sp)
-		delete(a.spaceNames, sp)
 	}
-	if a.byName[name] == sp {
-		delete(a.byName, name)
+	if a.primarySpaceLocked(name) == sp {
+		delete(a.index, spaceIndexNameKey(name))
 		var best *Space
 		var bestSeq uint64
-		for cand, seq := range a.spaces {
-			if a.spaceNames[cand] != name {
+		for cand, entry := range a.spaces {
+			if entry.name != name {
 				continue
 			}
-			if best == nil || seq > bestSeq {
+			if best == nil || entry.seq > bestSeq {
 				best = cand
-				bestSeq = seq
+				bestSeq = entry.seq
 			}
 		}
 		if best != nil {
-			a.byName[name] = best
+			a.index[spaceIndexNameKey(name)] = best
 		}
 	}
-}
-
-// dropClientPointerLocked 在客户端已无任何 Manager 成员关系时清理强引用指针表。
-func (a *spaceManagerAdapter) dropClientPointerLocked(id int64) {
-	if a == nil {
-		return
-	}
-	if a.manager != nil && len(a.manager.MembershipsOf(encodeManagerClientID(id))) != 0 {
-		return
-	}
-	delete(a.clients, id)
 }
 
 // ensureSpace 确保空间在 Manager 中存在并登记；显式墓碑由 EnsureSpace 清理以开启新代。
@@ -503,7 +473,7 @@ func (a *spaceManagerAdapter) detachSpaceForRegister(sp *Space, name string) ([]
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	key := a.spaceKeyLocked(sp, name)
-	if a.byKey[key] != sp {
+	if a.keyOwnerLocked(key) != sp {
 		return nil, nil
 	}
 	snap, ok := a.manager.SnapshotSpace(key)
@@ -521,9 +491,6 @@ func (a *spaceManagerAdapter) detachSpaceForRegister(sp *Space, name string) ([]
 	_ = a.manager.DeleteSpace(key)
 	a.manager.ClearTombstone(key)
 	a.dropSpaceMapsLocked(sp, name, key)
-	for id := range clients {
-		a.dropClientPointerLocked(id)
-	}
 	return members, clients
 }
 
@@ -545,11 +512,8 @@ func (a *spaceManagerAdapter) registerSpaceWithMembers(sp *Space, name string, m
 	for _, member := range members {
 		client := clients[member.ClientID]
 		mc[member.ClientID] = client
-		if client != nil {
-			a.clients[client.ID] = client
-			if client.spaceRefs != nil {
-				client.spaceRefs.Set(name, sp)
-			}
+		if client != nil && client.spaceRefs != nil {
+			client.spaceRefs.Set(name, sp)
 		}
 	}
 	a.memberClients[key] = mc
@@ -561,11 +525,8 @@ func addMemberPointerLocked(a *spaceManagerAdapter, key, name string, id int64, 
 		a.memberClients[key] = make(map[int64]*Client)
 	}
 	a.memberClients[key][id] = client
-	if client != nil {
-		a.clients[id] = client
-		if client.spaceRefs != nil {
-			client.spaceRefs.Set(name, sp)
-		}
+	if client != nil && client.spaceRefs != nil {
+		client.spaceRefs.Set(name, sp)
 	}
 	_ = token
 }
@@ -614,11 +575,8 @@ func (a *spaceManagerAdapter) seedMember(sp *Space, name string, id int64, token
 		a.memberClients[key] = make(map[int64]*Client)
 	}
 	a.memberClients[key][id] = c
-	if c != nil {
-		a.clients[c.ID] = c
-		if bindClientRef && c.spaceRefs != nil {
-			c.spaceRefs.Set(name, sp)
-		}
+	if c != nil && bindClientRef && c.spaceRefs != nil {
+		c.spaceRefs.Set(name, sp)
 	}
 }
 
@@ -651,7 +609,6 @@ func (a *spaceManagerAdapter) removeMemberFor(sp *Space, name string, id int64, 
 	if pc != nil {
 		removeClientSpaceRefs(pc, sp, name)
 	}
-	a.dropClientPointerLocked(id)
 	return true, current
 }
 
@@ -678,7 +635,6 @@ func (a *spaceManagerAdapter) removeMember(id int64, name string, token uint64, 
 			delete(a.memberClients, key)
 		}
 	}
-	a.dropClientPointerLocked(id)
 	return true
 }
 
@@ -702,19 +658,16 @@ func (a *spaceManagerAdapter) deleteClientOnly(name string, id int64) bool {
 	if len(a.memberClients[key]) == 0 {
 		delete(a.memberClients, key)
 	}
-	a.dropClientPointerLocked(id)
 	return true
 }
 
-// removeClient 从命名空间全部空间移除客户端（关闭/清理适配），同步清理指针投影。
+// removeClient 从命名空间全部空间移除客户端（测试/清理辅助），同步清理指针投影。
 func (a *spaceManagerAdapter) removeClient(id int64) int {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	encoded := encodeManagerClientID(id)
 	memberships := a.manager.MembershipsOf(encoded)
-	client := a.clients[id]
 	if len(memberships) == 0 {
-		delete(a.clients, id)
 		return 0
 	}
 	removed := a.manager.RemoveClient(encoded)
@@ -723,16 +676,12 @@ func (a *spaceManagerAdapter) removeClient(id int64) int {
 		name, _ := a.unkey(key)
 		if pc, exists := a.memberClients[key][id]; exists && pc != nil {
 			removeClientSpaceRefs(pc, nil, name)
-		} else if client != nil {
-			removeClientSpaceRefs(client, nil, name)
 		}
 		delete(a.memberClients[key], id)
 		if len(a.memberClients[key]) == 0 {
 			delete(a.memberClients, key)
 		}
 	}
-	delete(a.clients, id)
-	a.dropClientPointerLocked(id)
 	return removed
 }
 
@@ -798,10 +747,10 @@ func (a *spaceManagerAdapter) parentSpaceFor(child *Space, childName string) *Sp
 		return nil
 	}
 	name, _ := a.unkey(scoped)
-	if parentSp := a.byKey[scoped]; parentSp != nil {
+	if parentSp := a.keyOwnerLocked(scoped); parentSp != nil {
 		return parentSp
 	}
-	return a.byName[name]
+	return a.primarySpaceLocked(name)
 }
 
 // rename 通过 Manager 原子重命名空空间并更新指针解析表。
@@ -810,12 +759,12 @@ func (a *spaceManagerAdapter) rename(sp *Space, oldName, newName string) error {
 	defer a.mu.Unlock()
 	a.ensureSpaceLocked(sp, oldName)
 	oldKey := a.spaceKeyLocked(sp, oldName)
-	if existing := a.byName[newName]; existing != nil && existing != sp {
+	if existing := a.primarySpaceLocked(newName); existing != nil && existing != sp {
 		return spacemanager.ErrSpaceExists
 	}
 	// 同名未注册空间允许并存（各自指针键），但重命名到已存在的名字仍按冲突拒绝。
-	for cand := range a.spaces {
-		if cand == sp || a.spaceNames[cand] != newName {
+	for cand, entry := range a.spaces {
+		if cand == sp || entry.name != newName {
 			continue
 		}
 		return spacemanager.ErrSpaceExists
@@ -824,19 +773,21 @@ func (a *spaceManagerAdapter) rename(sp *Space, oldName, newName string) error {
 	if err := a.manager.RenameSpaceIfEmpty(oldKey, newKey); err != nil {
 		return err
 	}
-	delete(a.byKey, oldKey)
-	a.byKey[newKey] = sp
+	delete(a.index, oldKey)
+	a.index[newKey] = sp
 	if mc, ok := a.memberClients[oldKey]; ok {
 		delete(a.memberClients, oldKey)
 		a.memberClients[newKey] = mc
 	}
-	a.spaceKeys[sp] = newKey
-	a.spaceNames[sp] = newName
-	if a.byName[oldName] == sp {
-		delete(a.byName, oldName)
+	entry := a.spaces[sp]
+	entry.key = newKey
+	entry.name = newName
+	a.spaces[sp] = entry
+	if a.primarySpaceLocked(oldName) == sp {
+		delete(a.index, spaceIndexNameKey(oldName))
 	}
-	if a.byName[newName] == nil || a.byName[newName] == sp {
-		a.byName[newName] = sp
+	if primary := a.primarySpaceLocked(newName); primary == nil || primary == sp {
+		a.index[spaceIndexNameKey(newName)] = sp
 	}
 	return nil
 }
@@ -848,20 +799,15 @@ func (a *spaceManagerAdapter) deleteSpace(sp *Space, name string) (uint64, error
 	a.ensureSpaceLocked(sp, name)
 	key := a.spaceKeyLocked(sp, name)
 	snap, _ := a.manager.SnapshotSpace(key)
-	removedClients := make([]int64, 0, len(snap.Members))
 	for _, member := range snap.Members {
 		rawID := decodeManagerClientID(member.ClientID)
 		if pc, exists := a.memberClients[key][rawID]; exists && pc != nil {
 			removeClientSpaceRefs(pc, sp, name)
 		}
-		removedClients = append(removedClients, rawID)
 	}
 	_ = a.manager.DeleteSpace(key)
 	version := a.manager.MemberVersion(key)
 	a.dropSpaceMapsLocked(sp, name, key)
-	for _, id := range removedClients {
-		a.dropClientPointerLocked(id)
-	}
 	return version, nil
 }
 
@@ -977,7 +923,7 @@ func (a *spaceManagerAdapter) memberTarget(sp *Space, name string, id int64) (*C
 	a.mu.RLock()
 	defer a.mu.RUnlock()
 	key := a.spaceKeyLocked(sp, name)
-	if live := a.byKey[key]; live != nil && sp != nil && live != sp {
+	if live := a.keyOwnerLocked(key); live != nil && sp != nil && live != sp {
 		return nil, 0, false
 	}
 	token, ok := a.manager.MemberToken(key, encodeManagerClientID(id))
@@ -1000,7 +946,7 @@ func (a *spaceManagerAdapter) memberPointer(name string, id int64) (*Client, boo
 // 调用方必须持有 adapter.mu 读锁（或写锁）。
 func (a *spaceManagerAdapter) isCurrentMemberLocked(sp *Space, name string, id int64, client *Client, token uint64) bool {
 	key := a.spaceKeyLocked(sp, name)
-	if live := a.byKey[key]; live != nil && sp != nil && live != sp {
+	if live := a.keyOwnerLocked(key); live != nil && sp != nil && live != sp {
 		return false
 	}
 	current, ok := a.manager.MemberToken(key, encodeManagerClientID(id))
@@ -1021,6 +967,52 @@ func (a *spaceManagerAdapter) isCurrentMember(sp *Space, name string, id int64, 
 	return a.isCurrentMemberLocked(sp, name, id, client, token)
 }
 
+// memberStatesFor 在单次 adapter.mu 读锁与单次 Manager 分片读锁内批量完成成员版本 shadow
+// 比对与精确成员 token/指针复核，语义与逐成员 memberStateFor 一致；members 应来自同一
+// 成员快照（共享首个成员的 version）。空输入/空名称返回对应全 false 与无失配，已删除空间
+// 仅返回版本失配供诊断计数。结果仅作回调分支预检，最终发送仍需客户端+空间锁内精确复核。
+func (a *spaceManagerAdapter) memberStatesFor(sp *Space, name string, members []spaceMember, deleted bool) (current []bool, mismatch bool, key string, observed uint64) {
+	current = make([]bool, len(members))
+	if name == "" || len(members) == 0 {
+		return current, false, "", 0
+	}
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	version := members[0].version
+	key = a.spaceKeyLocked(sp, name)
+	shadowKey := key
+	if sp == nil || a.primarySpaceLocked(name) != sp {
+		shadowKey = a.lookupKeyLocked(name)
+	}
+	observed = a.manager.MemberVersion(key)
+	if a.manager.MemberVersion(shadowKey) != version {
+		mismatch = true
+	}
+	if deleted {
+		return current, mismatch, key, observed
+	}
+	if live := a.keyOwnerLocked(key); live != nil && sp != nil && live != sp {
+		return current, mismatch, key, observed
+	}
+	encoded := make([]spacemanager.Member, len(members))
+	for i := range members {
+		if members[i].client == nil {
+			continue
+		}
+		encoded[i] = spacemanager.Member{ClientID: encodeManagerClientID(members[i].id), Token: members[i].token}
+	}
+	checks := a.manager.CheckMembers(key, encoded)
+	pointerClients := a.memberClients[key]
+	for i := range members {
+		if members[i].client == nil || !checks[i] {
+			continue
+		}
+		pc, exists := pointerClients[members[i].id]
+		current[i] = exists && pc == members[i].client
+	}
+	return current, mismatch, key, observed
+}
+
 // memberStateFor 在单次 adapter.mu 读锁内完成成员版本 shadow 比对与精确成员复核，
 // 使版本观测与 token/指针复核在同一命名空间锁域内保持一致（锁外调用方已持 SpaceMutex）。
 // 返回 current 与 mismatch（name 非空且快照 version 与当前 Manager 版本不一致）。
@@ -1032,7 +1024,7 @@ func (a *spaceManagerAdapter) memberStateFor(sp *Space, name string, id int64, c
 	}
 	key := a.spaceKeyLocked(sp, name)
 	shadowKey := key
-	if sp == nil || a.byName[name] != sp {
+	if sp == nil || a.primarySpaceLocked(name) != sp {
 		shadowKey = a.lookupKeyLocked(name)
 	}
 	if a.manager.MemberVersion(shadowKey) != version {
@@ -1042,16 +1034,6 @@ func (a *spaceManagerAdapter) memberStateFor(sp *Space, name string, id int64, c
 		return false, mismatch
 	}
 	return a.isCurrentMemberLocked(sp, name, id, client, token), mismatch
-}
-
-// snapshotState 返回当前命名空间的 Manager 确定性状态快照。
-func (a *spaceManagerAdapter) snapshotState() spacemanager.StateSnapshot {
-	return a.manager.SnapshotState(a.namespace)
-}
-
-// validateManager 校验 Manager 内部成员/反向/父子/无环不变量。
-func (a *spaceManagerAdapter) validateManager() error {
-	return a.manager.Validate()
 }
 
 // validateShadow 在锁外校验 Manager 内部不变量并累计检查/失配统计。
@@ -1068,38 +1050,4 @@ func (a *spaceManagerAdapter) validateShadow(lockedClient *Client) {
 	if a.manager == nil || a.manager.Validate() != nil {
 		a.mismatches.Add(1)
 	}
-}
-
-// clientSpacePointers 返回客户端反向指针投影中的空间指针集合；nil 安全。
-func (a *spaceManagerAdapter) clientSpacePointers(c *Client, lockedClient *Client) []*Space {
-	if c == nil || c.spaceRefs == nil {
-		return nil
-	}
-	_ = lockedClient
-	out := make([]*Space, 0, c.spaceRefs.Len())
-	c.spaceRefs.Range(func(_ string, sp *Space) bool {
-		if sp != nil {
-			out = append(out, sp)
-		}
-		return true
-	})
-	return out
-}
-
-// sortedSpaceKeys 返回 Manager 中全部存活命名空间键（排序由 Manager 保证）。
-func (a *spaceManagerAdapter) sortedSpaceKeys() []string {
-	return a.manager.SpaceNames()
-}
-
-// sortedClientIDs 仅用于内部确定性遍历。
-func sortedAdapterClientIDs(in map[int64]*Client) []int64 {
-	if len(in) == 0 {
-		return nil
-	}
-	out := make([]int64, 0, len(in))
-	for id := range in {
-		out = append(out, id)
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
-	return out
 }

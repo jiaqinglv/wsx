@@ -1,10 +1,10 @@
 # v2 迁移与回滚复核清单（2026-12-27，2026-12-28 本地复跑更新）
 
-> 状态：**本地复核/核对清单（未签核）**。本文汇总仓库现有迁移/回滚资产、回滚开关与本地核对命令，区分“本地已有验证记录/本轮文档核对”与“仍需正式评审签核”的项。**2026-12-28 已在基线 commit `508eafd`（go1.27.5-X:nodwarf5 linux/amd64，Intel N100）本地复跑 §3 全部可执行命令，退出码均为 0、全部通过；其中 §3.3 的旧实现代码回滚演练（临时恢复 `Range` 为 `SnapshotInto(nil)`）按只读约束未执行，仅运行了文档基准命令并通过；§3.4 的 `TestPayloadLeaseFramepoolTerminalPaths` 实际位于 `internal/framepool`（不在根包），已单独运行通过。本文不构成批准或正式签核，也不声明已具备发布条件。** 正式发布签核记录已有 `docs/design/release_signoff_v2.1.0.md`（历史 `v2.0.0` 已由 `v2.1.0` 取代/记录），但其中的外部项（`ubuntu-latest` 正式基线、生产 shadow、mTLS/SNI 部署侧长稳、正式独立评审签核）仍如实为未完成/待办。
+> 状态：**本地复核/核对清单（未签核）**。本文汇总仓库现有迁移/回滚资产、回滚开关与本地核对命令，区分“本地已有验证记录/本轮文档核对”与“仍需正式评审签核”的项。**2026-12-28 已在基线 commit `508eafd`（go1.27.5-X:nodwarf5 linux/amd64，Intel N100）本地复跑 §3 全部可执行命令，退出码均为 0、全部通过；其中 §3.3 的旧实现代码回滚演练（临时恢复 `Range` 为 `SnapshotInto(nil)`）按只读约束未执行，仅运行了文档基准命令并通过；§3.4 的 `TestPayloadLeaseFramepoolTerminalPaths` 实际位于 `internal/framepool`（不在根包），已单独运行通过。本文不构成批准或正式签核，也不声明已具备发布条件。** 正式发布签核记录已有 `docs/design/release_signoff_v2.1.0.md`（历史 `v2.0.0` 已由 `v2.1.0` 取代/记录），但其中的外部项（生产 shadow、mTLS/SNI 部署侧真实长稳、正式独立评审签核）仍如实为未完成/待办；`ubuntu-latest` 正式基线其后已于 2026-12-29 生成并由 Nightly 复核 success 而关闭（历史“待办”表述保留）。
 >
 > **2026-12-29 更新（不覆盖 2026-12-28 历史记录）**：§3.3 的旧实现代码回滚演练**已完成**。使用干净临时 worktree（`/tmp/ws-rollback-drill`，`HEAD c5980c4`，提交内 `go.mod` 声明 `go 1.26.12`，本地工具链 `go1.27.5-X:nodwarf5 linux/amd64`）仅将 `internal/pkg/concurrentmap/map.go` 的 `Map.Range` 临时改回 `SnapshotInto(nil)`，真实执行 concurrentmap 包测试/`-race`/覆盖率/基准、根包 `Map.Range` 基准与契约测试并与优化版对比；已恢复优化实现并删除 worktree，主仓库代码未留下改动。原始输出与哈希见 §5 及 `testdata/bench/rollback-drill-2026-12-29-maprange-{optimized,old,restored}.txt`；本文仍不构成正式独立评审签核。
 >
-> 基线：代码基线 `508eafd`（2026-12-28 本地复跑）；基准基线见 `testdata/bench/1.27.5-linux-amd64-wsx.txt`（对应 `go.mod` Go 1.27.5，仍为 N100 本地基线，非 `ubuntu-latest` 正式基线；历史 `1.26.12-linux-amd64-wsx.txt` 保留）。历史本地演练结果引用自 `defaultization_evidence.md` §6、`p6_profiling.md` §9 与 `CHANGELOG.md` 记录。
+> 基线：代码基线 `508eafd`（2026-12-28 本地复跑）；基准基线见 `testdata/bench/1.27.5-linux-amd64-wsx.txt`（对应 `go.mod` Go 1.27.5；历史 2026-12-28 时点为 N100 本地 provenance，**当前已由 `bench-baseline.yml` run `52446986163` 在 ubuntu-latest 生成并替换为 cpu Xeon 8573C / sha256 `82b45bff...`，Nightly run `52459486644` success**；历史 `1.26.12-linux-amd64-wsx.txt` 保留）。历史本地演练结果引用自 `defaultization_evidence.md` §6、`p6_profiling.md` §9 与 `CHANGELOG.md` 记录。
 
 ## 1. 现有迁移/回滚资产
 
@@ -13,7 +13,7 @@
 | [`v2_breaking_changes.md`](v2_breaking_changes.md) | V2-1..V2-13 破坏性变更清单与当前状态（§1）、默认/兼容边界（§2）、v1/v2 兼容矩阵（§3）、切换方式与回滚流程（§4）、B23 发布门禁与残余清单（§5） | 编译期/行为破坏性变更（字段/锁私有化、live Map 收紧、connect 私有化、gin/Kratos 移除、旧 Pool API/`SetTask` 移除、SpaceManager 单源、`RemoteAddr`/`Endpoint` 规范化）不能同 API 双轨，需回退 v2 提交或 v1 发布标签/分支；V2-5/V2-6 走显式配置回退 |
 | [`defaultization_evidence.md`](defaultization_evidence.md) §6（兼 §1–§5） | B22 逐项最终结论、默认值、回滚方式、实际演练命令与结果；根包组合回滚演练命令；`Map.Range` 独立回滚演练记录；继续 opt-in 清单与已默认切换项清单 | 2026-12-24 本地记录：根包组合回滚命令通过（`ok github.com/jiaqinglv/wsx 0.047s`），`Map.Range` 回滚演练后恢复测试/基准通过；仍缺 `ubuntu-latest` CI benchstat、生产长期观测与正式评审签核 |
 | [`p6_profiling.md`](../performance/p6_profiling.md) §9（兼 §10） | `Map.Range` 内部有界缓冲复用（`sync.Pool`，上限 16384）实现、前后基准、引用清理/超限丢弃/panic/重入测试、回滚为 `SnapshotInto(nil)` 的操作与演练结果 | 无公开 API/行为/配置变化；可独立 revert；本地短采样非 CI 固定门禁基线 |
-| [`CHANGELOG.md`](../../CHANGELOG.md)（v2.0.0 与 Unreleased） | 当前默认与兼容边界、V2 迁移/回滚要点、第五轮 F1–F9 行为迁移提示、B16–B23 实现与门禁摘要、2026-12-27 优化项（含 writer pool 默认 opt-in、配置变更如 `max_concurrent_on_connect=1024`） | 行为迁移提示需随发布评审同步到使用方；`v2.0.0` 标签推送仍属发布执行者操作 |
+| [`CHANGELOG.md`](../../CHANGELOG.md)（v2.0.0 与 Unreleased） | 当前默认与兼容边界、V2 迁移/回滚要点、第五轮 F1–F9 行为迁移提示、B16–B23 实现与门禁摘要、2026-12-27 优化项（含 writer pool 默认 opt-in、配置变更如 `max_concurrent_on_connect=1024`） | 行为迁移提示需随发布评审同步到使用方；`v2.0.0` 仅表示 CHANGELOG 版本记录，仓库实际无 `v2.0.0` 正式 tag（现有正式 tag 为 `v2.2.0`/`v2.2.1`，另有 `v2.1.0-gatecheck-20261229*`），不得写成已推送正式标签 |
 | [`post_v2_release_readiness_2026-12-27.md`](post_v2_release_readiness_2026-12-27.md) §6 | 发布流程可执行签核清单（生产 shadow、mTLS/SNI 长稳、专项 profile、迁移/回滚评审、正式门禁） | 均保持“待办/阻塞正式 signoff”；已有 [`release_signoff_v2.1.0.md`](release_signoff_v2.1.0.md) 记录 v2.1.0 本地门禁与豁免（历史 `v2.0.0` 已由 `v2.1.0` 取代/记录），但正式独立评审/外部环境项仍未完成 |
 
 ## 2. 回滚开关与操作面
@@ -70,7 +70,7 @@ go test -cover ./internal/pkg/concurrentmap
 GOMAXPROCS=4 go test -run '^$' -bench 'BenchmarkMapBufferRange/n=1000/Map.Range$' -benchmem -benchtime=100ms -count=3 ./internal/pkg/concurrentmap
 ```
 
-> 2026-12-28 本地复跑：普通测试、`-race` 与覆盖率（**100.0%**）均通过；基准命令通过（`Map.Range/n=1000` 3 次均 0 allocs/op）。**“临时恢复 `Range` 为 `SnapshotInto(nil)` 旧实现”的代码改动演练按只读约束未执行**，仅运行了上述基准命令，未做新旧实现对比。
+> 2026-12-28 本地复跑：普通测试、`-race` 与覆盖率（**100.0%**）均通过；基准命令通过（`Map.Range/n=1000` 3 次均 0 allocs/op）。**“临时恢复 `Range` 为 `SnapshotInto(nil)` 旧实现”的代码改动演练按只读约束当时未执行**，仅运行了上述基准命令，未做新旧实现对比（**2026-12-29 后续已完成，见下**）。
 >
 > **2026-12-29 更新（已完成）**：上述旧实现代码回滚演练已在干净临时 worktree（`/tmp/ws-rollback-drill`，`HEAD c5980c4`）实际执行：将 `Map.Range` 临时恢复为 `SnapshotInto(nil)` 后，§3.3 普通测试/`-race`/覆盖率（**100.0%**）/基准命令均通过并与优化版对比（旧实现 n=1000 22.5–24.1µs、16384B/1 alloc vs 优化版 14.9–16.4µs、0–2B/0 alloc）；随后恢复优化实现复核通过并删除 worktree。原始输出与哈希见 §5。
 
@@ -104,12 +104,12 @@ go run scripts/lockgraph/main.go -check -baseline docs/design/lock_graph.json
 | v1 wire/畸形帧/未认证控制帧/TLS 配置回退 | **已有测试与本地复跑记录（2026-12-28）** | `TestProtocolDefaultE2E`（显式 v1、默认 v2 E2E）、`TestMalformedFramePolicies`、`TestServerRequireTLSRejectsPlaintextUpgrade`、`internal/protocol` 与 `connect` 全量测试在 2026-12-28 复跑中全部通过 |
 | API 破坏性变更迁移与回退边界 | **文档已明确，评审待确认** | 编译期/行为变更不可同 API 双轨；需评审确认“整体回退 v2 提交或 v1 标签/分支”的发布操作路径与使用方迁移窗口 |
 | 正式迁移/回滚评审记录 | **待办（正式独立评审仍未完成）** | 已有 [`release_signoff_v2.1.0.md`](release_signoff_v2.1.0.md) 记录 v2.1.0 本地门禁与已知残余/豁免（历史 `v2.0.0` 已由 `v2.1.0` 取代/记录），但缺独立评审人/日期/逐项迁移回滚结论与豁免确认；本文不代替正式评审 |
-| 固定环境 `ubuntu-latest` benchstat 基线来源 | **待办（阻塞正式 signoff）** | 当前 go.mod Go 1.27.5 基线文件为 `testdata/bench/1.27.5-linux-amd64-wsx.txt`（N100 本地基线），结构兼容但非 `ubuntu-latest` 正式环境；`ubuntu-latest` 正式基线仍未完成，需在干净发布 commit 真实重生成（不伪造） |
+| 固定环境 `ubuntu-latest` benchstat 基线来源 | **已关闭（PASS，2026-12-29）**；历史 2026-12-28 为待办 | `bench-baseline.yml` 在 ubuntu-latest 真实生成基线（run `52446986163`），`testdata/bench/1.27.5-linux-amd64-wsx.txt` sha256 `82b45bff...`（首行 `generated on ubuntu-latest`，cpu Xeon 8573C）；Nightly push 复核 run `52459486644` success；历史 N100 provenance 仅保留为历史证据 |
 | 生产长期 shadow 与 mTLS/SNI 部署侧长稳 | **待办（阻塞正式 signoff）** | 仅有本地短采样/矩阵测试；见 `post_v2_release_readiness_2026-12-27.md` §6 |
 | 剩余风险接受（opt-in 保持关闭、`StopNotifyDropped` 收尾现象、`errors.As` 原文日志约束、writer 池完整 5–10% 慢消费者矩阵/长稳） | **待评审确认/记录豁免** | 相关问题已记录、未掩盖；是否可带风险发布需正式评审明确 |
-| 发布门禁全绿与 `v2.0.0` 标签推送 | **CI 已全绿；标签推送仍待发布执行者操作** | CI run `52328910217` 9/9 job 通过（含覆盖率/泄漏/漏洞/bench/faultinject），`releasecheck`、lockgraph `-check` 通过；`ubuntu-latest` 正式 benchstat 基线与正式签核仍待办；标签推送由发布执行者操作 |
+| 发布门禁全绿与版本标签 | **CI 已全绿；实际无 `v2.0.0`/`v2.1.0` 正式 tag** | CI run `52328910217` 9/9 job 通过（含覆盖率/泄漏/漏洞/bench/faultinject），`releasecheck`、lockgraph `-check` 通过；`ubuntu-latest` 正式 benchstat 基线已关闭（见上）；实际仓库仅有 `v2.1.0-gatecheck-20261229*` gatecheck tags 与 `v2.2.0`/`v2.2.1`，无 `v2.0.0`/`v2.1.0` 正式 tag；`release.yml` 已由 run `52514471246` 5/5 success（仅覆盖历史提交 `8d12b24`，不代表当前 HEAD `e24faca`）；正式独立评审仍待办 |
 
-**结论**：迁移/回滚资产主体齐全，§3 可执行命令已于 2026-12-28 在基线 commit `508eafd` 本地复跑全部通过（`TestPayloadLeaseFramepoolTerminalPaths` 已补充在 `internal/framepool` 单独通过）；**2026-12-29 已完成 §3.3 旧实现代码级回滚演练并恢复（§5；历史 2026-12-28“只读约束未执行”记录保留）**；**CI run `52328910217` 已全绿、本地 §3 核对与代码级回滚演练已通过；正式独立评审签核（`release_signoff_v2.1.0.md` 仅记录本地门禁与豁免）、`ubuntu-latest` 正式基线（当前 `1.27.5-linux-amd64-wsx.txt` 仍为 N100 本地基线）、生产 shadow 与 mTLS/SNI 部署长稳仍为待办，当前不具备正式 release signoff 结论。**
+**结论**：迁移/回滚资产主体齐全，§3 可执行命令已于 2026-12-28 在基线 commit `508eafd` 本地复跑全部通过（`TestPayloadLeaseFramepoolTerminalPaths` 已补充在 `internal/framepool` 单独通过）；**2026-12-29 已完成 §3.3 旧实现代码级回滚演练并恢复（§5；历史 2026-12-28“只读约束未执行”记录保留）**；**CI run `52328910217` 已全绿、本地 §3 核对与代码级回滚演练已通过；`ubuntu-latest` 正式基线已由 run `52446986163` 生成（sha256 `82b45bff...`）并经 Nightly run `52459486644` success 关闭；正式独立评审签核（`release_signoff_v2.1.0.md` 仅记录本地门禁与豁免）、生产 shadow 与 mTLS/SNI 部署侧真实长稳仍为待办，当前不具备正式 release signoff 结论。**
 
 ## 5. 2026-12-29 `Map.Range` 代码级回滚演练记录（已完成）
 

@@ -318,8 +318,8 @@ func assertTaskSelfStopStateUnchanged(t *testing.T, srv *Server, p *pool.Pool) {
 	if st.StopDurationNanos != 0 || st.StopHeartbeatNanos != 0 || st.StopClearSpacesNanos != 0 {
 		t.Fatalf("self-stop recorded stage metrics: %+v", st)
 	}
-	if srv.stopRunning {
-		t.Fatal("self-stop set stopRunning")
+	if srv.stopState.Running() {
+		t.Fatal("self-stop set stop state running")
 	}
 	select {
 	case <-srv.stopCh:

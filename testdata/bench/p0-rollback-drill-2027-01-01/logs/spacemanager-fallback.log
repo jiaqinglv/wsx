@@ -1,0 +1,14 @@
+$ ['go', 'test', '-count=1', '-v', '-run', '^TestPF01', './internal/spacemanager']
+status=passed rc=0 duration=0.202s
+--- stdout ---
+=== RUN   TestPF01CheckMembersAndShardedPaths
+--- PASS: TestPF01CheckMembersAndShardedPaths (0.00s)
+=== RUN   TestPF01ShardingCrossShardOperations
+--- PASS: TestPF01ShardingCrossShardOperations (0.00s)
+=== RUN   TestPF01ShardingConcurrentReadWrite
+--- PASS: TestPF01ShardingConcurrentReadWrite (0.01s)
+PASS
+ok  	github.com/jiaqinglv/wsx/internal/spacemanager	0.008s
+
+--- stderr ---
+

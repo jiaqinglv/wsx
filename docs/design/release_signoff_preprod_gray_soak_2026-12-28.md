@@ -10,14 +10,14 @@
   - 本地“影子灰度”独立进程 ramp：`100/300/1000/2000` 四档、每档 hold 30s，`heartbeat_scan_mode=shadow`、`space_manager_mode=shadow`；driver 四档全部 `status=pass`，echo/广播完整率均 100%，连接/认证/回调/echo/解析/广播错误均为 0；server `auth_ok=2000`、`auth_errors=0`、`HeartbeatShadowChecks=161 / HeartbeatShadowMismatches=0`、`SpaceManagerShadowMismatches=0`，结束时 `Clients=0 / Spaces=0`。本地 loadtest 运行使用 `GOTOOLCHAIN=go1.26.12`。
   - 本地 TLS 静态证书 soaking：`wss`、`50/100` 两档、每档 hold 25s；driver 两档全部 `status=pass`，echo/广播完整率均 100%，错误均为 0；server `auth_ok=100`、`auth_errors=0`、`bcast_errors=0`、`stop_err=<nil>`，结束时 `Clients=0 / Spaces=0`。本地 loadtest 运行使用 `GOTOOLCHAIN=go1.26.12`。
   - 本地 TLS 证书热更新 soaking：`require_tls=true`、`tls_reload_interval_seconds=5`，共完成 **16 次证书轮换**；driver `50/100` 两档 PASS，echo/广播完整率 100%，错误均为 0；server `auth_ok=100`、`auth_errors=0`、`callback_errors=0`、`bcast_errors=0`，停止方式 `stop_reason=signal`，结束时 `Clients=0 / Spaces=0`。此前一次失败是 loadtest `-server-duration` 在 driver 结束前到期导致服务端提前退出，**不是 TLS 热更新 bug**（`scripts/loadtest/README.md` 已补充说明）。本地 loadtest 运行使用 `GOTOOLCHAIN=go1.26.12`。
-  - 回滚核对 §3 全部可执行命令本地复跑通过（报告见 `/tmp/rollback_rerun_report.md`）；`TestPayloadLeaseFramepoolTerminalPaths` 位于 `internal/framepool`，已在该包单独运行通过；§3.3“临时恢复旧实现”的代码回滚演练未执行，仅运行了基准命令。该报告执行环境为本地 `go1.27.5-X:nodwarf5 linux/amd64`。（**2026-12-29 更新**：旧实现代码级回滚演练已在临时 worktree 完成并恢复，见 [`migration_rollback_review_2026-12-27.md`](migration_rollback_review_2026-12-27.md) §5；上述 2026-12-28 只读未执行记录保留为历史。）
-  - TLS/mTLS/SNI 库级相关 race 测试 **12/12 通过**（`-race -count=1`，含 §6 矩阵 6 项；报告 `/tmp/tls_tests_report.md`），无 DATA RACE。该报告执行环境为本地 `go1.27.5-X:nodwarf5 linux/amd64`。
+  - 回滚核对 §3 全部可执行命令本地复跑通过（报告见 `/tmp/rollback_rerun_report.md`；**临时文件未归档/需补归档**，仓库内不存在该报告）；`TestPayloadLeaseFramepoolTerminalPaths` 位于 `internal/framepool`，已在该包单独运行通过；§3.3“临时恢复旧实现”的代码回滚演练未执行，仅运行了基准命令。该报告执行环境为本地 `go1.27.5-X:nodwarf5 linux/amd64`。（**2026-12-29 更新**：旧实现代码级回滚演练已在临时 worktree 完成并恢复，见 [`migration_rollback_review_2026-12-27.md`](migration_rollback_review_2026-12-27.md) §5；上述 2026-12-28 只读未执行记录保留为历史。）
+  - TLS/mTLS/SNI 库级相关 race 测试 **12/12 通过**（`-race -count=1`，含 §6 矩阵 6 项；报告 `/tmp/tls_tests_report.md`；**临时文件未归档/需补归档**，仓库内不存在该报告），无 DATA RACE。该报告执行环境为本地 `go1.27.5-X:nodwarf5 linux/amd64`。
   - CI `faultinject`（`ws_faultinject`）根因已定位并完成修复：`internal/pkg/pool/lock_sample_test.go` 的 `TestPoolLockSampleContentionDeterministicWithFakeClock` 在 `unlock` 前 `close(done)`，导致测试在 `Stats->lock` 路径阻塞死锁；已修复为 `unlock` 后 `close(done)`。本地 `count=500` 压力通过、完整 `ws_faultinject` race 复跑通过；`callback_control_test.go` 增加诊断循环后本地亦通过。修复随提交 `b1eb529` 推送；**远端 CI run `52328910217` 全部 9 个 job 通过（lint/test-race/coverage/fuzz-smoke/bench-smoke-pr/leak/faultinject/faultinject-stress/vulncheck）**。
   - CI `leak` 首轮（run `52327699330`，提交 `b1eb529`）暴露既有测试基线竞态：`connect/connection_goroutines_test.go` 的 `TestConnectClientPerConnectionGoroutines` 在前序测试协程尚未完全退出时采样基线，导致期望计数漂移；修复为启动每个子测试前等待 connect 协程计数归零，`-count=100` 压力通过并随提交 `3c8e200` 推送，上述 run `52328910217` 的 `leak` job 已通过。
   - 历史 50k 10 分钟 soak r3（提交 `019f8e5`）证据保留且已 PASS：并发 50,000、10 分钟 hold、pool4，echo 100%、广播 100%、活跃写错误 0、RSS 稳定于 1.07–1.327GiB；该证据属于历史提交，**不是当前 `508eafd` 的重跑结果**。
   - 当前提交 `508eafd` 的 50k 10 分钟 soak 已完成并 PASS（修正 `-server-duration 780s` 的重跑）：50,000 连接、10 分钟 hold、pool4；driver echo 15,007,736/15,007,736=**100%**、广播 30,000,000/30,000,000=**100%**、`echo_errs=bcast_errors=callback_errors=connect_errors=auth_send_errors=0`、关闭 `close_ms=2498`、`goroutines_after=5`、`fds=7`、`server_clients=0/server_spaces=0`；server `duration_ms=780146`、`stop_reason=duration`、`auth_ok=50000`、`auth_errors=0`、`server_echo_errors=0`、`callback_errors=0`、`broadcast_errors=0`、`WriterPoolWriteErrors=0`、`WriterPoolWriteTimeouts=0`、`WriterPoolDrainTimeouts=0`、`WriterPoolForceClosed=0`、`WriterPoolPanics=0`；稳定段 RSS 1.096–1.314GiB、heap 峰值 0.995GiB；结束时 `Clients=0/Spaces=0/StopRemainingClients=0`。首轮运行因 `-server-duration 660s` 早于 driver 结束到期（`stop_reason=duration`，`echo_complete_pct=99.62`、`echo_errs=508469`、`callback_errors=50001`）判定无效，不作为结论。
 - **尚不能得出的结论**：
-  - 固定环境 `ubuntu-latest` benchstat 正式基线仍为缺口；当前 `1.27.5` 基线为 N100 本地 provenance（历史 `1.26.12` 保留）。（**2026-12-29 更新**：已由 `bench-baseline.yml` run `52446986163` 生成并替换 `testdata/bench/1.27.5-linux-amd64-wsx.txt`，sha256 `82b45bff...`；Nightly run `52459486644` **success**，该项已关闭，见 [`ubuntu_baseline_generation_2026-12-29.md`](ubuntu_baseline_generation_2026-12-29.md)。）
+  - 固定环境 `ubuntu-latest` benchstat 正式基线当时为缺口；当时 `1.27.5` 基线为 N100 本地 provenance（历史 `1.26.12` 保留）。（**2026-12-29 更新**：已由 `bench-baseline.yml` run `52446986163` 生成并替换 `testdata/bench/1.27.5-linux-amd64-wsx.txt`，sha256 `82b45bff...`；Nightly run `52459486644` **success**，该项已关闭，见 [`ubuntu_baseline_generation_2026-12-29.md`](ubuntu_baseline_generation_2026-12-29.md)。）
   - 正式独立评审、生产/外部部署验证、部署侧 mTLS/SNI 长稳、生产长期 shadow 观察均未完成。
 - **整体判定**：本地证据与远端 CI（run `52328910217`，9/9）可支持进入外部验证/正式评审准备阶段；**不具备将本记录作为生产发布最终签核的条件**（正式 signoff 仍未完成）。
 
@@ -36,7 +36,7 @@
 
 > **2026-12-29 自动化补齐进展（追加，不覆盖 2026-12-28 原始记录）**：慢消费者矩阵 16/16 PASS（[`../performance/writer_pool_slow_consumer_matrix_2026-12-29.md`](../performance/writer_pool_slow_consumer_matrix_2026-12-29.md)）；pool16 50k 容量 PASS（[`../performance/writer_pool_pool16_50k_2026-12-29.md`](../performance/writer_pool_pool16_50k_2026-12-29.md)）；SLO 内部基线定案（[`../performance/slo_decision_2026-12-29.md`](../performance/slo_decision_2026-12-29.md)）；loadtest mTLS/SNI 扩展与本地 50/100 soak PASS（[`../performance/mtls_sni_harness_soak_2026-12-29.md`](../performance/mtls_sni_harness_soak_2026-12-29.md)）；Map.Range 代码级回滚演练（[`migration_rollback_review_2026-12-27.md`](migration_rollback_review_2026-12-27.md) §5）；profile/lockgraph 仓库内评审与证据边界声明（[`profiles_review_2026-12-29.md`](profiles_review_2026-12-29.md)、[`lockgraph_unresolved_audit_2026-12-29.md`](lockgraph_unresolved_audit_2026-12-29.md)、[`evidence_boundaries_2026-12-29.md`](evidence_boundaries_2026-12-29.md)）。**仍未关闭外部项（2026-12-29 时点更新）**：生产长期 shadow、部署侧 mTLS/SNI 长稳、正式独立评审/签核、生产部署与灰度、远端 release.yml 实跑复核（`ubuntu-latest` 正式基线已由 `bench-baseline.yml` run `52446986163` 生成并由 Nightly run `52459486644` 复核 success 而关闭）；本记录仍不构成正式生产签核。
 
-> **2026-12-29 后续更新（当前状态）**：`ubuntu-latest` 固定环境基线已关闭（run `52446986163`，sha256 `82b45bff...`；Nightly run `52459486644` success）；`Map.Range` 代码级回滚、pool16 50k 容量与 16/16 慢消费者矩阵（含 loadtest 广播完整率窗口遮蔽修复后重跑 16/16 PASS）已有证据；5–10% 大消息慢消费者边界**已评估**（默认 performance 配置隔离不成立，小队列配置有界隔离，见 [`../performance/slow_consumer_large_message_eval_2026-12-29.md`](../performance/slow_consumer_large_message_eval_2026-12-29.md)）；批处理收益**已评估**（默认保持 `SetSpaceBroadcastBatchSize=1`、`writer_pool_batch_size=32`、`writer_pool_enabled=false`，见 [`../performance/broadcast_batch_validation_2026-12-29.md`](../performance/broadcast_batch_validation_2026-12-29.md)）；Prometheus 已提供 opt-in 导出 API（28 项指标，默认输出不变，生产需显式挂载，见 [`prometheus_writerpool_export_2026-12-29.md`](prometheus_writerpool_export_2026-12-29.md)）；当前 `main` `9f67227` 的 CI run `52474423961` 9/9 success；`release.yml` 远端仍 `total_count=0`。**仍未关闭外部项**：生产长期 shadow、部署侧真实 mTLS/SNI 长稳、正式独立评审/签核、生产部署与灰度；30m/1h 本地 loopback 已 PASS（1h 证据 `writer-pool-soak-50k-1h-2026-12-29-*`），但真实生产网络/目标硬件长稳未完成、需如实披露。**2026-12-29 最新**：远端 `release.yml` 实跑已通过（run `52514471246`，head `8d12b24`，5/5 job success；修复 release-gate `go mod download` 模块缓存）；本地 Kratos 实际部署验证记录见 [`kratos_deployment_validation_2026-12-29.md`](kratos_deployment_validation_2026-12-29.md)（mTLS/SNI+轮换 9m soak、shadow 0 失配、canary/重启/优雅停止；仍为本地 loopback 证据，真实外部环境长稳/评审/生产放行仍待）。**性能残余处置（2026-12-29）**：Tier B 50k 按 N100 容量档参考阈值达标（非延迟承诺）；三套生产模板收紧 `max_queued_bytes=2MiB`/`slow_consumer_max_drops=1`（大消息 fast 100%、瞬态 p99 1.8–4.7s 边界披露）；writer pool 保持 opt-in false 定案；50k/pool4 1 小时**本地 loopback** soak PASS（echo/广播 100%、0 错误、清理归零），真实生产网络长稳仍未完成。
+> **2026-12-29 后续更新（当前状态）**：`ubuntu-latest` 固定环境基线已关闭（run `52446986163`，sha256 `82b45bff...`；Nightly run `52459486644` success）；`Map.Range` 代码级回滚、pool16 50k 容量与 16/16 慢消费者矩阵（含 loadtest 广播完整率窗口遮蔽修复后重跑 16/16 PASS）已有证据；5–10% 大消息慢消费者边界**已评估**（默认 performance 配置隔离不成立，小队列配置有界隔离，见 [`../performance/slow_consumer_large_message_eval_2026-12-29.md`](../performance/slow_consumer_large_message_eval_2026-12-29.md)）；批处理收益**已评估**（默认保持 `SetSpaceBroadcastBatchSize=1`、`writer_pool_batch_size=32`、`writer_pool_enabled=false`，见 [`../performance/broadcast_batch_validation_2026-12-29.md`](../performance/broadcast_batch_validation_2026-12-29.md)）；Prometheus 已提供 opt-in 导出 API（28 项指标，默认输出不变，生产需显式挂载，见 [`prometheus_writerpool_export_2026-12-29.md`](prometheus_writerpool_export_2026-12-29.md)）；当前 `main` `9f67227` 的 CI run `52474423961` 9/9 success；`release.yml` 远端当时仍 `total_count=0`（**历史时点注记**：该状态仅属 2026-12-29 早前记录；后续受控 tag 实跑 run `52514471246` 已 5/5 success，仅覆盖历史提交 `8d12b24`，不代表当前 HEAD `e24faca`，见下）。**仍未关闭外部项**：生产长期 shadow、部署侧真实 mTLS/SNI 长稳、正式独立评审/签核、生产部署与灰度；30m/1h 本地 loopback 已 PASS（1h 证据 `writer-pool-soak-50k-1h-2026-12-29-*`），但真实生产网络/目标硬件长稳未完成、需如实披露。**2026-12-29 最新**：远端 `release.yml` 实跑已通过（run `52514471246`，head `8d12b24`，5/5 job success；修复 release-gate `go mod download` 模块缓存）；本地 Kratos 实际部署验证记录见 [`kratos_deployment_validation_2026-12-29.md`](kratos_deployment_validation_2026-12-29.md)（mTLS/SNI+轮换 9m soak、shadow 0 失配、canary/重启/优雅停止；仍为本地 loopback 证据，真实外部环境长稳/评审/生产放行仍待）。**性能残余处置（2026-12-29）**：Tier B 50k 按 N100 容量档参考阈值达标（非延迟承诺）；三套生产模板收紧 `max_queued_bytes=2MiB`/`slow_consumer_max_drops=1`（大消息 fast 100%、瞬态 p99 1.8–4.7s 边界披露）；writer pool 保持 opt-in false 定案；50k/pool4 1 小时**本地 loopback** soak PASS（echo/广播 100%、0 错误、清理归零），真实生产网络长稳仍未完成。**当前状态注记**：`release.yml` 远端已由受控 tag 实跑 run `52514471246` **5/5 success**（head `8d12b24`，仅覆盖历史提交，不代表当前 HEAD `e24faca`），该项已关闭；其余外部项（生产长期 shadow、部署侧真实 mTLS/SNI 长稳、正式独立评审/签核、生产外部部署与灰度、真实生产网络/目标硬件/独立 driver 长稳）仍未完成；本地 30m/1h、pool16 50k、慢消费者 16/16、`Map.Range` 回滚演练、ubuntu 基线均为本地/仓库证据，不替代外部签核。
 
 ## 2. 基线与证据口径
 
@@ -48,7 +48,7 @@
   - 正式签核前仍需评审确认上述环境差异及适用范围。
 - 本地证据均为单机 loopback/本地工具链结果，**不是生产网络 RTT、TLS 或 SLA 证据**。
 - 文中 hash 均为 SHA-256，直接内嵌在本文表格中作为持久记录。本轮使用的临时清单（`/tmp/preprod-wsx/shadow.sha256`、`/tmp/preprod-wsx/tls-static.sha256`、`/tmp/preprod-wsx/tls-reload.sha256`）位于 `/tmp`，不随仓库持久化，仅可用于本轮 `sha256sum -c` 交叉核对；正式归档以本文内嵌 hash 为准。
-- `testdata/bench/` 下本轮新增的 shadow 4 个文件、TLS 静态 4 个文件、TLS 热更新 5 个文件（含配置）、当前提交 50k 10m soak 4 个文件已随提交 `b1eb529` 归档；`/tmp/rollback_rerun_report.md`、`/tmp/tls_tests_report.md` 为临时本地报告，建议正式归档时复制到仓库证据目录或评审附件。
+- `testdata/bench/` 下本轮新增的 shadow 4 个文件、TLS 静态 4 个文件、TLS 热更新 5 个文件（含配置）、当前提交 50k 10m soak 4 个文件已随提交 `b1eb529` 归档；`/tmp/rollback_rerun_report.md`、`/tmp/tls_tests_report.md`、`/tmp/faultinject_repro/locksample_stress.txt` 及 `/tmp/preprod-wsx/` 配置/临时清单为临时本地文件，**临时文件未归档/需补归档**，建议正式归档时复制到仓库证据目录或评审附件。
 - **原则**：§4 中所有外部/待办项必须由实际执行产生原始 JSON/TXT/CI 日志与 hash，或由正式评审明确记录豁免；不得填写推测数值、占位 PASS 或伪造签名。
 
 ## 3. 已完成本地项（含证据、hash 与命令）
@@ -57,7 +57,7 @@
 
 **配置与环境**：
 
-- 临时配置：`/tmp/preprod-wsx/config.performance.shadow.json`（SHA-256 `df2ea375fa5c3e817a3e2965c025a9e8de42ae9ffc4cd2d3e322e88704f63e2e`），关键项：`heartbeat_scan_mode=shadow`、`space_manager_mode=shadow`、`heartbeat_time_seconds=15`、`max_connections=50000`、`async_broadcast=true`、`shared_payload_single_charge=true`、`server_clients_shards=16`、`callback_control_enabled=true`、`require_tls=false`；服务端 `-write-model pool -write-workers 4`。
+- 临时配置：`/tmp/preprod-wsx/config.performance.shadow.json`（SHA-256 `df2ea375fa5c3e817a3e2965c025a9e8de42ae9ffc4cd2d3e322e88704f63e2e`；**临时文件未归档/需补归档**），关键项：`heartbeat_scan_mode=shadow`、`space_manager_mode=shadow`、`heartbeat_time_seconds=15`、`max_connections=50000`、`async_broadcast=true`、`shared_payload_single_charge=true`、`server_clients_shards=16`、`callback_control_enabled=true`、`require_tls=false`；服务端 `-write-model pool -write-workers 4`。
 - 工具链：`GOTOOLCHAIN=go1.26.12`。
 - 负载：`stages=100,300,1000,2000`，每档 `hold=30s`，`send-interval=2s`，`broadcast-interval=1s`，`ramp-workers=64`，服务端总时长约 160s（`duration_ms=160009`）；独立 server/client 进程，本地 loopback `ws://127.0.0.1:18180/`。
 
@@ -76,7 +76,7 @@
 | `testdata/bench/preprod-shadow-ramp-performance-2026-12-28-linux-amd64-go1.26.12-driver-only.json` | `cbae70f104cce375424eb723f50520c2c78e0115b95779fa9ef44345ebf6f66a` |
 | `testdata/bench/preprod-shadow-ramp-performance-2026-12-28-linux-amd64-go1.26.12-driver-only.txt` | `71cf93617c7435647842a4e4fc820f4970952943248ddf7ba704edd38fa534f1` |
 
-- 校验：将上表 4 个 hash 与 `sha256sum <对应文件>` 输出比对；临时清单 `/tmp/preprod-wsx/shadow.sha256` 仅本轮可用（`sha256sum -c /tmp/preprod-wsx/shadow.sha256`），不随仓库持久化。
+- 校验：将上表 4 个 hash 与 `sha256sum <对应文件>` 输出比对；临时清单 `/tmp/preprod-wsx/shadow.sha256` 仅本轮可用（`sha256sum -c /tmp/preprod-wsx/shadow.sha256`），不随仓库持久化（**临时文件未归档/需补归档**）。
 
 **复现命令**：
 
@@ -117,7 +117,7 @@ GOTOOLCHAIN=go1.26.12 go build -o /tmp/preprod-wsx/loadtest-shadow ./scripts/loa
 | §3.2 协议/畸形帧/connect 回退 | PASS（退出码 0） | `TestProtocolDefaultE2E`、`TestMalformedFramePolicies`、`./internal/protocol`、`./connect` 全过 |
 | §3.3 `Map.Range` 回滚核对 | PASS（退出码 0） | 普通/`-race`/覆盖率均过；`coverage: 100.0% of statements`；基准 3 次均 `0 allocs/op`（未执行旧实现代码改动演练；**2026-12-29 已完成代码级回滚演练**，见 [`migration_rollback_review_2026-12-27.md`](migration_rollback_review_2026-12-27.md) §5） |
 | §3.4 所有权发送/帧池与 TLS opt-in | PASS（退出码 0） | 根包 3 项所有权测试通过；`TestPayloadLeaseFramepoolTerminalPaths` 在 `./internal/framepool` 单独通过；TLS opt-in 回滚测试通过 |
-| §3.5 静态与发布门禁 | PASS（退出码 0） | `gofmt`/`go vet`/`git diff --check` 干净；`releasecheck: OK`；`lockgraph: OK (80 nodes, 42 edges, 143 unresolved)`（143 为基线既有计数） |
+| §3.5 静态与发布门禁 | PASS（退出码 0） | `gofmt`/`go vet`/`git diff --check` 干净；`releasecheck: OK`；`lockgraph: OK (80 nodes, 42 edges, 143 unresolved)`（**历史基线执行记录**；当前基线为 **119 节点 / 103 边 / 197 未解析**（100/56/157 为历史），HEAD `e24faca`） |
 
 **复跑命令（完整命令与耗时见报告；均退出码 0）**：
 
@@ -134,7 +134,7 @@ go test -count=1 -run '^TestMalformedFramePolicies$' .
 go test -count=1 ./internal/protocol
 go test -count=1 ./connect
 
-# 3.3 Map.Range 回滚核对（未执行旧实现代码改动演练）
+# 3.3 Map.Range 回滚核对（2026-12-28 历史：当时未执行旧实现代码改动演练；2026-12-29 已完成，见下方更新）
 
 > **2026-12-29 更新**：旧实现代码级回滚演练已在临时 worktree 真实执行并恢复，证据 `testdata/bench/rollback-drill-2026-12-29-maprange-*`，见 [`migration_rollback_review_2026-12-27.md`](migration_rollback_review_2026-12-27.md) §5；本节其余命令为 2026-12-28 只读复跑历史记录。
 go test -count=1 ./internal/pkg/concurrentmap
@@ -157,7 +157,7 @@ go run scripts/lockgraph/main.go -check -baseline docs/design/lock_graph.json
 
 ### 3.3 TLS/mTLS/SNI 本地库测试
 
-- 报告：`/tmp/tls_tests_report.md`（SHA-256 `78cff19a821bb7e70843e2f6429d568186558764284f514cd1a6286f1eff1ef2`）；执行环境 `go1.27.5-X:nodwarf5 linux/amd64`。
+- 报告：`/tmp/tls_tests_report.md`（SHA-256 `78cff19a821bb7e70843e2f6429d568186558764284f514cd1a6286f1eff1ef2`；**临时文件未归档/需补归档**）；执行环境 `go1.27.5-X:nodwarf5 linux/amd64`。
 - 结果：两组命令均退出码 0；TLS/Reload/mTLS/SNI 相关 **12 个关联测试全部 PASS**（其中包含 §6 矩阵回归 6 项，矩阵 6 项与关联 12 项有重叠；报告共记录 2/2 命令、18/18 测试用例执行通过），无 DATA RACE。初次矩阵回归输出包耗时 1.675s，补充关联测试包耗时 2.099s（均启用 `-race -count=1`）。
 - 覆盖内容：SNI 选择与优先级、mTLS 校验、`RequireTLS` 与可信代理、证书文件模式与自定义 mTLS/SNI 优先级、握手证书/SNI 边界、`tls.Config` 深拷贝隔离、reload 失败/重复/竞态、证书 watcher 轮询与干净停止、`RequireTLS` 语义保持等。
 
@@ -178,7 +178,7 @@ go test -race -count=1 -v -run 'TestTLSReloadSlotHelpersAndDefaultOff|TestReload
 
 **配置与环境**：
 
-- 临时配置：`/tmp/preprod-wsx/security-reload.json`（profile `security`，未归档到仓库；关键项：`require_tls=true`、`max_connections=10000`、`callback_control_enabled=true`、`write_model=perconn`、`write_pool_workers=4`；证书为本地自签测试证书）。正式归档时需补充配置快照。
+- 临时配置：`/tmp/preprod-wsx/security-reload.json`（profile `security`，未归档到仓库，**临时文件未归档/需补归档**；关键项：`require_tls=true`、`max_connections=10000`、`callback_control_enabled=true`、`write_model=perconn`、`write_pool_workers=4`；证书为本地自签测试证书）。正式归档时需补充配置快照。
 - 工具链：`GOTOOLCHAIN=go1.26.12`；独立 server/driver 进程，本地 loopback `wss://127.0.0.1:18443/`，服务端 `-server-duration 90s`、`-stats-interval 5s`，driver `-mode ramp -stages 50,100 -hold 25s`、`send-interval=2s`、`broadcast-interval=1s`。
 
 **结果摘要**：
@@ -195,7 +195,7 @@ go test -race -count=1 -v -run 'TestTLSReloadSlotHelpersAndDefaultOff|TestReload
 | `testdata/bench/preprod-security-tls-static-server-2026-12-28-linux-amd64-go1.26.12.json` | `05d981a48ce3e45d591f709623d009cdba80cbc33733103b02cb46eb9e13569b` |
 | `testdata/bench/preprod-security-tls-static-server-2026-12-28-linux-amd64-go1.26.12.txt` | `7689fceed6489dc74c0827ab9c669545a9a91c229e4b5ac882ffa704ee1f672a` |
 
-- 校验：将上表 4 个 hash 与 `sha256sum <对应文件>` 输出比对；临时清单 `/tmp/preprod-wsx/tls-static.sha256` 仅本轮可用，不随仓库持久化。
+- 校验：将上表 4 个 hash 与 `sha256sum <对应文件>` 输出比对；临时清单 `/tmp/preprod-wsx/tls-static.sha256` 仅本轮可用，不随仓库持久化（**临时文件未归档/需补归档**）。
 
 **复现要点**：使用 `GOTOOLCHAIN=go1.26.12 go build -o /tmp/preprod-wsx/loadtest-tls ./scripts/loadtest`；server 以 `-role server -profile security -config ... -cert <server-chain.pem> -key <server.key> -listen 127.0.0.1:18443 -server-duration 90s -stats-interval 5s -broadcast-interval 1s -write-model perconn -write-workers 4` 启动；driver 以 `-role client -profile security -config ... -cert <CA/chain.pem> -key <server.key> -server-url wss://127.0.0.1:18443/ -mode ramp -stages 50,100 -hold 25s -send-interval 2s -broadcast-interval 1s -max-goroutines 300000` 启动。证书路径为临时 `/tmp` 自签测试证书，正式复现需生成并保存对应测试证书。
 
@@ -226,7 +226,7 @@ go test -race -count=1 -v -run 'TestTLSReloadSlotHelpersAndDefaultOff|TestReload
 | `testdata/bench/preprod-tls-reload-serial-observation-2026-12-28.txt` | `13881eec874eda23d7bb2c0e17711e193f39ad7379949e9118e64a3bec8c390b` |
 | `testdata/bench/preprod-tls-reload-server-pass-2026-12-28-linux-amd64-go1.26.12.txt` | `b493ffe06e5ab8f2d1db3b130093de0f3c7323aa72e87bb11277511c516275a3` |
 
-- 校验：将上表 5 个 hash 与 `sha256sum <对应文件>` 输出比对；临时清单 `/tmp/preprod-wsx/tls-reload.sha256` 仅本轮可用，不随仓库持久化。
+- 校验：将上表 5 个 hash 与 `sha256sum <对应文件>` 输出比对；临时清单 `/tmp/preprod-wsx/tls-reload.sha256` 仅本轮可用，不随仓库持久化（**临时文件未归档/需补归档**）。
 - 临时原始日志对应关系：`/tmp/tls-repro/server-pass.txt` → `preprod-tls-reload-server-pass-...txt`；`/tmp/tls-repro/driver-pass.txt` → `preprod-tls-reload-driver-pass-...txt`；`/tmp/tls-repro/rotate-pass.log` → `preprod-tls-reload-rotations-...txt`；`/tmp/tls-repro/server-serial.txt` → `preprod-tls-reload-serial-observation-...txt`。
 
 > 说明：这是本地 loopback 短时 TLS 证书热更新 soaking（最高 100 连接、16 次轮换），不覆盖 mTLS/SNI/部署代理链路、证书过期窗口或重启恢复，也不替代部署侧长稳。
@@ -234,7 +234,7 @@ go test -race -count=1 -v -run 'TestTLSReloadSlotHelpersAndDefaultOff|TestReload
 ### 3.6 CI `faultinject` 根因修复与 `leak` 基线竞态修复（远端 CI 已通过）
 
 - 根因：CI run `52310633935` 的 `faultinject`（`ws_faultinject`）中，`internal/pkg/pool/lock_sample_test.go` 的 `TestPoolLockSampleContentionDeterministicWithFakeClock` 在 `unlock` 之前执行 `close(done)`，测试主 goroutine 收到 `done` 后调用 `Stats()` 并在 `Stats->lock` 阻塞，与持锁方形成测试死锁（本地复现超时堆栈已确认）。
-- 修复：调整为先 `p.unlock()` 再 `close(done)`；本地独立运行该测试通过，`-count=500` 压力通过（`/tmp/faultinject_repro/locksample_stress.txt`），完整 `ws_faultinject` race 复跑通过。
+- 修复：调整为先 `p.unlock()` 再 `close(done)`；本地独立运行该测试通过，`-count=500` 压力通过（`/tmp/faultinject_repro/locksample_stress.txt`，**临时文件未归档/需补归档**），完整 `ws_faultinject` race 复跑通过。
 - `callback_control_test.go` 同时增加了诊断循环（记录未稳定时的 `ServerStats`），本地通过。
 - **远端验证**：`b1eb529` 与 `3c8e200` 推送后，CI run `52328910217` 全部 9 个 job 通过；run `52327699330` 的 `leak` 失败已定位为 `TestConnectClientPerConnectionGoroutines` 采样基线竞态并由 `3c8e200` 修复（`count=100` 本地压力通过）。
 
@@ -385,7 +385,7 @@ GOTOOLCHAIN=go1.26.12 go build -o /tmp/loadtest-wsx ./scripts/loadtest
 - **环境 Provenance 差异（已关闭，2026-12-29）**：仓库声明的 Go 版本统一为 go1.27.5；历史 loadtest 灰度/长稳证据保留 `GOTOOLCHAIN=go1.26.12` 记录，新基准基线与库级验证统一使用 go1.27.5，不再作为签核差异项。
 - **TLS 部署验证缺口**：库级测试、本地 TLS 静态/热更新 soaking 与 2026-12-29 本地 mTLS+SNI harness soak 通过，不等于部署侧 mTLS/SNI/证书轮换/代理链路长期稳定；部署环境验证仍需外部执行。
 - **基线来源风险**：N100 本地产出的 benchstat 基线不能替代 `ubuntu-latest` 固定环境基线；不同机器/工作树差异可能导致不可比 delta。（**2026-12-29 更新**：`ubuntu-latest` 正式基线已由 `bench-baseline.yml` run `52446986163` 生成并替换，Nightly run `52459486644` success，该项风险已关闭；历史 N100 基线保留为历史证据。）
-- **长稳观测保留项**：历史 soak 仍有 `WriterPoolSlowWriters=13`、关闭窗口 `StopNotifyDropped=4,804`、稳定段 overflow gauge 快照 1（末值 0）、driver RSS 峰值 4.12GiB 等非门禁现象；`pool16` 未测，慢消费者完整矩阵未穷举（按既有记录）。（**2026-12-29 更新**：pool16 50k 容量与 `0/1/5/10% × workers 1/4/8/16` 16 组矩阵均已补测 PASS；5–10% 大消息边界已评估，默认配置隔离不成立、小队列配置有界隔离；30m/1h 本地 loopback 已 PASS（1h 证据 `writer-pool-soak-50k-1h-2026-12-29-*`），真实生产网络长稳仍待。）这些不代表失败，但需在生产观察中继续监控。
+- **长稳观测保留项**：历史 soak 仍有 `WriterPoolSlowWriters=13`、关闭窗口 `StopNotifyDropped=4,804`、稳定段 overflow gauge 快照 1（末值 0）、driver RSS 峰值 4.12GiB 等非门禁现象；`pool16` 未测、慢消费者完整矩阵未穷举为 **2026-12-28 历史记录**。（**2026-12-29 更新**：pool16 50k 容量与 `0/1/5/10% × workers 1/4/8/16` 16 组矩阵均已补测 PASS；5–10% 大消息边界已评估，默认配置隔离不成立、小队列配置有界隔离；30m/1h 本地 loopback 已 PASS（1h 证据 `writer-pool-soak-50k-1h-2026-12-29-*`），真实生产网络长稳仍待。）这些不代表失败，但需在生产观察中继续监控。
 - **默认策略**：writer 池仍为 `writer_pool_enabled=false` opt-in；其余新能力保持既有默认/opt-in 边界；未获得正式签核前不得默认开启。
 
 ### 6.2 回滚原则与操作面

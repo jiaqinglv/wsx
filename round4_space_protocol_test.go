@@ -605,20 +605,21 @@ func TestRound4TransportRefreshAndBinaryRouterBinding(t *testing.T) {
 
 	prevCalls := 0
 	srv := covServer()
-	srv.OnBinaryMessage = func(uint32, *Client, *[]byte) error {
+	srv.SetOnBinaryMessage(func(uint32, *Client, *[]byte) error {
 		prevCalls++
 		return nil
-	}
+	})
 	if err := r.BindServer(srv); err != nil {
 		t.Fatalf("BindServer merge: %v", err)
 	}
-	if err := srv.OnBinaryMessage(1, nil, nil); err != nil || prevCalls != 0 {
+	handler := srv.currentBinaryHandler()
+	if err := handler(1, nil, nil); err != nil || prevCalls != 0 {
 		t.Fatalf("known route err=%v prevCalls=%d", err, prevCalls)
 	}
-	if err := srv.OnBinaryMessage(2, nil, nil); err != nil || prevCalls != 1 {
+	if err := handler(2, nil, nil); err != nil || prevCalls != 1 {
 		t.Fatalf("unknown route fallback err=%v prevCalls=%d", err, prevCalls)
 	}
-	if err := srv.OnBinaryMessage(3, nil, nil); !errors.Is(err, knownErr) || prevCalls != 1 {
+	if err := handler(3, nil, nil); !errors.Is(err, knownErr) || prevCalls != 1 {
 		t.Fatalf("known error should not fallback: err=%v prevCalls=%d", err, prevCalls)
 	}
 
@@ -644,8 +645,12 @@ func TestRound4TransportRefreshAndBinaryRouterBinding(t *testing.T) {
 		}(rr)
 	}
 	wg.Wait()
+	concHandler := concSrv.currentBinaryHandler()
+	if concHandler == nil {
+		t.Fatal("concurrent BindServer did not publish handler")
+	}
 	for i := uint32(10); i < 14; i++ {
-		if err := concSrv.OnBinaryMessage(i, nil, nil); err != nil {
+		if err := concHandler(i, nil, nil); err != nil {
 			t.Fatalf("merged concurrent route %d err = %v", i, err)
 		}
 	}

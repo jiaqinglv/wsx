@@ -61,8 +61,10 @@ type broadcastAuthRequest struct {
 	callbackReturned bool
 	abandoned        bool
 	settled          bool
-	timer            *time.Timer
 	stopCtx          func() bool
+
+	// authTimeoutIndex 为集中超时最小堆中的下标（仅由 h.mu 保护）；-1 表示未登记。
+	authTimeoutIndex int
 }
 
 // inAuthCallback 检查 gid 是否正在执行本任务的活动认证回调。
@@ -182,22 +184,20 @@ func (req *broadcastAuthRequest) setStopCtx(stopCtx func() bool) {
 	req.mu.Unlock()
 }
 
-// stopAux 停止并释放该请求的超时 timer 与 ctx 取消监听。
+// stopAux 释放该请求的 ctx 取消监听并从集中超时最小堆摘除。
 func (req *broadcastAuthRequest) stopAux() {
 	if req == nil {
 		return
 	}
 	req.mu.Lock()
-	timer := req.timer
 	stopCtx := req.stopCtx
-	req.timer = nil
 	req.stopCtx = nil
 	req.mu.Unlock()
-	if timer != nil {
-		timer.Stop()
-	}
 	if stopCtx != nil {
 		stopCtx()
+	}
+	if req.hub != nil {
+		req.hub.removeAuthTimeout(req)
 	}
 }
 
@@ -213,9 +213,9 @@ func (req *broadcastAuthRequest) markAbandoned() {
 	req.mu.Unlock()
 }
 
-// submitAuthRequest 尝试占用固定认证槽位并异步派发一次认证回调；槽位耗尽立即失败关闭。
-// 单请求仅启动一个回调 goroutine；超时由 time.AfterFunc 触发，任务中止/取消/停止/删除
-// 经 task.abortAuthRequests 同步收敛，ctx 取消经 context.AfterFunc 监听。
+// submitAuthRequest 尝试占用固定认证槽位并提交一次认证回调到固定 worker 池；
+// 槽位耗尽立即失败关闭。超时由 hub 集中超时轮调度，任务中止/取消/停止/删除经
+// task.abortAuthRequests 同步收敛，ctx 取消经 context.AfterFunc 监听。
 func (h *spaceBroadcastHub) submitAuthRequest(task *broadcastTask, auth SpaceAuth, policyVersion uint64, member spaceMember) {
 	if h == nil || task == nil {
 		return
@@ -228,30 +228,26 @@ func (h *spaceBroadcastHub) submitAuthRequest(task *broadcastTask, auth SpaceAut
 	task.pendingAuth++
 	task.mu.Unlock()
 	req := &broadcastAuthRequest{
-		hub:           h,
-		task:          task,
-		space:         task.space,
-		member:        member,
-		auth:          auth,
-		policyVersion: policyVersion,
-		deadline:      time.Now().Add(h.cfg.authTimeout),
+		hub:              h,
+		task:             task,
+		space:            task.space,
+		member:           member,
+		auth:             auth,
+		policyVersion:    policyVersion,
+		deadline:         time.Now().Add(h.cfg.authTimeout),
+		authTimeoutIndex: -1,
 	}
 	task.trackAuthRequest(req)
-	// 安装超时与 ctx 监听后再启动回调，确保回调返回时 timer 已就绪；
-	// 超时/取消回调均通过 claimSettle 保证与结果路径互斥单次 settle。
-	timer := time.AfterFunc(time.Until(req.deadline), func() {
-		h.finishAuthTimeout(req)
-	})
-	req.mu.Lock()
-	req.timer = timer
-	req.mu.Unlock()
+	// 安装 ctx 监听与集中超时登记后再做中止补判；各路径通过 claimSettle 互斥单次 settle。
 	if ctx := task.ctx; ctx != nil && ctx.Done() != nil {
 		req.setStopCtx(context.AfterFunc(ctx, func() {
 			h.finishAuthAborted(req)
 		}))
 	}
+	h.registerAuthTimeout(req)
 	// 若中止在登记前已发生，requestAbort 未看到该请求，此处补判并立即收敛；
-	// 回调 goroutine 仍按既有语义启动，其迟回结果由 claimSettle 忽略并释放残留/槽位。
+	// 已取得槽位的请求仍入队由固定 worker 执行回调，其迟回结果由 claimSettle 忽略
+	// 并在回调真实返回后释放残留/槽位，避免队列丢失或槽位泄漏。
 	if task.abortCh != nil {
 		select {
 		case <-task.abortCh:
@@ -259,11 +255,239 @@ func (h *spaceBroadcastHub) submitAuthRequest(task *broadcastTask, auth SpaceAut
 		default:
 		}
 	}
-	go h.runAuthCallback(req)
+	h.enqueueAuthRequest(req)
 }
 
-// runAuthCallback 在独立 goroutine 中锁外执行用户回调并隔离 panic；
-// 槽位仅在回调真实返回（含 panic recover）后释放。
+// authWorkerLimit 返回归一化后的认证 worker 上限（默认 4，范围 1..64）。
+func (h *spaceBroadcastHub) authWorkerLimit() int {
+	limit := h.cfg.authWorkers
+	if limit < 1 {
+		limit = defaultSpaceBroadcastAuthWorkers
+	}
+	if limit > maxSpaceBroadcastAuthWorkers {
+		limit = maxSpaceBroadcastAuthWorkers
+	}
+	return limit
+}
+
+// wakeAuthLocked 唤醒全部空闲认证 worker 重新检查队列/状态；调用方必须持有 h.mu。
+func (h *spaceBroadcastHub) wakeAuthLocked() {
+	if h.authWake != nil {
+		close(h.authWake)
+	}
+	h.authWake = make(chan struct{})
+}
+
+// enqueueAuthRequest 将已取得槽位的请求按 FIFO 加入认证队列并按需补充固定 worker。
+func (h *spaceBroadcastHub) enqueueAuthRequest(req *broadcastAuthRequest) {
+	h.mu.Lock()
+	if h.authWake == nil {
+		h.authWake = make(chan struct{})
+	}
+	h.authQueue = append(h.authQueue, req)
+	h.authInFlight++
+	need := h.authWorkerLimit() - h.authWorkersRunning
+	if need > len(h.authQueue) {
+		need = len(h.authQueue)
+	}
+	if need > 0 {
+		h.authWorkersRunning += need
+		for i := 0; i < need; i++ {
+			go h.authWorkerLoop()
+		}
+	}
+	h.wakeAuthLocked()
+	h.mu.Unlock()
+}
+
+// authWorkerLoop 是固定认证 worker 池成员：FIFO 消费队列请求，队列暂空但仍有在途
+// 回调时等待唤醒以复用 worker；无在途请求或 hub 停止时退出且不泄漏 goroutine。
+func (h *spaceBroadcastHub) authWorkerLoop() {
+	defer h.authWorkerExited()
+	for {
+		h.mu.Lock()
+		if len(h.authQueue) > 0 {
+			req := h.authQueue[0]
+			h.authQueue[0] = nil
+			h.authQueue = h.authQueue[1:]
+			if len(h.authQueue) == 0 {
+				h.authQueue = nil
+			}
+			h.authWorkersBusy++
+			h.mu.Unlock()
+			h.runAuthCallback(req)
+			h.mu.Lock()
+			if h.authWorkersBusy > 0 {
+				h.authWorkersBusy--
+			}
+			h.mu.Unlock()
+			continue
+		}
+		if h.authInFlight == 0 || h.stoppingFlag.Load() {
+			h.mu.Unlock()
+			return
+		}
+		wake := h.authWake
+		h.mu.Unlock()
+		<-wake
+	}
+}
+
+// authWorkerExited 递减认证 worker 计数并在停止且无等待中的空闲 worker 时收敛通知。
+func (h *spaceBroadcastHub) authWorkerExited() {
+	h.mu.Lock()
+	if h.authWorkersRunning > 0 {
+		h.authWorkersRunning--
+	}
+	h.maybeCloseWorkersDoneLocked()
+	h.mu.Unlock()
+}
+
+// authCallbackDone 在回调（含结果收敛）真实返回后递减在途计数并释放空闲 worker。
+func (h *spaceBroadcastHub) authCallbackDone() {
+	h.mu.Lock()
+	if h.authInFlight > 0 {
+		h.authInFlight--
+	}
+	if h.authInFlight == 0 {
+		h.wakeAuthLocked()
+	}
+	h.mu.Unlock()
+}
+
+// registerAuthTimeout 将请求登记到按 deadline 排序的集中超时最小堆并重设唯一定时器；
+// 若登记并发期间请求已 settle，则立即摘除以避免遗留超时项。
+func (h *spaceBroadcastHub) registerAuthTimeout(req *broadcastAuthRequest) {
+	h.mu.Lock()
+	h.pushAuthTimeoutLocked(req)
+	h.scheduleAuthTimeoutLocked()
+	h.mu.Unlock()
+	req.mu.Lock()
+	settled := req.settled
+	req.mu.Unlock()
+	if settled {
+		h.removeAuthTimeout(req)
+	}
+}
+
+// pushAuthTimeoutLocked 将请求追加到最小堆并按 deadline 上滤；调用方必须持有 h.mu。
+func (h *spaceBroadcastHub) pushAuthTimeoutLocked(req *broadcastAuthRequest) {
+	idx := len(h.authTimeouts)
+	h.authTimeouts = append(h.authTimeouts, req)
+	req.authTimeoutIndex = idx
+	h.siftAuthTimeoutUpLocked(idx)
+}
+
+// swapAuthTimeoutLocked 交换最小堆两个槽位并同步回写下标。
+func (h *spaceBroadcastHub) swapAuthTimeoutLocked(i, j int) {
+	h.authTimeouts[i], h.authTimeouts[j] = h.authTimeouts[j], h.authTimeouts[i]
+	h.authTimeouts[i].authTimeoutIndex = i
+	h.authTimeouts[j].authTimeoutIndex = j
+}
+
+// siftAuthTimeoutUpLocked 自下标 i 向上维护最小堆性质。
+func (h *spaceBroadcastHub) siftAuthTimeoutUpLocked(i int) {
+	for i > 0 {
+		parent := (i - 1) / 2
+		if !h.authTimeouts[i].deadline.Before(h.authTimeouts[parent].deadline) {
+			break
+		}
+		h.swapAuthTimeoutLocked(i, parent)
+		i = parent
+	}
+}
+
+// siftAuthTimeoutDownLocked 自下标 i 向下维护最小堆性质。
+func (h *spaceBroadcastHub) siftAuthTimeoutDownLocked(i int) {
+	n := len(h.authTimeouts)
+	for {
+		left := 2*i + 1
+		if left >= n {
+			return
+		}
+		smallest := left
+		if right := left + 1; right < n && h.authTimeouts[right].deadline.Before(h.authTimeouts[left].deadline) {
+			smallest = right
+		}
+		if !h.authTimeouts[smallest].deadline.Before(h.authTimeouts[i].deadline) {
+			return
+		}
+		h.swapAuthTimeoutLocked(i, smallest)
+		i = smallest
+	}
+}
+
+// removeAuthTimeout 从集中超时最小堆 O(log n) 摘除请求并按需重设/停止唯一定时器。
+func (h *spaceBroadcastHub) removeAuthTimeout(req *broadcastAuthRequest) {
+	h.mu.Lock()
+	removed := h.removeAuthTimeoutLocked(req)
+	if removed {
+		h.scheduleAuthTimeoutLocked()
+	}
+	h.mu.Unlock()
+}
+
+// removeAuthTimeoutLocked 在持有 h.mu 时按登记下标摘除请求并维护堆性质。
+func (h *spaceBroadcastHub) removeAuthTimeoutLocked(req *broadcastAuthRequest) bool {
+	idx := req.authTimeoutIndex
+	if idx < 0 || idx >= len(h.authTimeouts) || h.authTimeouts[idx] != req {
+		return false
+	}
+	last := len(h.authTimeouts) - 1
+	if idx != last {
+		h.swapAuthTimeoutLocked(idx, last)
+	}
+	h.authTimeouts[last] = nil
+	req.authTimeoutIndex = -1
+	h.authTimeouts = h.authTimeouts[:last]
+	if idx < last {
+		h.siftAuthTimeoutUpLocked(idx)
+		h.siftAuthTimeoutDownLocked(idx)
+	}
+	return true
+}
+
+// scheduleAuthTimeoutLocked 依据超时轮最早 deadline 创建/重置/停止唯一共享定时器。
+func (h *spaceBroadcastHub) scheduleAuthTimeoutLocked() {
+	if len(h.authTimeouts) == 0 {
+		if h.authTimer != nil {
+			h.authTimer.Stop()
+			h.authTimer = nil
+		}
+		return
+	}
+	delay := time.Until(h.authTimeouts[0].deadline)
+	if delay < 0 {
+		delay = 0
+	}
+	if h.authTimer == nil {
+		h.authTimer = time.AfterFunc(delay, h.authTimeoutTimerFired)
+	} else {
+		h.authTimer.Reset(delay)
+	}
+}
+
+// authTimeoutTimerFired 由唯一共享定时器触发：锁内摘除全部到期请求并重设下一轮，
+// 锁外逐一按超时 fail-closed 收敛。
+func (h *spaceBroadcastHub) authTimeoutTimerFired() {
+	now := time.Now()
+	var expired []*broadcastAuthRequest
+	h.mu.Lock()
+	for len(h.authTimeouts) > 0 && !h.authTimeouts[0].deadline.After(now) {
+		req := h.authTimeouts[0]
+		h.removeAuthTimeoutLocked(req)
+		expired = append(expired, req)
+	}
+	h.scheduleAuthTimeoutLocked()
+	h.mu.Unlock()
+	for _, req := range expired {
+		h.finishAuthTimeout(req)
+	}
+}
+
+// runAuthCallback 在固定池 worker 中锁外执行用户回调并隔离 panic；
+// 槽位仅在回调真实返回（含 panic recover）后释放；回调返回时仍按 deadline
+// 判定超时 fail-closed，避免集中轮询竞态下放行已过期回调结果。
 func (h *spaceBroadcastHub) runAuthCallback(req *broadcastAuthRequest) {
 	scope := &callbackScope{}
 	gid := scope.goroutineID()
@@ -276,7 +500,6 @@ func (h *spaceBroadcastHub) runAuthCallback(req *broadcastAuthRequest) {
 	req.mu.Lock()
 	req.callbackReturned = true
 	abandoned := req.abandoned
-	timer := req.timer
 	req.mu.Unlock()
 	if abandoned && h.hub != nil {
 		h.hub.ReleaseAuthResidual()
@@ -284,16 +507,12 @@ func (h *spaceBroadcastHub) runAuthCallback(req *broadcastAuthRequest) {
 	if h.hub != nil {
 		h.hub.ReleaseAuthSlot()
 	}
-	h.handleAuthCallbackResult(req, broadcastAuthResult{allowed: allowed, panicErr: panicErr}, timer)
-}
-
-// handleAuthCallbackResult 处理回调结果并在 timer 已到期时按超时 fail-closed。
-func (h *spaceBroadcastHub) handleAuthCallbackResult(req *broadcastAuthRequest, res broadcastAuthResult, timer *time.Timer) {
-	if timer != nil && !timer.Stop() {
+	if !req.deadline.IsZero() && !time.Now().Before(req.deadline) {
 		h.finishAuthTimeout(req)
-		return
+	} else {
+		h.finishAuthResult(req, broadcastAuthResult{allowed: allowed, panicErr: panicErr})
 	}
-	h.finishAuthResult(req, res)
+	h.authCallbackDone()
 }
 
 // 认证回调超时后按 fail-closed 标记残留、记录失败结果并调用 completeAuth 收敛任务。

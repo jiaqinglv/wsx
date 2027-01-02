@@ -172,21 +172,21 @@ func TestCoverageOnAuthAndOnBinaryCallbackBranches(t *testing.T) {
 		t.Fatal("send auth ack error should be returned")
 	}
 	message := []byte("hello")
-	if err := e.srv.OnBinaryMessage(uint32(echoType), raw, &message); err != nil {
+	if err := e.onServerBinaryMessage(uint32(echoType), raw, &message); err != nil {
 		t.Fatalf("OnBinaryMessage send error returned %v", err)
 	}
 	sendClientFn = oldSendClient
 	if e.ctr.serverAuthErr.Load() == 0 || e.ctr.serverEchoErr.Load() == 0 {
 		t.Fatalf("callback error counters auth=%d echo=%d", e.ctr.serverAuthErr.Load(), e.ctr.serverEchoErr.Load())
 	}
-	if err := e.srv.OnBinaryMessage(0, nil, nil); err != nil {
+	if err := e.onServerBinaryMessage(0, nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.srv.OnBinaryMessage(0, raw, nil); err != nil {
+	if err := e.onServerBinaryMessage(0, raw, nil); err != nil {
 		t.Fatal(err)
 	}
 	nonEcho := []byte("x")
-	if err := e.srv.OnBinaryMessage(0, raw, &nonEcho); err != nil {
+	if err := e.onServerBinaryMessage(0, raw, &nonEcho); err != nil {
 		t.Fatal(err)
 	}
 	_ = closeClients(clients, 1)

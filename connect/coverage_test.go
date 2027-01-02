@@ -816,9 +816,19 @@ func TestConnectCovReciveDataReadErrorAndPanic(t *testing.T) {
 		}
 	})
 
-	t.Run("nil connection returns immediately", func(_ *testing.T) {
-		c := &ClientConnect{rwMutex: new(sync.RWMutex), status: ws.CLOSED}
-		c.reciveData()
+	t.Run("nil connection returns immediately", func(t *testing.T) {
+		for _, status := range []ws.ClientStatus{ws.CONNECTED, ws.CLOSED} {
+			c := &ClientConnect{rwMutex: new(sync.RWMutex), status: status}
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				c.reciveData()
+			}()
+			connectCovWaitDone(t, done, "reciveData with nil connection did not return")
+			if conn, got := c.getConn(); conn != nil || got != status {
+				t.Fatalf("status %v: getConn = %v,%v, want nil,%v", status, conn, got, status)
+			}
+		}
 	})
 
 	t.Run("callback close stops loop", func(t *testing.T) {
@@ -1056,13 +1066,25 @@ func TestConnectCovHeartbeatBranches(t *testing.T) {
 		}
 	})
 
-	t.Run("stopTimer drains or defaults", func(_ *testing.T) {
+	t.Run("stopTimer drains or defaults", func(t *testing.T) {
 		active := time.NewTimer(time.Hour)
 		stopTimer(active)
+		if active.Stop() {
+			t.Fatal("stopTimer should stop active timer")
+		}
 
 		firedDrained := time.NewTimer(time.Millisecond)
 		<-firedDrained.C
 		stopTimer(firedDrained)
+		if firedDrained.Stop() {
+			t.Fatal("fired timer Stop should report false")
+		}
+		firedDrained.Reset(time.Millisecond)
+		select {
+		case <-firedDrained.C:
+		case <-time.After(2 * time.Second):
+			t.Fatal("timer reset after stopTimer did not fire")
+		}
 
 		stopTimer(nil)
 	})

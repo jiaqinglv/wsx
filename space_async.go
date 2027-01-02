@@ -514,6 +514,18 @@ type spaceBroadcastHub struct {
 	dispatchNextShard int
 	workersRunning    int
 	workersDone       chan struct{}
+
+	// 7b 认证执行器调度/超时状态（均由 h.mu 保护，不新增独立锁节点）：
+	// authQueue 为固定 worker 池的 FIFO 待执行请求，authInFlight 统计已入队或执行中
+	// 回调数（回调真实返回后递减），authTimeouts 为按 deadline 排序的集中超时轮，
+	// authTimer 为唯一共享定时器。
+	authQueue          []*broadcastAuthRequest
+	authWake           chan struct{}
+	authInFlight       int
+	authWorkersRunning int
+	authWorkersBusy    int
+	authTimeouts       []*broadcastAuthRequest
+	authTimer          *time.Timer
 }
 
 // ==================== 提交 API ====================
@@ -698,8 +710,10 @@ func (ws *Server) submitSpaceBroadcast(ctx context.Context, spaceName string, ra
 		h.startWorkersLocked()
 	}
 	shard := h.nextDispatchShardLocked()
-	h.pushJobLocked(shard, broadcastJob{space: space})
-	wakeCh := h.wakes[shard]
+	var wakeCh chan struct{}
+	if h.pushJobLocked(shard, broadcastJob{space: space}) && shard >= 0 && shard < len(h.wakes) {
+		wakeCh = h.wakes[shard]
+	}
 	h.mu.Unlock()
 	if wakeCh != nil {
 		wakeNonBlocking(wakeCh)
@@ -852,12 +866,15 @@ func (h *spaceBroadcastHub) retireWorkersLocked() []chan struct{} {
 	return wakes
 }
 
-// 向指定分片队列非阻塞投递广播任务。
-func (h *spaceBroadcastHub) pushJobLocked(shard int, job broadcastJob) {
+// 向指定分片队列非阻塞投递广播任务；仅当分片队列由空变为非空时返回 true，
+// 调用方可据此合并唤醒，避免队列非空时重复发送唤醒信号。
+func (h *spaceBroadcastHub) pushJobLocked(shard int, job broadcastJob) bool {
 	if shard < 0 || shard >= len(h.shardQueues) {
 		shard = 0
 	}
+	wasEmpty := h.queuePendingLocked(shard) == 0
 	h.shardQueues[shard] = append(h.shardQueues[shard], job)
+	return wasEmpty
 }
 
 // queueHeadLocked 返回分片队列的逻辑队首偏移；兼容测试手工构造的更短/缺失 heads。
@@ -987,28 +1004,51 @@ func (h *spaceBroadcastHub) workerLoop(id int, gen uint64) {
 	}
 }
 
+// authWorkersConvergedLocked 判断认证 worker 是否已收敛：除正在执行用户回调的
+// worker（有界残留路径）外均已退出；调用方必须持有 h.mu。
+func (h *spaceBroadcastHub) authWorkersConvergedLocked() bool {
+	return h.authWorkersRunning <= h.authWorkersBusy
+}
+
+// maybeCloseWorkersDoneLocked 在停止态且全部可收敛 worker 退出后关闭通知；
+// 调用方必须持有 h.mu。
+func (h *spaceBroadcastHub) maybeCloseWorkersDoneLocked() {
+	if !h.stoppingFlag.Load() || h.workersRunning > 0 || !h.authWorkersConvergedLocked() {
+		return
+	}
+	if h.workersDone == nil {
+		h.workersDone = make(chan struct{})
+	}
+	select {
+	case <-h.workersDone:
+	default:
+		close(h.workersDone)
+	}
+}
+
 // worker 退出时递减计数并在全部退出时关闭退出通知。
 func (h *spaceBroadcastHub) workerExited() {
 	h.mu.Lock()
 	if h.workersRunning > 0 {
 		h.workersRunning--
 	}
-	if h.stoppingFlag.Load() && h.workersRunning == 0 {
-		if h.workersDone != nil {
-			close(h.workersDone)
-		}
-	}
+	h.maybeCloseWorkersDoneLocked()
 	h.mu.Unlock()
 }
 
 // 等待广播 worker 全部退出或 ctx/超时返回。
 func (h *spaceBroadcastHub) waitWorkers(ctx context.Context) error {
 	h.mu.Lock()
-	if h.workersRunning == 0 {
+	if h.workersRunning == 0 && h.authWorkersConvergedLocked() {
 		h.mu.Unlock()
 		return nil
 	}
 	done := h.workersDone
+	if done == nil {
+		h.workersDone = make(chan struct{})
+		done = h.workersDone
+	}
+	h.maybeCloseWorkersDoneLocked()
 	h.mu.Unlock()
 	select {
 	case <-done:
@@ -1046,6 +1086,7 @@ func (h *spaceBroadcastHub) beginStop() {
 	}
 	h.mu.Lock()
 	h.stoppingFlag.Store(true)
+	h.wakeAuthLocked()
 	var htasks []*broadcaststate.Task[*Space]
 	if h.hub != nil {
 		remaining, finalized := h.hub.DrainWithResult()
@@ -1464,8 +1505,7 @@ func (h *spaceBroadcastHub) dispatchTask(task *broadcastTask) {
 	wakes := wakeBuf[:0]
 	for i := range batches {
 		sb := &batches[i]
-		h.pushJobLocked(sb.shard, broadcastJob{batch: sb})
-		if sb.shard >= 0 && sb.shard < len(h.wakes) {
+		if h.pushJobLocked(sb.shard, broadcastJob{batch: sb}) && sb.shard >= 0 && sb.shard < len(h.wakes) {
 			wakes = append(wakes, h.wakes[sb.shard])
 		}
 	}
@@ -1478,12 +1518,13 @@ func (h *spaceBroadcastHub) dispatchTask(task *broadcastTask) {
 // broadcastOutcomeBatch 在单个批次内本地累计收件人结果，批末一次加锁合并到任务，
 // 避免逐收件人获取 task.mu；样本上限与默认错误映射在合并时按既有语义执行。
 type broadcastOutcomeBatch struct {
-	enqueued int
-	skipped  int
-	failed   int
-	deleted  int
-	canceled int
-	samples  []broadcastOutcomeSample
+	enqueued  int
+	skipped   int
+	failed    int
+	deleted   int
+	canceled  int
+	samples   []broadcastOutcomeSample
+	sampleBuf [4]broadcastOutcomeSample
 }
 
 // broadcastOutcomeSample 是广播收件人结果样本。
@@ -1513,6 +1554,9 @@ func (b *broadcastOutcomeBatch) record(task *broadcastTask, status asyncSendStat
 	if status == asyncSendFailed || status == asyncSendDeleted || status == asyncSendCanceled {
 		if task == nil || len(b.samples) >= task.maxSamples {
 			return
+		}
+		if b.samples == nil {
+			b.samples = b.sampleBuf[:0]
 		}
 		b.samples = append(b.samples, broadcastOutcomeSample{clientID: clientID, status: status, err: err})
 	}
@@ -1822,7 +1866,8 @@ func (h *spaceBroadcastHub) finishClaimed(task *broadcastTask) {
 		omitted = 0
 	}
 	task.result.Omitted = omitted
-	errs := make([]error, 0, 6)
+	var errBuf [6]error
+	errs := errBuf[:0]
 	addErr := func(err error) {
 		for _, existing := range errs {
 			if existing == err || (existing != nil && existing.Error() == err.Error()) {
@@ -1905,8 +1950,7 @@ func (h *spaceBroadcastHub) finishClaimed(task *broadcastTask) {
 	h.mu.Lock()
 	if h.hub != nil && task.space != nil && !h.stoppingFlag.Load() && h.hub.HasPending(task.space) {
 		shard := h.nextDispatchShardLocked()
-		h.pushJobLocked(shard, broadcastJob{space: task.space})
-		if shard >= 0 && shard < len(h.wakes) {
+		if h.pushJobLocked(shard, broadcastJob{space: task.space}) && shard >= 0 && shard < len(h.wakes) {
 			wakes = append(wakes, h.wakes[shard])
 		}
 	}
@@ -2262,15 +2306,7 @@ func (c *Client) sendPreparedForSpaceAsync(space *Space, token uint64, messageTy
 			if lease != nil {
 				lease.Enqueue()
 			}
-			c.sendOnce.Do(func() {
-				if c.writerPoolMode {
-					c.startPoolWriter()
-					c.writerStarted.Store(true)
-					return
-				}
-				c.writerStarted.Store(true)
-				go c.writeLoop()
-			})
+			c.ensureWriterStarted()
 			if c.poolWriterUnavailable() {
 				localReserved = false
 				releaseLocks()
@@ -2335,15 +2371,7 @@ func (c *Client) sendPreparedForSpaceAsync(space *Space, token uint64, messageTy
 			if lease != nil {
 				lease.Enqueue()
 			}
-			c.sendOnce.Do(func() {
-				if c.writerPoolMode {
-					c.startPoolWriter()
-					c.writerStarted.Store(true)
-					return
-				}
-				c.writerStarted.Store(true)
-				go c.writeLoop()
-			})
+			c.ensureWriterStarted()
 			if c.poolWriterUnavailable() {
 				pendingMsg = nil
 				releaseLocks()

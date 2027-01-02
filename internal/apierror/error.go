@@ -159,6 +159,7 @@ const (
 	ConfigErrorCodeWriterPoolWorkers             int32 = 1051
 	ConfigErrorCodeWriterPoolBatchSize           int32 = 1052
 	ConfigErrorCodeWriterPoolOverflowWorkers     int32 = 1053
+	ConfigErrorCodeClientErrorReportWait         int32 = 1054
 )
 
 // 旧错误类型通过 As(*Error) 转换为统一 *Error 时使用的高位错误码基址，

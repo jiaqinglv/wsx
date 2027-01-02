@@ -1,0 +1,16 @@
+{
+  "active_blockers": [
+    "B12",
+    "B13",
+    "B14",
+    "B17",
+    "B18",
+    "B19"
+  ],
+  "archive_version": 1,
+  "created_at": "2027-01-01T14:51:37.798661+00:00",
+  "default_switched": false,
+  "deletion_performed": false,
+  "disclaimer": "Read-only candidate manifest; NOT deletion, default switch, external review or sign-off.",
+  "kind": "p4-candidate-manifest"
+}

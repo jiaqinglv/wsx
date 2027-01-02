@@ -1,0 +1,36 @@
+{
+  "archive_version": 1,
+  "created_at": "2027-01-01T13:31:59Z",
+  "disclaimer": "local loopback summary only, not external sign-off",
+  "disclaimers": [
+    "local loopback summary only, not external sign-off",
+    "sanitized copy of local run artifacts; measurements are not altered",
+    "not external review, certification, or sign-off evidence"
+  ],
+  "files": [
+    {
+      "path": "report.md",
+      "sanitization": "sanitized-text",
+      "sha256": "eac7ef94d4d92a36aede49c50dca9b9d879359952af672bbcfd9efe0612dcb05",
+      "size": 3343
+    },
+    {
+      "path": "summary.json",
+      "sanitization": "sanitized-json",
+      "sha256": "7fa4e6457fae5c7d483bc816359bf7b9692a8ec294e6883644de6ce9e7954459",
+      "size": 66854
+    }
+  ],
+  "include_raw": false,
+  "kind": "slow-matrix",
+  "manifest": "manifest.sha256",
+  "sanitization": {
+    "home_dir": "<HOME_DIR>",
+    "hostname": "<HOST>",
+    "measurements_altered": false,
+    "repo_root": "<REPO_ROOT>",
+    "source_dir": "<SOURCE_DIR>",
+    "tmp_paths": "<TMP_PATH>/..."
+  },
+  "source_label": "slow-perconn"
+}

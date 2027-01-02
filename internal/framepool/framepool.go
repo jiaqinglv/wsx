@@ -3,7 +3,7 @@
 //
 // The pool never accepts user-owned slices for reuse implicitly. Buffers enter
 // the pool only through a successful Put of a slice previously returned by
-// Acquire (or another buffer that satisfies the configured capacity limits).
+// Acquire from the same pool and still checked out.
 // Callers own the lifecycle of every acquired buffer and must obey the
 // writer-done invariant: do not call Put until all writes to the buffer have
 // completed and no goroutine will read or write it again. Once Put returns
@@ -80,6 +80,10 @@ type Pool struct {
 	free         [][]byte
 	currentBytes int
 	stats        Stats
+	// checkedOut 记录当前由调用方独占、尚未成功归还的缓冲首字节指针。
+	// 用于拒绝来源不明或重复 Put 的切片，避免同一底层数组被放入 free 两次
+	// 造成两个调用方共享缓冲（ABA/UAF）。仅在 mu 保护下访问。
+	checkedOut map[*byte]struct{}
 }
 
 // New validates cfg and returns a new Pool. It returns an error wrapping
@@ -131,15 +135,24 @@ func (p *Pool) Acquire(size int) []byte {
 		p.currentBytes -= cap(b)
 		p.stats.Acquire++
 		p.stats.Reuse++
+		out := b[:size]
+		p.checkedOut[&out[0]] = struct{}{}
 		p.mu.Unlock()
-		return b[:size]
+		return out
 	}
 
 	p.stats.Acquire++
 	p.mu.Unlock()
 	// 新缓冲分配在锁外执行，避免大块分配拖长临界区、放大并发 Acquire 的锁争用；
-	// 统计已在锁内提交，语义与持锁分配一致。
-	return make([]byte, size)
+	// 统计已在锁内提交，语义与持锁分配一致。分配后再登记到在途集合。
+	out := make([]byte, size)
+	p.mu.Lock()
+	if p.checkedOut == nil {
+		p.checkedOut = make(map[*byte]struct{})
+	}
+	p.checkedOut[&out[0]] = struct{}{}
+	p.mu.Unlock()
+	return out
 }
 
 // Put releases a caller-owned buffer back to the pool.
@@ -148,13 +161,20 @@ func (p *Pool) Acquire(size int) []byte {
 // and increments Stats.Discard for a nil buffer, a zero-capacity buffer, a
 // buffer whose capacity exceeds Config.MaxBufferBytes, or a buffer that would
 // exceed Config.MaxBuffers or Config.MaxTotalBytes. A rejected buffer is not
-// retained and is not modified. When ClearOnPut is set, an accepted buffer has
-// its full capacity zeroed before being retained.
+// added to the free list and is not modified. When ClearOnPut is set, an
+// accepted buffer has its full capacity zeroed before being retained.
 //
-// Put cannot verify slice provenance at runtime. Callers must only Put
-// buffers returned by Acquire from the same pool, only after all writes are
-// complete, and must never Put the same buffer twice. The pool does not retain
-// any reference to a checked-out buffer and does not use finalizers.
+// Put only accepts a buffer previously returned by Acquire from the same pool
+// and still checked out. A foreign slice, a slice whose first byte does not
+// match a checked-out buffer, or an immediate duplicate Put of an already
+// released buffer is discarded (returning false). The pool tracks checked-out
+// buffers by first-byte pointer until they are released or rejected, which
+// prevents foreign provenance and immediate double-Put ABA; callers that share
+// buffers across goroutines should still use an owned lease wrapper whose
+// Release is atomic (for example protocol.PooledBuffer) so a stale alias from
+// an earlier checkout can never Put a later checkout of the same backing array.
+// Callers must only call Put after all writes are complete. The pool does not
+// use finalizers.
 func (p *Pool) Put(buf []byte) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -170,11 +190,16 @@ func (p *Pool) Put(buf []byte) bool {
 		p.stats.Discard++
 		return false
 	}
+	if _, ok := p.checkedOut[&buf[:1][0]]; !ok {
+		p.stats.Discard++
+		return false
+	}
 	if len(p.free) >= p.cfg.MaxBuffers || p.currentBytes+n > p.cfg.MaxTotalBytes {
 		p.stats.Discard++
 		return false
 	}
 
+	delete(p.checkedOut, &buf[:1][0])
 	if p.cfg.ClearOnPut {
 		clear(buf[:n])
 	}

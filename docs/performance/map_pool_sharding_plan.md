@@ -2,7 +2,7 @@
 
 > **2026-12-29 目标修订**：原 P1-2 10k≤20ms/20k≤100ms 目标判定不合理并撤销，改按 N100 4 核基线设置内部验收目标（[`slo_decision_2026-12-29.md`](slo_decision_2026-12-29.md) §4）；下方 2026-12-27 快照保留历史时点记录。
 
-> **当前快照（2026-12-27，HEAD `c14d6bf` + 专项 profile/限速爬坡未提交改动；历史代码基线 `572fdbd`，B16–B23 已完成）**：Round 2 B16–B23 已全部实现并提交推送；lockgraph `-check` OK（97 节点 / 53 边 / 157 未解析）、`releasecheck` OK。本文为 2026-12-22 方案时点记录（实施前基线 `ws.Map` 单 `RWMutex`、`internal/pkg/pool` 单池锁）；后续状态：opt-in `NewShardedMap`/`ShardCount` 与 `internal/pkg/pool.ShardedPool` 已实施，默认 `NewMap`/`pool.New` 仍单分片/单池；`Server.clients` `server_clients_shards` 已 opt-in 试点（默认 0/1 单分片）；`Map.Range` 默认路径 B22 起内部有界缓冲复用、公开 `MapBuffer` 仍 opt-in；B21b 已移除旧 Pool API（`Submit/SubmitContext/Run/Release/ReleaseTimeout/Tune`），当前仅 `SubmitGuarded/RunGuarded/ReleaseContext/ReleaseTimeoutContext/TuneContext/IsTaskContext`；`LegacySelfCallDetection` 仅为 Deprecated 兼容字段。2026-12-27 已完成独立进程 10k/20k/50k 复测（含性能配置 50k 上限评估通过）与专项 profile 本地补证；**仍未实施/未闭环**：P1-2 原始尾延迟目标与默认扇出隔离/架构级取舍评审、迁移/回滚复核与正式评审、生产长期 shadow、`ubuntu-latest` 正式 benchstat 基线、mTLS/SNI 部署侧长稳、正式 release signoff，详见 [`remaining_plans_status.md`](remaining_plans_status.md) 与 [`../design/remaining_batches_blockers.md`](../design/remaining_batches_blockers.md)。
+> **历史时点快照（2026-12-27，HEAD `c14d6bf` + 专项 profile/限速爬坡未提交改动；历史代码基线 `572fdbd`，B16–B23 已完成；以下“仍未实施/未闭环”为当时记录）**：Round 2 B16–B23 已全部实现并提交推送；lockgraph `-check` OK（当时 100 节点 / 56 边 / 157 未解析，历史；当前 2027-01-01 工作树 119 节点 / 103 边 / 197 未解析）、`releasecheck` OK。本文为 2026-12-22 方案时点记录（实施前基线 `ws.Map` 单 `RWMutex`、`internal/pkg/pool` 单池锁）；后续状态：opt-in `NewShardedMap`/`ShardCount` 与 `internal/pkg/pool.ShardedPool` 已实施，默认 `NewMap`/`pool.New` 仍单分片/单池；`Server.clients` `server_clients_shards` 已 opt-in 试点（默认 0/1 单分片）；`Map.Range` 默认路径 B22 起内部有界缓冲复用、公开 `MapBuffer` 仍 opt-in；B21b 已移除旧 Pool API（`Submit/SubmitContext/Run/Release/ReleaseTimeout/Tune`），当前仅 `SubmitGuarded/RunGuarded/ReleaseContext/ReleaseTimeoutContext/TuneContext/IsTaskContext`；`LegacySelfCallDetection` 仅为 Deprecated 兼容字段。2026-12-27 已完成独立进程 10k/20k/50k 复测（含性能配置 50k 上限评估通过）与专项 profile 本地补证；**仍未实施/未闭环**：P1-2 原始尾延迟目标与默认扇出隔离/架构级取舍评审、迁移/回滚复核与正式评审、生产长期 shadow、`ubuntu-latest` 正式 benchstat 基线、mTLS/SNI 部署侧长稳、正式 release signoff，详见 [`remaining_plans_status.md`](remaining_plans_status.md) 与 [`../design/remaining_batches_blockers.md`](../design/remaining_batches_blockers.md)。**2026-12-29/31 更新**：原 P1-2 20ms/100ms 目标已撤销并改按 N100 4 核基线；`ubuntu-latest` 正式基线已由 run `52446986163` 生成（Nightly `52459486644` success）；已有 `release_signoff_v2.1.0.md`；`Map.Range` 回滚演练与迁移复核完成；本地 30m/1h 50k loopback soak、pool16 50k 与 16 组慢消费者矩阵 PASS；5–10% 大消息慢消费者已评估且模板收紧；`release.yml` 实跑 run `52514471246` 5/5 success；**仍待外部**：独立 driver/真实网络/目标硬件、生产长期 shadow、部署侧 mTLS/SNI 长稳、正式独立评审。
 
 - 日期：2026-12-22（经多子代理审查修订；2026-12-24 当前状态同步）
 - 实施前基线（历史）：`ws.Map` 为单 `RWMutex` + 单 map；`internal/pkg/pool` 为单池锁、单套准入/重试等待队列。
@@ -169,6 +169,8 @@ func (p *ShardedPool) Stats() ShardedStats
 - 需 Phase 0–3 数据、长期稳定性、race/故障注入/覆盖率门禁全部满足，并单独评审全局 FIFO/容量契约变更；Map 默认分片仍不推荐，Pool 默认分片需大版本兼容评审。
 
 ## 5. 风险与回滚
+
+> **2027-01-01 工作树默认化同步**：当前 `ws.NewMap` 默认 16 分片、`server_clients_shards` 默认 16（JSON 显式 0/显式 1 或 `NewShardedMap(0/1)`/零值 Map 回退单分片）；Pool 分片仍 opt-in，默认单池。以下小节为 2026-12-22 历史设计记录，其中“默认单分片”为当时口径。
 
 | 风险 | 缓解 |
 |---|---|

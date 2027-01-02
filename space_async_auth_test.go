@@ -1147,26 +1147,23 @@ func TestSpaceBroadcastAuthHelperCoverage(t *testing.T) {
 		t.Fatalf("helper version status=%v err=%v", res.status, res.err)
 	}
 
-	// handleAuthCallbackResult timer 已到期分支。
+	// 回调返回时已超过 deadline：即使返回 allowed 也 fail-closed 为超时。
 	timeoutTask := newDirectTask(context.Background(), nil)
 	timeoutTask.snapshotTaken = true
 	timeoutTask.result.Recipients = 1
 	timeoutTask.pendingAuth = 1
 	timeoutTask.pendingBatches = 1
 	timeoutReq := &broadcastAuthRequest{
-		hub:    directHub,
-		task:   timeoutTask,
-		space:  &Space{},
-		member: spaceMember{id: 11},
+		hub:      directHub,
+		task:     timeoutTask,
+		space:    &Space{},
+		member:   spaceMember{id: 11},
+		deadline: time.Now().Add(-time.Second),
+		auth:     func(*Client) bool { return true },
 	}
-	timeoutReq.mu.Lock()
-	timeoutReq.callbackReturned = true
-	timeoutReq.mu.Unlock()
-	expired := time.NewTimer(-time.Second)
-	<-expired.C
-	directHub.handleAuthCallbackResult(timeoutReq, broadcastAuthResult{allowed: true}, expired)
+	directHub.runAuthCallback(timeoutReq)
 	if timeoutTask.result.Failed != 1 || directHub.hub.Stats().AuthTimeouts != 1 {
-		t.Fatalf("expired timer outcome=%+v timeouts=%d", timeoutTask.result, directHub.hub.Stats().AuthTimeouts)
+		t.Fatalf("expired callback outcome=%+v timeouts=%d", timeoutTask.result, directHub.hub.Stats().AuthTimeouts)
 	}
 	directHub.completeBatch(timeoutTask)
 	if _, err := timeoutTask.Wait(context.Background()); err != nil {

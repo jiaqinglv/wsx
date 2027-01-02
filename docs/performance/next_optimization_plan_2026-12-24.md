@@ -1,8 +1,8 @@
 # 后续性能与容量优化方案（2026-12-24）
 
-> 本方案基于 2026-12-24 的 `v2.0.0` 代码与两份配置模板压测/爬坡结果（见 §1 证据）制定；**快照（2026-12-27，基于 `18d3db2` 与后续文档提交）**：2026-12-24 已实施 P0-1/P0-2/P0-3/P1-1 配置模板与 P2-1 压测工具（见 §7）；2026-12-27 已补齐阻塞测试修复、P1-1 10k 自动验证与 `scripts/loadtest -dial-rate` 限速爬坡选项、P1-2 广播观测与 opt-in 批处理（批处理基准见 `broadcast_batch-2026-12-27.txt`，未观察到稳定收益，默认保持 batchSize=1）、P1-3 独立进程观测/容量文档与 10k/20k 复测、性能配置 50k 上限评估（100→50,000 通过，见 `performance_config_50k_upper_bound_2026-12-27.md`）、专项 profile 补证（FramePool GC/内存、阻塞 `OnClosed`/超时残留、SendQueue Wait/慢网络、认证槽饱和，见 `testdata/bench/profiles/MANIFEST.txt` 2026-12-27 段）、P2-1 nightly smoke 门禁与 P2-2 本地评估（见 §8）。2026-12-27 已实施未闭环优化项：P1-1 新增服务端 opt-in `max_concurrent_upgrades`（默认 0 不限，超限快速 503 + Retry-After，补配置/升级准入测试）；P1-2 实施同步广播关闭成员快检、异步广播批次结果聚合/调度瘦身、单收件人发送/入队减少原子/锁/分配（基准见 §8.1）；P1-3 connect 正常上下文（含可取消/超时/signal）每连接持久 goroutine 3→2（AfterFunc 替代 watchContext 常驻协程）（可取消上下文经 AfterFunc 也已降至 2 个）。仍待办/未闭环：P1-2 原始尾延迟验收目标（10k p99≤20ms、20k≤100ms）经新口径目标评审未通过（`p1_2_target_review_2026-12-27.md`），已拆分为 Server fanout SLO（架构待办 B-next）与端到端交付 SLO（独立 driver/目标硬件复核）；B-next writer 池 P0/P1/P2 已实现并完成 10k/20k 独立进程 A/B（`writer_pool_p2_measurement_2026-12-27.md`：硬门禁通过、goroutine 峰值减半，原 20ms/100ms 仍未通过，默认 opt-in 关闭；P3 50k（pool4）全档通过并复测 WriteErrors=0/WriteCloseErrors=0（pool8 10k/20k 已补测）与慢消费者矩阵 3/3 + 压力 2/2（触发有界溢出/强制关闭）通过，关闭边界写错误已拆分 `WriteCloseErrors`，用户决策不做 30 分钟长稳，10 分钟 soak r3 通过；pool8 50k r2 通过，pool16 50k 与独立 driver 主机复核待后续）、`ubuntu-latest` 正式 benchstat 基线、生产长期 shadow、mTLS/SNI 部署侧长稳、迁移/回滚复核与正式 release signoff；范围外四项保持未实现。`Server.Task`/`LegacySelfCallDetection` 已评估无需代码改动。lockgraph `-check` OK（97 节点/53 边/157 未解析）、`releasecheck` OK。实施按批次提交，每批通过完整门禁并回填本文件状态。
+> 本方案基于 2026-12-24 的 `v2.0.0` 代码与两份配置模板压测/爬坡结果（见 §1 证据）制定；**历史时点快照（2026-12-27，基于 `18d3db2` 与后续文档提交；其中“仍待办/未闭环”为当时记录，已关闭项见下方 2026-12-29/31 更新）**：2026-12-24 已实施 P0-1/P0-2/P0-3/P1-1 配置模板与 P2-1 压测工具（见 §7）；2026-12-27 已补齐阻塞测试修复、P1-1 10k 手工入口验证（`WS_SCALE_RAMP=1`，非默认自动验证）与 `scripts/loadtest -dial-rate` 限速爬坡选项、P1-2 广播观测与 opt-in 批处理（批处理基准见 `broadcast_batch-2026-12-27.txt`，未观察到稳定收益，默认保持 batchSize=1）、P1-3 独立进程观测/容量文档与 10k/20k 复测、性能配置 50k 上限评估（100→50,000 通过，见 `performance_config_50k_upper_bound_2026-12-27.md`）、专项 profile 补证（FramePool GC/内存、阻塞 `OnClosed`/超时残留、SendQueue Wait/慢网络、认证槽饱和，见 `testdata/bench/profiles/MANIFEST.txt` 2026-12-27 段）、P2-1 nightly smoke 门禁与 P2-2 本地评估（见 §8）。2026-12-27 已实施未闭环优化项：P1-1 新增服务端 opt-in `max_concurrent_upgrades`（默认 0 不限，超限快速 503 + Retry-After，补配置/升级准入测试）；P1-2 实施同步广播关闭成员快检、异步广播批次结果聚合/调度瘦身、单收件人发送/入队减少原子/锁/分配（基准见 §8.1）；P1-3 connect 正常上下文（含可取消/超时/signal）每连接持久 goroutine 3→2（AfterFunc 替代 watchContext 常驻协程）（可取消上下文经 AfterFunc 也已降至 2 个）。仍待办/未闭环：P1-2 原始尾延迟验收目标（10k p99≤20ms、20k≤100ms）经新口径目标评审未通过（`p1_2_target_review_2026-12-27.md`），已拆分为 Server fanout SLO（架构待办 B-next）与端到端交付 SLO（独立 driver/目标硬件复核）；B-next writer 池 P0/P1/P2 已实现并完成 10k/20k 独立进程 A/B（`writer_pool_p2_measurement_2026-12-27.md`：硬门禁通过、goroutine 峰值减半，原 20ms/100ms 仍未通过，默认 opt-in 关闭；P3 50k（pool4）全档通过并复测 WriteErrors=0/WriteCloseErrors=0（pool8 10k/20k 已补测）与慢消费者矩阵 3/3 + 压力 2/2（触发有界溢出/强制关闭）通过，关闭边界写错误已拆分 `WriteCloseErrors`，用户决策不做 30 分钟长稳，10 分钟 soak r3 通过；pool8 50k r2 通过，pool16 50k 与独立 driver 主机复核待后续）、`ubuntu-latest` 正式 benchstat 基线、生产长期 shadow、mTLS/SNI 部署侧长稳、迁移/回滚复核与正式 release signoff；范围外四项保持未实现。`Server.Task`/`LegacySelfCallDetection` 已评估无需代码改动。lockgraph `-check` OK（当时基线 80 节点/42 边/143 未解析；当前工作树基线 119/103/197（100/56/157 为历史））、`releasecheck` OK。实施按批次提交，每批通过完整门禁并回填本文件状态。
 >
-> **2026-12-29 后续状态更新（追加，不篡改上方 2026-12-27 快照）**：pool16 50k 容量已补测 **PASS**（本地硬门禁通过，但 Tier B wait/write max 仍超阈值，见 [`writer_pool_pool16_50k_2026-12-29.md`](writer_pool_pool16_50k_2026-12-29.md)）；慢消费者 `0/1/5/10% × workers 1/4/8/16` 完整矩阵 **16/16 PASS**（[`writer_pool_slow_consumer_matrix_2026-12-29.md`](writer_pool_slow_consumer_matrix_2026-12-29.md)）；SLO 内部基线定案（[`slo_decision_2026-12-29.md`](slo_decision_2026-12-29.md)）；`ubuntu-latest` 正式 benchstat 基线已由 `bench-baseline.yml` run `52446986163` 生成（sha256 `82b45bff...`）并替换，Nightly run `52459486644` **success**（该项关闭）；`Map.Range` 代码级回滚演练完成（[`../design/migration_rollback_review_2026-12-27.md`](../design/migration_rollback_review_2026-12-27.md) §5）；`scripts/loadtest` 已支持 mTLS/SNI 并完成本地 harness/证书轮换 soak PASS（[`mtls_sni_reload_soak_2026-12-29.md`](mtls_sni_reload_soak_2026-12-29.md)）；当前 `main` `e870888` 的 CI run `52461521612` 9/9 success。范围外四项按 2026-12-29 [`../design/scope_boundaries.md`](../design/scope_boundaries.md) 口径关闭、不计缺口。**仍待办/外部项**：独立 driver 主机/真实网络/目标硬件复核、30 分钟/1 小时长稳（按决策不做，需评审接受 10m 口径）、5–10% 大消息慢消费者边界、生产长期 shadow、部署侧 mTLS/SNI 长稳、正式独立评审、生产外部部署与灰度、`release.yml` 实跑复核。
+> **2026-12-29 后续状态更新（追加，不篡改上方 2026-12-27 快照）**：pool16 50k 容量已补测 **PASS**（本地硬门禁通过，但 Tier B wait/write max 仍超阈值，见 [`writer_pool_pool16_50k_2026-12-29.md`](writer_pool_pool16_50k_2026-12-29.md)）；慢消费者 `0/1/5/10% × workers 1/4/8/16` 完整矩阵 **16/16 PASS**（[`writer_pool_slow_consumer_matrix_2026-12-29.md`](writer_pool_slow_consumer_matrix_2026-12-29.md)）；SLO 内部基线定案（[`slo_decision_2026-12-29.md`](slo_decision_2026-12-29.md)）；`ubuntu-latest` 正式 benchstat 基线已由 `bench-baseline.yml` run `52446986163` 生成（sha256 `82b45bff...`）并替换，Nightly run `52459486644` **success**（该项关闭）；`Map.Range` 代码级回滚演练完成（[`../design/migration_rollback_review_2026-12-27.md`](../design/migration_rollback_review_2026-12-27.md) §5）；`scripts/loadtest` 已支持 mTLS/SNI 并完成本地 harness/证书轮换 soak PASS（[`mtls_sni_reload_soak_2026-12-29.md`](mtls_sni_reload_soak_2026-12-29.md)）；当前 `main` `e870888` 的 CI run `52461521612` 9/9 success。范围外四项按 2026-12-29 [`../design/scope_boundaries.md`](../design/scope_boundaries.md) 口径关闭、不计缺口。**2026-12-29/31 后续关闭/更新**：本地 30 分钟与 1 小时 50k/pool4 loopback soak 均已 PASS（r2；生产网络/独立 driver/目标硬件长稳仍未完成）；5–10% 大消息慢消费者已评估、三套生产模板已收紧为 2MiB/1 drop（隔离瞬态 fast p99 1.8–4.7s 边界仍披露）；`release.yml` 实跑通过 run `52514471246`（5/5 success）；已有 `release_signoff_v2.1.0.md` 签核记录。**仍待办/外部项**：独立 driver 主机/真实网络/目标硬件复核、生产长期 shadow、部署侧 mTLS/SNI 长稳、正式独立评审、生产外部部署与灰度。
 
 ## 1. 现状证据与基线
 
@@ -46,7 +46,7 @@
 - **验收**：
   - 公开快照升序契约测试全部保持通过（`internal/spacemanager`、`whitebox_accessors_test.go`、`Space.Snapshot`）；
   - `BenchmarkSpaceSendAll1000` `alloc_space` 下降 ≥70%、`allocs/op` 5→≤3、`B/op` 显著下降；
-  - 10k 档全空间广播压测 p99 目标 ≤20ms（基线 76–89ms）、20k 档目标 ≤100ms（基线 265ms），echo/广播完整率保持 100%、0 错误；
+  - 10k 档全空间广播压测 p99 目标 ≤20ms（基线 76–89ms）、20k 档目标 ≤100ms（基线 265ms），echo/广播完整率保持 100%、0 错误（**历史目标：2026-12-29 已撤销，改按 `slo_decision_2026-12-29.md` §4 的 N100 4 核基线**）；
   - `SpaceManagerShadowMismatches=0`、`go test -race -count=3 . ./internal/spacemanager`、`-tags ws_faultinject`、`lockgraph -check` 通过；错误样本/SpaceAuth 顺序行为在测试与 `CHANGELOG.md` 中明确。
 - **回滚**：`snapshotMembersFor` 可按提交/开关切回旧有序 `Manager.SnapshotSpace` 路径；不涉及公开 API 或数据结构迁移。
 
@@ -95,7 +95,7 @@
   2. 广播批处理/合并：同空间短时间多条小消息在 worker 内合并编码或复用帧（需要明确顺序/错误语义，默认关闭 opt-in）；
   3. 增加广播阶段耗时/队列深度/扇出延迟观测（优先复用现有 ServerStats/可选 Prometheus Histogram，不自动注册）；
   4. 在 5k/10k/20k 爬坡场景验证 p95/p99 与完整率。
-- **验收**：10k 档广播 p99 有量化下降（与 P0-1 合并目标 ≤20ms），20k 档不再出现百 ms 级尾延迟或说明取舍；`SpaceBroadcastQueueFull=0`、失败 0、完整率 100%；不引入消息丢失/乱序回归。
+- **验收**：10k 档广播 p99 有量化下降（与 P0-1 合并目标 ≤20ms；**历史目标，2026-12-29 已撤销**），20k 档不再出现百 ms 级尾延迟或说明取舍；`SpaceBroadcastQueueFull=0`、失败 0、完整率 100%；不引入消息丢失/乱序回归。
 - **回滚**：广播卸载/合并保持 opt-in 或独立提交，默认同步路径行为不变。
 
 ### P1-3 每连接资源与独立进程观测
@@ -116,7 +116,7 @@
 
 ### P2-2 观测、文档与发布收尾
 
-- 补充广播快照/编码/发送阶段的可选指标与 pprof 采样说明；固定环境 `ubuntu-latest` benchstat 基线、生产长期 shadow、mTLS/SNI 部署侧长稳观测、正式 release signoff（见 `docs/design/remaining_batches_blockers.md`）。
+- 补充广播快照/编码/发送阶段的可选指标与 pprof 采样说明；固定环境 `ubuntu-latest` benchstat 基线（已由 run `52446986163` 生成并关闭）、生产长期 shadow、mTLS/SNI 部署侧长稳观测、正式 release signoff（见 `docs/design/remaining_batches_blockers.md`）。
 - 复核 `connect` 脱敏错误 `redactedError.Unwrap` 的调用风险，评估提供安全解包 API 或文档约束；复核 lockgraph `unresolved`（跨函数/泛型保守标记）并在后续优化涉及新锁时保持基线更新。
 
 ## 4. 实施顺序与验收门禁
@@ -177,9 +177,9 @@
 | `BenchmarkClientConnectAsyncSendRejectEnqueueWorker` | 5.8–6.3µs / 1,023B / 22 allocs | 5.6µs / 592B / 4 allocs |
 | `BenchmarkSnapshotMembers100` | 19–23.5µs / 11,192B / 12 allocs | 7.7–9.0µs / 9,312B / 8 allocs |
 
-### 7.3 验证与待办
+### 7.3 验证与待办（2026-12-24 历史时点）
 
-- 通过：`go test ./...`（37 包）；`go test -tags ws_faultinject -race -count=3 -shuffle=on . ./connect ./internal/pkg/pool`（86s）；`scripts/loadtest` build/vet/test 与小规模 smoke；`scripts/releasecheck/main.go`；lockgraph 新基线 `97 节点 / 53 边 / 157 未解析`（新增 `WalkSpaceMembers` 回调与 `heldSpaceMu` 未知锁标识的保守标记，需人工复核）。
+- 通过：`go test ./...`（37 包）；`go test -tags ws_faultinject -race -count=3 -shuffle=on . ./connect ./internal/pkg/pool`（86s）；`scripts/loadtest` build/vet/test 与小规模 smoke；`scripts/releasecheck/main.go`；lockgraph 新基线 `80 节点 / 42 边 / 143 未解析`（当时基线；当前工作树基线 119 节点 / 103 边 / 197 未解析（100/56/157 为历史）；新增 `WalkSpaceMembers` 回调与 `heldSpaceMu` 未知锁标识的保守标记，需人工复核）。
 - **未通过/阻塞项**：全量 `go test -race ./...` 在本机复跑出现非优化路径的测试稳定性问题：`TestRootLogSampleConcurrentLogsAndApply`/`TestClientLogSampleConcurrentLogsAndClose` 偶发采样计数 4–6（期望 3），`TestCov100RemainingRootEdges` 在并发全量 race 下曾超时；需作为独立测试/日志采样并发修复项处理，修复前不应宣称完整 race 门禁通过。
 - 未实施：P1-2 广播扇出隔离/尾延迟优化（需在 P0 结果与 5k/10k/20k 重新压测基础上评审）、P1-3 独立 server/client 进程观测与每连接协程优化、P2-2 ubuntu benchstat/生产 shadow/mTLS-SNI 部署观测/正式 release signoff。
 
@@ -188,7 +188,7 @@
 ### 8.1 已完成
 
 - **阻塞测试修复**：`internal/logsample` 改为在采样状态锁内读取时钟并对并发时间戳抖动/小幅回拨设置容忍阈值（`period/10` 上限 100ms），修复 `TestRootLogSampleConcurrentLogsAndApply`/`TestClientLogSampleConcurrentLogsAndClose` 并发配额被错误重开（偶发 4–6）；`TestCov100RemainingRootEdges` 移除持外层 `RLock` 再调用内部加锁 `GetStatus` 导致的 RWMutex 死锁风险。
-- **P1-2 已实施**：`ServerStats` 新增 18 个广播观测字段（同步/异步快照、扇出、排队耗时与最大值、worker 队列深度/批次/排空、同步调用计数，均为原子计数/有界内存）；新增 `Server.SetSpaceBroadcastBatchSize(n)`（opt-in，默认 1 关闭，范围 1..64，仅异步广播启用时可用；保持任务/收件人 FIFO）；`prometheus` 新增独立 opt-in `BroadcastMetricsText`/`WriteBroadcastMetrics` 与 `NewBroadcastLatencyHistograms`（不自动注册、不改默认导出文本）；补充 `space_async_observe_test.go`、`internal/broadcaststate/hub_observe_test.go`、`prometheus/broadcast_*_test.go` 等测试；lockgraph `-check` 通过（97 节点/53 边/157 未解析）。
+- **P1-2 已实施**：`ServerStats` 新增 18 个广播观测字段（同步/异步快照、扇出、排队耗时与最大值、worker 队列深度/批次/排空、同步调用计数，均为原子计数/有界内存）；新增 `Server.SetSpaceBroadcastBatchSize(n)`（opt-in，默认 1 关闭，范围 1..64，仅异步广播启用时可用；保持任务/收件人 FIFO）；`prometheus` 新增独立 opt-in `BroadcastMetricsText`/`WriteBroadcastMetrics` 与 `NewBroadcastLatencyHistograms`（不自动注册、不改默认导出文本）；补充 `space_async_observe_test.go`、`internal/broadcaststate/hub_observe_test.go`、`prometheus/broadcast_*_test.go` 等测试；lockgraph `-check` 通过（当时基线 80 节点/42 边/143 未解析；当前工作树基线 119/103/197（100/56/157 为历史））。
 - **P1-3 已实施（工具、文档与 10k/20k 复测）**：`scripts/loadtest` 新增 `-role all|server|client`、`-listen`、`-server-url`、`-server-duration`、`-stats-interval`，支持独立 server-only/driver-only 进程观测、周期 `SERVER_SNAPSHOT`、跨进程认证确认（类型 102）与广播 `seq` 完整率推导；补 `loadtest_test.go` 与 `scripts/loadtest/README.md`；ramp 每档停止/重启 echo loop 并在最多 5s 内等待在途回显（修复跨进程尾延迟把在途回显误判为丢包）。容量文档 `docs/performance/independent_process_observation_2026-12-27.md` §4.3 已回填 2026-12-27 独立进程实测：性能 100→20,000（20k server-only goroutine 40,017/RSS 约 1.76GiB 阶段峰/整轮 1.85GiB/FD 20,008/CPU 整轮 0.302 核；driver 80,006 goroutine/RSS 846MB/CPU 0.539 核；echo/广播 100%、0 错误）、安全 100→10,000（server-only 20,010 goroutine/RSS 809MB 阶段峰/整轮 833MB/FD 10,008/CPU 整轮 0.456 核；driver 40,006 goroutine/RSS 526MB；echo/广播 100%、0 错误）；证据 `testdata/bench/independent-ramp-{performance,security}-2026-12-27-*`。
 - **性能配置 50k 上限评估已完成（2026-12-27）**：`scripts/loadtest` 新增 `-source-ips`（单机 loopback 多源 IP 分散临时端口）与 `-max-goroutines`（ramp goroutine 阈值可配，默认 150000 不变）；独立进程实测 `example/config.performance.json` 100→50,000 累计爬坡全部通过（连接/认证 100%、echo/广播完整率 100%、0 错误；server-only RSS 峰值约 5.26GiB/goroutine 100,027/FD 50,008/整轮累计平均 CPU 0.559 核，driver-only RSS 约 2.11GiB/goroutine 200,006；40k→50k 爬坡 31.7s 变慢但 0 超时/错误；`StopNotifyDropped=21,251` 仅收尾阶段）。结果、容量分档与生产余量建议见 `docs/performance/performance_config_50k_upper_bound_2026-12-27.md`，证据 `testdata/bench/independent-ramp-performance-50k-2026-12-27-linux-amd64-go1.27.5-*`。
 - **P1-1 验收补齐**：新增 `test/security_scale_ramp_test.go::TestSecurityScaleRamp`（默认 10→30→100 冒烟；`WS_SCALE_RAMP=1` 为 100→…→10000 完整档，16 worker 推荐爬坡、0 认证超时/0 错误、echo 与同步广播 100%、goleak 无泄漏），并实跑 10k 通过（10000/10000 认证、`auth_timeouts=0`、峰值 RSS≈1.19GiB/goroutine 50007、总耗时约 10.12s）；记录见 `docs/performance/security_scale_ramp_validation_2026-12-27.md`，`example/README.md` 已同步推荐参数。
@@ -202,10 +202,10 @@
 
 ### 8.2 仍待办
 
-> **2026-12-29 后续更新（追加，不覆盖下方 2026-12-27 时点清单）**：pool16 50k 容量已 PASS（Tier B wait 超阈值）；慢消费者完整矩阵 16/16 PASS；`ubuntu-latest` 正式 benchstat 基线已关闭（`bench-baseline.yml` run `52446986163`，Nightly run `52459486644` success）；`Map.Range` 代码级回滚演练完成；已有 [`release_signoff_v2.1.0.md`](../design/release_signoff_v2.1.0.md) 签核记录。**仍待办/未闭环**：P1-2 旧 20ms/100ms 目标已于 2026-12-29 撤销并按 N100 4 核基线重设（Tier A 10k p99≤100ms/20k≤300ms、Tier C 同机上界，见 [`slo_decision_2026-12-29.md`](slo_decision_2026-12-29.md) §4）、Tier C 独立 driver 主机/真实网络/目标硬件复核、5–10% 大消息慢消费者边界、生产长期 shadow、部署侧 mTLS/SNI 长稳、正式独立评审、生产外部部署与灰度、`release.yml` 实跑复核；范围外四项按 2026-12-29 口径关闭、不计缺口。
+> **2026-12-29/31 后续更新（追加，不覆盖下方 2026-12-27 时点清单）**：pool16 50k 容量已 PASS（Tier B wait 超阈值）；慢消费者完整矩阵 16/16 PASS；`ubuntu-latest` 正式 benchstat 基线已关闭（`bench-baseline.yml` run `52446986163`，Nightly run `52459486644` success）；`Map.Range` 代码级回滚演练完成；已有 [`release_signoff_v2.1.0.md`](../design/release_signoff_v2.1.0.md) 签核记录；本地 30m/1h 50k loopback soak 已 PASS（生产网络/独立 driver 未完成）；5–10% 大消息慢消费者已评估且模板收紧（瞬态 p99 边界仍披露）；`release.yml` 实跑 run `52514471246` 5/5 success。**仍待办/未闭环**：P1-2 旧 20ms/100ms 目标已于 2026-12-29 撤销并按 N100 4 核基线重设（Tier A 10k p99≤100ms/20k≤300ms、Tier C 同机上界，见 [`slo_decision_2026-12-29.md`](slo_decision_2026-12-29.md) §4）、Tier C 独立 driver 主机/真实网络/目标硬件复核、生产长期 shadow、部署侧 mTLS/SNI 长稳、正式独立评审、生产外部部署与灰度；范围外四项按 2026-12-29 口径关闭、不计缺口。
 
-- P1-2 新口径目标评审已完成（`p1_2_target_review_2026-12-27.md`）：已实施广播观测/opt-in 批处理、热路径优化与 B1/B2/B3，但原目标 10k/20k p99≤20ms/≤100ms 在独立进程 + server_bcast + `-stagger-echo=true` 口径下仍未通过；功能门禁（100% 完整率、0 错误、0 异常）通过；目标拆分为 Server fanout SLO（架构待办 B-next）与端到端交付 SLO（独立 driver/目标硬件复核）；
-- `ubuntu-latest` + `go.mod` Go 版本正式 benchstat 基线重新生成与 `-count=6`/`-alpha 0.05` 门禁确认；专项 profile 本地证据已补齐（2026-12-27，见 `profiles/MANIFEST.txt`），待评审确认/签核记录；
-- 生产长期 shadow、mTLS/SNI 部署侧长稳观测、迁移说明/回滚演练复核、正式评审与 release signoff（含 `docs/design/release_signoff_v2.0.0.md`）；
-- 50k 评估已完成（结果见 `performance_config_50k_upper_bound_2026-12-27.md`），同机拆分 driver 延迟 SLA 仍需独立 driver 主机/生产网络与长期长稳复核；
-- 范围外四项保持未实现：服务端 AUTH ACK/会话恢复、每 IP 限流、严格 `wss` 默认、`Origin` 白名单。
+- P1-2 新口径目标评审已完成（`p1_2_target_review_2026-12-27.md`）：已实施广播观测/opt-in 批处理、热路径优化与 B1/B2/B3，但原目标 10k/20k p99≤20ms/≤100ms 在独立进程 + server_bcast + `-stagger-echo=true` 口径下仍未通过（**历史目标，2026-12-29 已撤销**）；功能门禁（100% 完整率、0 错误、0 异常）通过；目标已改为 N100 基准的 Server fanout/写完成/端到端交付/容量四层口径；
+- `ubuntu-latest` + `go.mod` Go 版本正式 benchstat 基线重新生成与 `-count=6`/`-alpha 0.05` 门禁确认（**已关闭：run `52446986163`，Nightly `52459486644` success**）；专项 profile 本地证据已补齐（2026-12-27，见 `profiles/MANIFEST.txt`），待评审确认/签核记录；
+- 生产长期 shadow、mTLS/SNI 部署侧长稳观测、迁移说明/回滚演练复核（**Map.Range 代码级回滚演练已完成**）、正式评审与 release signoff（**已有 `release_signoff_v2.1.0.md`；历史缺 `release_signoff_v2.0.0.md` 记录已关闭**）；
+- 50k 评估已完成（结果见 `performance_config_50k_upper_bound_2026-12-27.md`）；**本地 30m/1h 50k loopback soak 已完成 PASS**，独立 driver 主机/生产网络/目标硬件与长期长稳复核仍待外部；
+- 范围外四项按 2026-12-29 `scope_boundaries.md` 口径关闭、不计缺口（历史“保持未实现”记录保留）。

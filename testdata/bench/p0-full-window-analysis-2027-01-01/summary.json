@@ -1,0 +1,272 @@
+{
+  "archive_version": 1,
+  "disclaimer": "Local loopback full-window analysis only; NOT external review, certification, sign-off or complete P0 baseline.",
+  "drills": {
+    "gate-10k": {
+      "checks": {
+        "rss_stable_5pct": true,
+        "rss_window2_median_delta_pct": 1.33,
+        "snapshot_coverage_ok": true,
+        "thirty_minute_growth_check_covered": false,
+        "window1_full": true,
+        "window2_full": true
+      },
+      "driver_metrics": {
+        "bcast_complete_pct": 100,
+        "bcast_errors": 0,
+        "bcast_p50_us": 73180,
+        "bcast_p95_us": 102180,
+        "bcast_p99_us": 130840,
+        "echo_complete_pct": 100,
+        "echo_errs": 0,
+        "echo_p50_us": 330,
+        "echo_p95_us": 20390,
+        "echo_p99_us": 41140,
+        "parse_errs": 0
+      },
+      "driver_stage": [
+        {
+          "connected": 10000,
+          "hold_ms": 660000,
+          "reason": null,
+          "resources": {
+            "cpu_cores": 0.6252009779344158,
+            "fds": 10007,
+            "gc_delta": 63,
+            "goroutines_after": 20006,
+            "goroutines_peak": 30006,
+            "heap_after_kb": 278813,
+            "heap_peak_kb": 319442,
+            "rss_kb": 506508,
+            "rss_peak_kb": 506508
+          },
+          "status": "pass",
+          "target": 10000
+        }
+      ],
+      "final": {
+        "auth_send_errors": 0,
+        "callback_errors": 0,
+        "connect_errors": 0,
+        "stop_reason": ""
+      },
+      "target": 10000,
+      "warmup_seconds": 30,
+      "window_seconds": 300,
+      "windows": {
+        "window1": {
+          "actual_seconds": 300.0,
+          "fds_median": 10008.0,
+          "goroutines_median": 20009.0,
+          "rss_kb_median": 472014.0
+        },
+        "window2": {
+          "actual_seconds": 300.0,
+          "fds_median": 10008.0,
+          "goroutines_median": 20009.0,
+          "rss_kb_median": 478292.0
+        }
+      }
+    },
+    "gate-20k": {
+      "checks": {
+        "rss_stable_5pct": true,
+        "rss_window2_median_delta_pct": 0.2505,
+        "snapshot_coverage_ok": true,
+        "thirty_minute_growth_check_covered": false,
+        "window1_full": true,
+        "window2_full": true
+      },
+      "driver_metrics": {
+        "bcast_complete_pct": 100,
+        "bcast_errors": 0,
+        "bcast_p50_us": 113590,
+        "bcast_p95_us": 187030,
+        "bcast_p99_us": 258080,
+        "echo_complete_pct": 100,
+        "echo_errs": 0,
+        "echo_p50_us": 350,
+        "echo_p95_us": 35810,
+        "echo_p99_us": 64830,
+        "parse_errs": 0
+      },
+      "driver_stage": [
+        {
+          "connected": 20000,
+          "hold_ms": 660002,
+          "reason": null,
+          "resources": {
+            "cpu_cores": 0.8742391545264651,
+            "fds": 20007,
+            "gc_delta": 67,
+            "goroutines_after": 40006,
+            "goroutines_peak": 60006,
+            "heap_after_kb": 372748,
+            "heap_peak_kb": 611812,
+            "rss_kb": 961268,
+            "rss_peak_kb": 961268
+          },
+          "status": "pass",
+          "target": 20000
+        }
+      ],
+      "final": {
+        "auth_send_errors": 0,
+        "callback_errors": 0,
+        "connect_errors": 0,
+        "stop_reason": ""
+      },
+      "target": 20000,
+      "warmup_seconds": 30,
+      "window_seconds": 300,
+      "windows": {
+        "window1": {
+          "actual_seconds": 300.0,
+          "fds_median": 20008.0,
+          "goroutines_median": 40009.0,
+          "rss_kb_median": 917992.0
+        },
+        "window2": {
+          "actual_seconds": 300.0,
+          "fds_median": 20008.0,
+          "goroutines_median": 40009.0,
+          "rss_kb_median": 920292.0
+        }
+      }
+    },
+    "gate-50k": {
+      "checks": {
+        "rss_stable_5pct": true,
+        "rss_window2_median_delta_pct": 0.1977,
+        "snapshot_coverage_ok": true,
+        "thirty_minute_growth_check_covered": false,
+        "window1_full": true,
+        "window2_full": true
+      },
+      "driver_metrics": {
+        "bcast_complete_pct": 100,
+        "bcast_errors": 0,
+        "bcast_p50_us": 298220,
+        "bcast_p95_us": 670460,
+        "bcast_p99_us": 870810,
+        "echo_complete_pct": 100,
+        "echo_errs": 0,
+        "echo_p50_us": 68740,
+        "echo_p95_us": 344840,
+        "echo_p99_us": 538030,
+        "parse_errs": 0
+      },
+      "driver_stage": [
+        {
+          "connected": 50000,
+          "hold_ms": 660021,
+          "reason": null,
+          "resources": {
+            "cpu_cores": 1.2893204311514352,
+            "fds": 50007,
+            "gc_delta": 69,
+            "goroutines_after": 100006,
+            "goroutines_peak": 150006,
+            "heap_after_kb": 738465,
+            "heap_peak_kb": 1502488,
+            "rss_kb": 2346096,
+            "rss_peak_kb": 2346096
+          },
+          "status": "pass",
+          "target": 50000
+        }
+      ],
+      "final": {
+        "auth_send_errors": 0,
+        "callback_errors": 0,
+        "connect_errors": 0,
+        "stop_reason": ""
+      },
+      "target": 50000,
+      "warmup_seconds": 30,
+      "window_seconds": 300,
+      "windows": {
+        "window1": {
+          "actual_seconds": 300.0,
+          "fds_median": 50008.0,
+          "goroutines_median": 100009.0,
+          "rss_kb_median": 2237544.0
+        },
+        "window2": {
+          "actual_seconds": 300.0,
+          "fds_median": 50008.0,
+          "goroutines_median": 100009.0,
+          "rss_kb_median": 2241968.0
+        }
+      }
+    },
+    "gate-tls-10k": {
+      "checks": {
+        "rss_stable_5pct": true,
+        "rss_window2_median_delta_pct": 0.065,
+        "snapshot_coverage_ok": true,
+        "thirty_minute_growth_check_covered": false,
+        "window1_full": true,
+        "window2_full": true
+      },
+      "driver_metrics": {
+        "bcast_complete_pct": 100,
+        "bcast_errors": 0,
+        "bcast_p50_us": 79420,
+        "bcast_p95_us": 112670,
+        "bcast_p99_us": 153870,
+        "echo_complete_pct": 100,
+        "echo_errs": 0,
+        "echo_p50_us": 330,
+        "echo_p95_us": 24270,
+        "echo_p99_us": 47310,
+        "parse_errs": 0
+      },
+      "driver_stage": [
+        {
+          "connected": 10000,
+          "hold_ms": 660000,
+          "reason": null,
+          "resources": {
+            "cpu_cores": 0.6770248871410663,
+            "fds": 10007,
+            "gc_delta": 62,
+            "goroutines_after": 20006,
+            "goroutines_peak": 30006,
+            "heap_after_kb": 307590,
+            "heap_peak_kb": 449934,
+            "rss_kb": 678520,
+            "rss_peak_kb": 678520
+          },
+          "status": "pass",
+          "target": 10000
+        }
+      ],
+      "final": {
+        "auth_send_errors": 0,
+        "callback_errors": 0,
+        "connect_errors": 0,
+        "stop_reason": ""
+      },
+      "target": 10000,
+      "warmup_seconds": 30,
+      "window_seconds": 300,
+      "windows": {
+        "window1": {
+          "actual_seconds": 300.0,
+          "fds_median": 10008.0,
+          "goroutines_median": 20009.0,
+          "rss_kb_median": 664612.0
+        },
+        "window2": {
+          "actual_seconds": 300.0,
+          "fds_median": 10008.0,
+          "goroutines_median": 20009.0,
+          "rss_kb_median": 665044.0
+        }
+      }
+    }
+  },
+  "generated_at": "2027-01-01T14:41:33.694744+00:00",
+  "kind": "window-analysis"
+}

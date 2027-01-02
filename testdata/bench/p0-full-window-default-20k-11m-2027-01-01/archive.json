@@ -1,0 +1,54 @@
+{
+  "archive_version": 1,
+  "created_at": "2027-01-01T14:41:21Z",
+  "disclaimer": "local loopback summary only, not external sign-off",
+  "disclaimers": [
+    "local loopback summary only, not external sign-off",
+    "sanitized copy of local run artifacts; measurements are not altered",
+    "not external review, certification, or sign-off evidence"
+  ],
+  "files": [
+    {
+      "path": "hardware.json",
+      "sanitization": "sanitized-json",
+      "sha256": "2cd6cd389ba439bf15a3091ddabc2f431a92f4946a89f4cd031b2a40e6a4e815",
+      "size": 585
+    },
+    {
+      "path": "hardware.txt",
+      "sanitization": "sanitized-text",
+      "sha256": "75f1d4d03928f307d25ed0d1290e6bcc5f24b7e4d641e6e6c56f2d319f2cad2c",
+      "size": 459
+    },
+    {
+      "path": "metrics.csv",
+      "sanitization": "sanitized-text",
+      "sha256": "6b8b873ac3cdb0fa8efbaad01e1a19d8c106165fe983e8174c2e6509b411d783",
+      "size": 527
+    },
+    {
+      "path": "report.md",
+      "sanitization": "sanitized-text",
+      "sha256": "c6f78ae1ba6023017a1c5841bb5a69b226543b8569820fe16a70121de147e63f",
+      "size": 915
+    },
+    {
+      "path": "summary.json",
+      "sanitization": "sanitized-json",
+      "sha256": "abf150e45b2925244bd300ea1fc8741c9114c52e4f25dbbc49b932fa5356d4c4",
+      "size": 2411
+    }
+  ],
+  "include_raw": false,
+  "kind": "gate",
+  "manifest": "manifest.sha256",
+  "sanitization": {
+    "home_dir": "<HOME_DIR>",
+    "hostname": "<HOST>",
+    "measurements_altered": false,
+    "repo_root": "<REPO_ROOT>",
+    "source_dir": "<SOURCE_DIR>",
+    "tmp_paths": "<TMP_PATH>/..."
+  },
+  "source_label": "gate-20k"
+}

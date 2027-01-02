@@ -2,7 +2,7 @@
 
 > **2026-12-29 目标修订**：原 20ms/100ms 目标已判定不合理并撤销，当前按 N100 4 核基线设置内部验收目标（[`slo_decision_2026-12-29.md`](slo_decision_2026-12-29.md) §4）；本文“原目标未通过/目标重定义评审待办”为 2026-12-27 时点记录，重定义已由 `slo_decision_2026-12-29.md` 完成。
 
-> 状态：P0/P1/P2 已实施并完成 10k/20k 独立进程 A/B；writer 池保持 **opt-in 默认关闭**（`writer_pool_enabled=false`）。硬门禁（100% 完整率、0 错误、队列满/失败 0、预算/shadow 异常 0、goroutine/FD 回收）通过；**P1-2 原始数值目标（10k 广播 p99≤20ms、20k≤100ms）仍未通过**：服务端扇出入队 p99 约 67–216ms（10k）/178–279ms（20k），driver 端到端广播 p99 约 105–135ms / 207–308ms。按设计 P2 退出条件如实记录数据，不以 `task.Wait` 代替 socket 写完成；目标重定义评审仍待办，P3 50k（pool4）通过并复测 `WriteErrors=0/WriteCloseErrors=0`、pool8 10k/20k 与慢消费者矩阵 3/3 + 压力 2/2 已补，长稳 soak 与 pool8/16 50k 仍待后续（见 §3 与 `writer_pool_p3_50k_2026-12-27.md`/`writer_pool_pool8_measurement_2026-12-27.md`）。
+> 状态：P0/P1/P2 已实施并完成 10k/20k 独立进程 A/B；writer 池保持 **opt-in 默认关闭**（`writer_pool_enabled=false`）。硬门禁（100% 完整率、0 错误、队列满/失败 0、预算/shadow 异常 0、goroutine/FD 回收）通过；**P1-2 原始数值目标（10k 广播 p99≤20ms、20k≤100ms）仍未通过**：服务端扇出入队 p99 约 67–216ms（10k）/178–279ms（20k），driver 端到端广播 p99 约 105–135ms / 207–308ms。按设计 P2 退出条件如实记录数据，不以 `task.Wait` 代替 socket 写完成；目标重定义评审仍待办，P3 50k（pool4）通过并复测 `WriteErrors=0/WriteCloseErrors=0`、pool8 10k/20k 与慢消费者矩阵 3/3 + 压力 2/2 已补，长稳 soak 与 pool8/16 50k 仍待后续（见 §3 与 `writer_pool_p3_50k_2026-12-27.md`/`writer_pool_pool8_measurement_2026-12-27.md`）。**2026-12-29/31 后续**：目标重定义已由 `slo_decision_2026-12-29.md` 完成且原 20ms/100ms 目标正式撤销；pool16 50k 与 16 组慢消费者矩阵 PASS；本地 30m/1h 50k/pool4 loopback soak PASS（r2）；生产网络/独立 driver/目标硬件长稳仍未完成；下方 P2 数值保留为历史证据。
 
 ## 1. 环境与口径
 
@@ -96,8 +96,8 @@ go build -o /tmp/loadtest-pool ./scripts/loadtest
 - **硬门禁**：通过——各条件连接/认证 100%、echo/广播 100%（修正广播 drain 后）、connect/auth/callback/broadcast 错误 0、`SpaceBroadcastQueueFull/Failed=0`、`BudgetAnomalies/ForceSettledEntries/ShadowMismatches=0`、关闭后 `Clients=0/Spaces=0`、goroutine/FD 回落到基线（5/7）。
 - **原始目标 10k≤20ms / 20k≤100ms**：未通过。pool4 服务端扇出 p99 仍约 67–70ms（10k）/178–215ms（20k）；pool16 端到端最佳仍 110ms（10k）/207ms（20k）。4 核同机 loopback 下 O(N) 唤醒/锁与 O(N) socket 写仍是下界，池化改变的是并发形态而非 syscall 总数。
 - **配置语义修正**：`writer_pool_overflow_workers=0` 经 `ApplyDefaults` 归一化为 4，JSON 无法关闭溢出；现已按仓库 `-1` 禁用约定支持 `writer_pool_overflow_workers: -1`（校验范围 `-1`、`0`→默认 4、`1..32`，调度器归一化 `<=0` 为禁用），同步 README/资源契约测试。
-- **待后续**：
-  1. 慢消费者端到端矩阵：3/3 隔离用例 + 2/2 压力用例（触发有界溢出/强制关闭）已通过（`writer_pool_slow_consumer_validation_2026-12-27.md`）；完整 5–10% 大慢 echo 矩阵与长稳仍待补；
-  2. P3 50k（pool4）已完成 100→50,000 全档通过并复测 `WriteErrors=0/WriteCloseErrors=0`（`writer_pool_p3_50k_2026-12-27.md`；首轮 `WriterPoolWriteErrors=226` 为历史值，已随 `WriteCloseErrors` 分类复核替换），pool8 10k/20k 已补测（`writer_pool_pool8_measurement_2026-12-27.md`），长稳 soak/pool8/16 50k 待补；
-  3. 目标重定义评审（SLO 拆分 / 目标硬件 / 独立 driver 主机 / 写完成 p99 口径）；
-  4. 是否在性能模板启用 pool 及 worker 数取值（4 vs 16 的扇出/写完成权衡）待评审，默认继续关闭。
+- **历史时点待后续（2026-12-27；2026-12-29/31 更新见顶部：目标重定义已完成、旧目标已撤销，pool16 50k/16 组矩阵/本地 30m/1h soak 已 PASS，默认保持 opt-in false；生产网络/独立 driver 仍待外部）**：
+  1. 慢消费者端到端矩阵：3/3 隔离用例 + 2/2 压力用例（触发有界溢出/强制关闭）已通过（`writer_pool_slow_consumer_validation_2026-12-27.md`）；完整 5–10% 大慢 echo 矩阵与长稳仍待补（**后续：16 组矩阵 16/16 PASS，5–10% 大消息已评估，模板收紧**）；
+  2. P3 50k（pool4）已完成 100→50,000 全档通过并复测 `WriteErrors=0/WriteCloseErrors=0`（`writer_pool_p3_50k_2026-12-27.md`；首轮 `WriterPoolWriteErrors=226` 为历史值，已随 `WriteCloseErrors` 分类复核替换），pool8 10k/20k 已补测（`writer_pool_pool8_measurement_2026-12-27.md`），长稳 soak/pool8/16 50k 待补（**后续：pool16 50k PASS，本地 30m/1h 50k loopback soak PASS**）；
+  3. 目标重定义评审（SLO 拆分 / 目标硬件 / 独立 driver 主机 / 写完成 p99 口径）（**已完成：`slo_decision_2026-12-29.md`，原目标撤销**）；
+  4. 是否在性能模板启用 pool 及 worker 数取值（4 vs 16 的扇出/写完成权衡）待评审，默认继续关闭（**2026-12-29 定案：保持 `writer_pool_enabled=false`，候选 `workers=4`**）。

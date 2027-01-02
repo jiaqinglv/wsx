@@ -84,22 +84,22 @@ func TestWriterPoolOptShardWakeCoalescingAndPopRemaining(t *testing.T) {
 	if !sched.submit(writerPoolToken{client: c1, epoch: 1}) {
 		t.Fatal("submit c1 rejected")
 	}
-	if got := len(sched.wake); got != 1 {
+	if got := len(sched.shards[0].wake); got != 1 {
 		t.Fatalf("wake len after first submit = %d, want 1", got)
 	}
 	if !sched.submit(writerPoolToken{client: c2, epoch: 1}) {
 		t.Fatal("submit c2 rejected")
 	}
-	if got := len(sched.wake); got != 1 {
+	if got := len(sched.shards[0].wake); got != 1 {
 		t.Fatalf("wake len after non-empty submit = %d, want 1", got)
 	}
-	<-sched.wake
+	<-sched.shards[0].wake
 
 	// 更新已有 client 的 epoch：合并追加但分片非空不再补发唤醒。
 	if !sched.submit(writerPoolToken{client: c1, epoch: 2}) {
 		t.Fatal("submit c1 epoch2 rejected")
 	}
-	if got := len(sched.wake); got != 0 {
+	if got := len(sched.shards[0].wake); got != 0 {
 		t.Fatalf("wake len after coalesced epoch = %d, want 0", got)
 	}
 	if got := sched.coalesced.Load(); got != 1 {
@@ -110,16 +110,16 @@ func TestWriterPoolOptShardWakeCoalescingAndPopRemaining(t *testing.T) {
 	if !ok || token.client != c2 || token.epoch != 1 {
 		t.Fatalf("first pop = (%+v,%v), want c2 epoch1", token, ok)
 	}
-	if got := len(sched.wake); got != 1 {
+	if got := len(sched.shards[0].wake); got != 1 {
 		t.Fatalf("wake len after pop with remaining token = %d, want 1", got)
 	}
-	<-sched.wake
+	<-sched.shards[0].wake
 
 	token, ok = sched.nextTokenFor(0, false)
 	if !ok || token.client != c1 || token.epoch != 2 {
 		t.Fatalf("second pop = (%+v,%v), want c1 epoch2", token, ok)
 	}
-	if got := len(sched.wake); got != 0 {
+	if got := len(sched.shards[0].wake); got != 0 {
 		t.Fatalf("wake len after final pop = %d, want 0", got)
 	}
 
@@ -127,11 +127,11 @@ func TestWriterPoolOptShardWakeCoalescingAndPopRemaining(t *testing.T) {
 	if !sched.submit(writerPoolToken{client: c1, epoch: 5}) {
 		t.Fatal("submit c1 epoch5 rejected")
 	}
-	<-sched.wake
+	<-sched.shards[0].wake
 	if !sched.submit(writerPoolToken{client: c1, epoch: 4}) {
 		t.Fatal("stale epoch submit should be accepted as coalesced")
 	}
-	if got := len(sched.wake); got != 0 {
+	if got := len(sched.shards[0].wake); got != 0 {
 		t.Fatalf("wake len after stale epoch = %d, want 0", got)
 	}
 	token, ok = sched.nextTokenFor(0, false)

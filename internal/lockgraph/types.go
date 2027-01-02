@@ -2,10 +2,11 @@
 //
 // 扫描器基于 AST 识别字段锁、包级锁与局部锁节点，并分析函数体内直接嵌套的
 // 锁获取顺序（含 defer、分支/循环合并、TryLock 条件与常见锁类型推断）、闭包继承
-// 父作用域持锁、同包函数/方法调用的直接锁获取传播；持锁调用无法解析目标时记入
-// unresolved。
+// 父作用域持锁、局部锁变量/别名、同包函数/方法调用的多层锁摘要传播与已知 owner
+// 方法摘要；may-held 分支下的已解析调用锁边与未知调用 unresolved 同样被覆盖。
 // 基线文件记录节点、边、未解析项、拓扑顺序与可配置豁免；检查时报告
-// 未登记节点/边/未解析项、反向边、环与过期基线项。
+// 未登记节点/边/未解析项、反向边、环、过期基线项与豁免元数据问题，并给出
+// unresolved 趋势计数；unresolved 豁免需 reason/owner/deadline。
 package lockgraph
 
 // Version 是基线 JSON 的 schema 版本。
@@ -101,6 +102,8 @@ type Graph struct {
 
 // Exemption 是基线中的可配置豁免。
 // Kind 支持: "edge"(From/To)、"node"(ID)、"unresolved"(File/Function/Expr)。
+// unresolved 豁免必须显式填写 Reason、Owner 与 Deadline（YYYY-MM-DD），
+// 到期后 Check 报 expired_exemption；旧基线未使用这些字段时保持兼容解析。
 type Exemption struct {
 	// Kind 豁免类型（edge/node/unresolved）。
 	Kind string `json:"kind"`
@@ -118,6 +121,10 @@ type Exemption struct {
 	Expr string `json:"expr,omitempty"`
 	// Reason 豁免原因。
 	Reason string `json:"reason"`
+	// Owner 未解析豁免责任人（unresolved 必填）。
+	Owner string `json:"owner,omitempty"`
+	// Deadline 未解析豁免期限，格式 YYYY-MM-DD（unresolved 必填）。
+	Deadline string `json:"deadline,omitempty"`
 }
 
 // Baseline 是可提交的锁图基线（Order 为外->内拓扑顺序）。
@@ -148,6 +155,18 @@ type Issue struct {
 type CheckReport struct {
 	// Issues 检查发现的问题列表。
 	Issues []Issue `json:"issues"`
+	// Nodes 当前扫描节点数。
+	Nodes int `json:"nodes,omitempty"`
+	// Edges 当前扫描边数。
+	Edges int `json:"edges,omitempty"`
+	// UnresolvedCurrent 当前扫描未解析项数。
+	UnresolvedCurrent int `json:"unresolved_current,omitempty"`
+	// UnresolvedBaseline 基线未解析项数。
+	UnresolvedBaseline int `json:"unresolved_baseline,omitempty"`
+	// UnresolvedAdded 相对基线新增未解析项数（含已豁免）。
+	UnresolvedAdded int `json:"unresolved_added,omitempty"`
+	// UnresolvedRemoved 相对基线减少/消失未解析项数。
+	UnresolvedRemoved int `json:"unresolved_removed,omitempty"`
 }
 
 // OK 表示检查没有发现任何问题。

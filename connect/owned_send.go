@@ -54,11 +54,22 @@ func (c *ClientConnect) sendOwnedContext(ctx context.Context, messageType int, d
 	}
 	if c.sendQueue != nil {
 		lease.Enqueue()
+		if c.sendQueue.syncWait {
+			if err := c.submitSingleWriterSync(ctx, messageType, data, lease); err != nil {
+				abortConnectLease(lease)
+				return err
+			}
+			return nil
+		}
 		if err := c.enqueueAsyncDataOwnedContext(ctx, messageType, data, lease); err != nil {
 			abortConnectLease(lease)
 			return err
 		}
 		return nil
+	}
+	if err := c.checkDataAuthGate(); err != nil {
+		abortConnectLease(lease)
+		return err
 	}
 	lease.Enqueue()
 	lease.StartWrite()

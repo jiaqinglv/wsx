@@ -200,9 +200,22 @@ func TestH2ClosingGIDReuseAndStaleCandidates(t *testing.T) {
 	}
 
 	// 索引状态不一致：byClient 映射到已迁移 GID 时，从旧 GID 集合安全移除残留指针且不误删新映射。
+	shC1 := s.closingGIDShardForClient(c1)
+	shC2 := s.closingGIDShardForClient(c2)
 	s.closingGIDMu.Lock()
-	s.closingGIDIndex[15][c2] = struct{}{}
-	s.closingGIDByClient[c2] = 21
+	shC2.mu.Lock()
+	if shC2.byGID == nil {
+		shC2.byGID = make(map[uint64]map[*ClientConnect]struct{})
+	}
+	if shC2.byGID[15] == nil {
+		shC2.byGID[15] = make(map[*ClientConnect]struct{})
+	}
+	shC2.byGID[15][c2] = struct{}{}
+	if shC2.byClient == nil {
+		shC2.byClient = make(map[*ClientConnect]uint64)
+	}
+	shC2.byClient[c2] = 21
+	shC2.mu.Unlock()
 	s.dropClosingGIDCandidateLocked(c2, 15)
 	s.dropClosingGIDCandidateLocked(c2, 15) // 再次移除同 gid 的空集合分支
 	s.dropClosingGIDCandidateLocked(c2, 21)
@@ -217,22 +230,40 @@ func TestH2ClosingGIDReuseAndStaleCandidates(t *testing.T) {
 		t.Fatal("nil client should not be in registry")
 	}
 	s.closingGIDMu.Lock()
-	s.closingGIDIndex[15][nil] = struct{}{}
+	shC1.mu.Lock()
+	if shC1.byClient != nil {
+		delete(shC1.byClient, c1)
+	}
+	if shC1.byGID == nil {
+		shC1.byGID = make(map[uint64]map[*ClientConnect]struct{})
+	}
+	shC1.byGID[15] = map[*ClientConnect]struct{}{nil: {}, c1: {}}
+	shC1.mu.Unlock()
+	shC2.mu.Lock()
+	delete(shC2.byClient, c2)
+	shC2.mu.Unlock()
 	s.dropClosingGIDCandidateLocked(nil, 15)
-	delete(s.closingGIDByClient, c1)
-	delete(s.closingGIDByClient, c2)
-	s.closingGIDIndex[15] = map[*ClientConnect]struct{}{c1: {}}
 	s.dropClosingGIDCandidateLocked(c2, 15)
+	shC1.mu.Lock()
+	shC1.byGID[15] = map[*ClientConnect]struct{}{c1: {}}
+	shC1.mu.Unlock()
 	s.closingGIDMu.Unlock()
 	if !s.hasClientClosingByGIDLocked(15) {
 		t.Fatal("remaining valid entry should survive orphan cleanup")
 	}
 	// 空集合清理分支与 nil 参数防御分支。
 	s.closingGIDMu.Lock()
-	s.closingGIDIndex[15] = map[*ClientConnect]struct{}{c2: {}}
-	delete(s.closingGIDByClient, c2)
+	shC2.mu.Lock()
+	if shC2.byGID == nil {
+		shC2.byGID = make(map[uint64]map[*ClientConnect]struct{})
+	}
+	shC2.byGID[15] = map[*ClientConnect]struct{}{c2: {}}
+	delete(shC2.byClient, c2)
+	shC2.mu.Unlock()
 	s.dropClosingGIDCandidateLocked(c2, 15)
-	_, exists := s.closingGIDIndex[15]
+	shC2.mu.Lock()
+	_, exists := shC2.byGID[15]
+	shC2.mu.Unlock()
 	s.indexClosingGIDLocked(nil, 1)
 	s.indexClosingGIDLocked(c1, 0)
 	s.closingGIDMu.Unlock()

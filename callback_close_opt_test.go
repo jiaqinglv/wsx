@@ -44,10 +44,10 @@ func TestCallbackOnBinaryStartSnapshotAndManualFallback(t *testing.T) {
 	cfg.IdleTimeout = -1
 	var firstCalls, secondCalls int
 	srv, err := NewServer(context.Background(), cfg, covDiscardLogger(), func(s *Server) {
-		s.OnBinaryMessage = func(uint32, *Client, *[]byte) error {
+		s.SetOnBinaryMessage(func(uint32, *Client, *[]byte) error {
 			firstCalls++
 			return nil
-		}
+		})
 	}, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -70,11 +70,11 @@ func TestCallbackOnBinaryStartSnapshotAndManualFallback(t *testing.T) {
 		t.Fatalf("start handler calls = (%d,%d), want (1,0)", firstCalls, secondCalls)
 	}
 
-	// 启动后替换公开 OnBinaryMessage 字段：旧 callbackCfgMu 读路径语义应立即生效。
-	srv.OnBinaryMessage = func(uint32, *Client, *[]byte) error {
+	// 启动后通过 SetOnBinaryMessage 替换处理器应立即生效（M1 运行期更新语义）。
+	srv.SetOnBinaryMessage(func(uint32, *Client, *[]byte) error {
 		secondCalls++
 		return nil
-	}
+	})
 	if !c.handleMessageWithScope(websocket.BinaryMessage, frame, nil, nil) {
 		t.Fatal("binary message after handler replacement should continue")
 	}
@@ -83,7 +83,7 @@ func TestCallbackOnBinaryStartSnapshotAndManualFallback(t *testing.T) {
 	}
 
 	// 启动后设为 nil：不再调用旧 handler，按无处理器路径继续（UNKNOWN_MESSAGE_TYPE）。
-	srv.OnBinaryMessage = nil
+	srv.SetOnBinaryMessage(nil)
 	if !c.handleMessageWithScope(websocket.BinaryMessage, frame, nil, nil) {
 		t.Fatal("binary message after disabling handler should continue")
 	}
@@ -112,10 +112,10 @@ func TestCallbackOnBinaryStartSnapshotAndManualFallback(t *testing.T) {
 		t.Fatal("binary message with nil start handler should continue")
 	}
 	var lateCalls int
-	nilStart.OnBinaryMessage = func(uint32, *Client, *[]byte) error {
+	nilStart.SetOnBinaryMessage(func(uint32, *Client, *[]byte) error {
 		lateCalls++
 		return nil
-	}
+	})
 	if !nc.handleMessageWithScope(websocket.BinaryMessage, frame, nil, nil) {
 		t.Fatal("binary message after setting handler from nil should continue")
 	}
@@ -123,22 +123,22 @@ func TestCallbackOnBinaryStartSnapshotAndManualFallback(t *testing.T) {
 		t.Fatalf("handler set after start calls = %d, want 1", lateCalls)
 	}
 
-	// 未启动的手工 Server 同样通过 callbackCfgMu 读锁获取当前回调（含运行期替换）。
+	// 未启动的手工 Server 同样通过原子快照获取当前回调（含运行期替换）。
 	var manualFirst, manualSecond int
 	manual := covServer()
-	manual.OnBinaryMessage = func(uint32, *Client, *[]byte) error {
+	manual.SetOnBinaryMessage(func(uint32, *Client, *[]byte) error {
 		manualFirst++
 		return nil
-	}
+	})
 	mc := covNewClient(9912, nil, manual)
 	mc.SetAuth(true)
 	if !mc.handleMessageWithScope(websocket.BinaryMessage, frame, nil, nil) {
 		t.Fatal("binary message with manual server should continue")
 	}
-	manual.OnBinaryMessage = func(uint32, *Client, *[]byte) error {
+	manual.SetOnBinaryMessage(func(uint32, *Client, *[]byte) error {
 		manualSecond++
 		return nil
-	}
+	})
 	if !mc.handleMessageWithScope(websocket.BinaryMessage, frame, nil, nil) {
 		t.Fatal("binary message with manual replacement should continue")
 	}
@@ -146,17 +146,17 @@ func TestCallbackOnBinaryStartSnapshotAndManualFallback(t *testing.T) {
 		t.Fatalf("manual handler calls = (%d,%d), want (1,1)", manualFirst, manualSecond)
 	}
 
-	// Stop 后修改字段不依赖任何启动快照，后续手工分发仍读取最新字段。
+	// Stop 后通过 Setter 更新处理器不依赖任何启动快照，后续手工分发读取最新快照。
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	if err := srv.Stop(ctx); err != nil {
 		t.Fatalf("Stop server: %v", err)
 	}
 	var stopUpdateCalls int
-	srv.OnBinaryMessage = func(uint32, *Client, *[]byte) error {
+	srv.SetOnBinaryMessage(func(uint32, *Client, *[]byte) error {
 		stopUpdateCalls++
 		return nil
-	}
+	})
 	if !c.handleMessageWithScope(websocket.BinaryMessage, frame, nil, nil) {
 		t.Fatal("binary message after Stop and handler update should continue")
 	}

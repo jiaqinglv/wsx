@@ -375,3 +375,74 @@ func TestMetricsGlobalBudgetExactMaxLimitAndConcurrentBound(t *testing.T) {
 		t.Fatalf("bounded final snapshot = %+v", snap)
 	}
 }
+
+func TestMetricsGlobalBudgetShardedFastPathReclaimAndLimitChange(t *testing.T) {
+	// 覆盖 16 分片批量下发后的快路径（各分片已有 credit）。
+	var fast Metrics
+	const limit = int64(1 << 30)
+	for i := 0; i < budgetShardCount*2; i++ {
+		if charged, reserved := fast.ReserveGlobalQueuedBytes(1024, limit); !charged || !reserved {
+			t.Fatalf("fast reserve[%d] = %v/%v", i, charged, reserved)
+		}
+	}
+	if got := fast.GlobalQueuedBytes(); got != budgetShardCount*2*1024 {
+		t.Fatalf("fast queued = %d", got)
+	}
+	if !fast.ReleaseGlobalChargedBytes(budgetShardCount * 1024) {
+		t.Fatal("multi-shard release should succeed")
+	}
+	if got := fast.GlobalQueuedBytes(); got != budgetShardCount*1024 {
+		t.Fatalf("queued after partial release = %d", got)
+	}
+
+	// 小额预算下回收闲置 credit 后成功预留（不因批次闲置误拒）。
+	var reclaim Metrics
+	if charged, reserved := reclaim.ReserveGlobalQueuedBytes(4, 10); !charged || !reserved {
+		t.Fatalf("reserve(4,10) = %v/%v", charged, reserved)
+	}
+	if charged, reserved := reclaim.ReserveGlobalQueuedBytes(6, 10); !charged || !reserved {
+		t.Fatalf("reclaim reserve(6,10) = %v/%v", charged, reserved)
+	}
+	if got := reclaim.GlobalQueuedBytes(); got != 10 {
+		t.Fatalf("reclaim queued = %d, want 10", got)
+	}
+	if charged, reserved := reclaim.ReserveGlobalQueuedBytes(1, 10); charged || reserved {
+		t.Fatalf("full reclaim reserve = %v/%v", charged, reserved)
+	}
+	if !reclaim.ReleaseGlobalChargedBytes(10) || reclaim.GlobalQueuedBytes() != 0 {
+		t.Fatal("reclaim release failed")
+	}
+
+	// 大批次按 size 分配（size > budgetBatchBytes）。
+	var large Metrics
+	if charged, reserved := large.ReserveGlobalQueuedBytes(budgetBatchBytes+1, 2*budgetBatchBytes); !charged || !reserved {
+		t.Fatalf("large reserve = %v/%v", charged, reserved)
+	}
+	if !large.ReleaseGlobalChargedBytes(budgetBatchBytes + 1) {
+		t.Fatal("large release failed")
+	}
+
+	// 上限调低后不误放行超限预留，归还补齐后才允许新预留。
+	var lowered Metrics
+	if charged, reserved := lowered.ReserveGlobalQueuedBytes(100, 100); !charged || !reserved {
+		t.Fatalf("initial reserve = %v/%v", charged, reserved)
+	}
+	if charged, reserved := lowered.ReserveGlobalQueuedBytes(1, 20); charged || reserved {
+		t.Fatalf("lowered limit reserve = %v/%v, want false/false", charged, reserved)
+	}
+	if !lowered.ReleaseGlobalChargedBytes(80) {
+		t.Fatal("release excess should succeed")
+	}
+	if charged, reserved := lowered.ReserveGlobalQueuedBytes(1, 20); charged || reserved {
+		t.Fatalf("still over lowered limit = %v/%v, want false/false", charged, reserved)
+	}
+	if !lowered.ReleaseGlobalChargedBytes(10) {
+		t.Fatal("release to lower limit should succeed")
+	}
+	if charged, reserved := lowered.ReserveGlobalQueuedBytes(10, 20); !charged || !reserved {
+		t.Fatalf("reserve within lowered limit = %v/%v", charged, reserved)
+	}
+	if got := lowered.GlobalQueuedBytes(); got != 20 {
+		t.Fatalf("lowered queued = %d, want 20", got)
+	}
+}

@@ -1,0 +1,13 @@
+$ ['go', 'test', '-count=1', '-v', '-run', '^(TestDefaultizationContractDefaultsOff|TestDefaultizationContractMapRangeOptimizationKeepsOptInDefaults)$', '.']
+status=passed rc=0 duration=0.581s
+--- stdout ---
+=== RUN   TestDefaultizationContractDefaultsOff
+2027/01/01 21:43:38 INFO connection closed name="" id=0
+--- PASS: TestDefaultizationContractDefaultsOff (0.00s)
+=== RUN   TestDefaultizationContractMapRangeOptimizationKeepsOptInDefaults
+--- PASS: TestDefaultizationContractMapRangeOptimizationKeepsOptInDefaults (0.00s)
+PASS
+ok  	github.com/jiaqinglv/wsx	0.005s
+
+--- stderr ---
+

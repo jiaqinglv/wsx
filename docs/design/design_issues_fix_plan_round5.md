@@ -3,6 +3,8 @@
 > 对应问题清单：[`design_issues_report_round5.md`](design_issues_report_round5.md)（2026-12-24，代码基线 `572fdbd`，文档提交 `f07fd24`）。
 > 本方案只规划修改，不直接改代码；执行时按批次提交，每批独立通过门禁。
 
+> **执行状态（2026-12-24，历史计划已完成）**：F1–F9 已按本方案修复并提交推送，测试与 `CHANGELOG.md`「第五轮设计问题修复」已记录；下方“执行清单与完成定义”勾选为事后回填，方案正文保留历史原样（2026-12-31 核对补注，未伪造未做项）。
+
 ## 0. 总体策略
 
 - **顺序**：先 P1 正确性/安全/门禁，再 P2 生命周期与并发原语，最后 P3 清理与文档证据；同批次内按“核心修复 + 共享 helper → 回归测试 → 文档同步”三步走。
@@ -46,7 +48,7 @@
 8. **日志采样抗洪泛**（`internal/logsample/logsample.go:127-130,206-217`）：采样 key 加入来源标识（或对安全/错误事件 `AlwaysKeep`），避免单一消息耗尽全部配额；有界状态上限保持。
 9. **gin 适配器**（`adapters/gin/gin.go:16-24`）：升级完成后调用 `c.Abort()`，避免后续中间件写已劫持响应。
 
-**测试**：新增 `handshake_security_test.go`（非法 Upgrade/Origin 不占配额不触发 OnHandshake、null Origin、panic/超时回调、保留响应头注入、健康头、日志脱敏断言、日志采样洪泛）；保留并更新现有 Origin/TLS/回调测试。
+**测试**：新增 `fix_f1_handshake_security_test.go`（非法 Upgrade/Origin 不占配额不触发 OnHandshake、null Origin、panic/超时回调、保留响应头注入、健康头、日志脱敏断言、日志采样洪泛；原计划名 `handshake_security_test.go`，实际落地文件名为前者）；保留并更新现有 Origin/TLS/回调测试。
 
 **验收**：非法请求不触发任何用户回调；配额计数在失败路径无泄漏；`OnHandshake` panic/超时返回 5xx；`go test -race` 覆盖相关用例通过；`lockgraph -check` 通过（无新增锁或已登记）。
 
@@ -170,7 +172,7 @@
 4. **契约门禁**：`releasecheck.checkContractTests` 使用 `go test -json -run ...` 断言每个前缀至少一个 PASS，覆盖 `internal/apierror` 同名测试。
 5. **`releasecheck` 增加 `go.mod/go.sum` 未修改校验**（`git diff --exit-code -- go.mod go.sum`，支持 `-base` 范围）；同步 `checkGoMod` 说明。
 6. **`vulncheck` 异常退出失败**：区分“发现漏洞（退出码 3）”与工具/网络/编译错误（其他非 0 一律失败）；`release.yml` 补 lockgraph/coverage/leak/govuln 或通过 `needs` 串行依赖 `ci.yml`。
-7. **lockgraph 加固**：`analyzeFuncLit` 继承父 held 或记录 unresolved；跨函数调用传播锁摘要/无法解析持锁时记录 unresolved；`Check` 要求 `Order` 覆盖全部 baseNodes；`main.go` 基于 `-root` 解析 baseline 路径、读取失败显式报错；评估将 `connect`/`adapters` 纳入扫描范围并刷新基线（需评审成本）。
+7. **lockgraph 加固**：`analyzeFuncLit` 继承父 held 或记录 unresolved；跨函数调用传播锁摘要/无法解析持锁时记录 unresolved；`Check` 要求 `Order` 覆盖全部 baseNodes；`main.go` 基于 `-root` 解析 baseline 路径、读取失败显式报错；`connect` 已纳入默认扫描范围并刷新基线（**已完成，2026-12-31 `e24faca`**：当时基线 100 节点 / 56 边 / 157 未解析（历史；当前 2027-01-01 工作树 119 节点 / 103 边 / 197 未解析），新增 connect 14 项保守 unresolved；`adapters` 纳入与否仍为可选评估项，需评审成本）。
 8. **CI 治理**：添加 concurrency 取消旧构建、分支过滤；actions 评估/锁定 SHA；记录依赖陈旧项升级计划（gin/validator 等以兼容性测试为前提）。
 
 **测试**：`prometheus` 并发测试；`internal/lockgraph` 新增闭包/跨函数/多文件夹具测试；`releasecheck` 单测或脚本级用例（注入修改的 go.mod/删除契约测试验证门禁失败）；本地跑通 CI 等效命令。
@@ -228,14 +230,14 @@
 
 ## 4. 执行清单与完成定义
 
-- [ ] F1 握手/回调/入口安全边界 + 回归测试
-- [ ] F2 配置/协议契约 + 双端互操作测试
-- [ ] F3 关闭/停止/重连生命周期 + leak/race 验证
-- [ ] F4 所有权/异步广播/Space 一致性 + faultinject 验证
-- [ ] F5 internal 并发原语 + 单测/race
-- [ ] F6 TLS/代理/脱敏深化 + 用例
-- [ ] F7 监控/门禁/工具链加固 + 变异验证
-- [ ] F8 测试稳定性与断言补齐
-- [ ] F9 文档/证据/索引同步
-- [ ] 全量门禁：`gofmt`、`go vet ./...`、`go test ./...`、`go test -race`、`-tags ws_faultinject`、`releasecheck`、`lockgraph -check`
-- [ ] 在 `design_issues_report_round5.md` 顶部追加修复状态与提交映射
+- [x] F1 握手/回调/入口安全边界 + 回归测试
+- [x] F2 配置/协议契约 + 双端互操作测试
+- [x] F3 关闭/停止/重连生命周期 + leak/race 验证
+- [x] F4 所有权/异步广播/Space 一致性 + faultinject 验证
+- [x] F5 internal 并发原语 + 单测/race
+- [x] F6 TLS/代理/脱敏深化 + 用例
+- [x] F7 监控/门禁/工具链加固 + 变异验证
+- [x] F8 测试稳定性与断言补齐
+- [x] F9 文档/证据/索引同步
+- [x] 全量门禁：`gofmt`、`go vet ./...`、`go test ./...`、`go test -race`、`-tags ws_faultinject`、`releasecheck`、`lockgraph -check`
+- [x] 在 `design_issues_report_round5.md` 顶部追加修复状态与提交映射

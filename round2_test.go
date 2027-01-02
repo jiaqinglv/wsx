@@ -462,7 +462,7 @@ func TestRound2CallbackPanicIsolation(t *testing.T) {
 		t.Fatalf("heartbeat panic/error event = %v", got)
 	}
 
-	srv.OnBinaryMessage = func(uint32, *Client, *[]byte) error { panic("binary panic") }
+	srv.SetOnBinaryMessage(func(uint32, *Client, *[]byte) error { panic("binary panic") })
 	c.handleMessageWithScope(websocket.BinaryMessage, covFrame(ClientMessageType(99), []byte("x")), nil, nil)
 	if got != CALLBACK_ERROR {
 		t.Fatalf("binary callback panic event = %v", got)
@@ -1010,8 +1010,8 @@ func TestRound2ConnectionQuotaAtomicReservation(t *testing.T) {
 	for i := 0; i < 5; i++ {
 		s.releaseConnReservation()
 	}
-	if s.pendingConns != 0 {
-		t.Fatalf("pendingConns = %d, want 0", s.pendingConns)
+	if s.pendingConnectionsLocked() != 0 {
+		t.Fatalf("pendingConns = %d, want 0", s.pendingConnectionsLocked())
 	}
 }
 

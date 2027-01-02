@@ -38,13 +38,13 @@ func TestBindServerLifecycleMergeDuplicateRejectStop(t *testing.T) {
 	})
 
 	srv, err := NewServer(context.Background(), cfg, covDiscardLogger(), func(s *Server) {
-		s.OnBinaryMessage = func(messageType uint32, _ *Client, _ *[]byte) error {
+		s.SetOnBinaryMessage(func(messageType uint32, _ *Client, _ *[]byte) error {
 			prevCalls++
 			if messageType == 204 {
 				return knownErr
 			}
 			return nil
-		}
+		})
 	}, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -63,16 +63,16 @@ func TestBindServerLifecycleMergeDuplicateRejectStop(t *testing.T) {
 		t.Fatalf("duplicate BindServer(A): %v", err)
 	}
 
-	if err := srv.OnBinaryMessage(201, nil, nil); err != nil || aCalls != 1 || prevCalls != 0 {
+	if err := srv.currentBinaryHandler()(201, nil, nil); err != nil || aCalls != 1 || prevCalls != 0 {
 		t.Fatalf("route 201 err=%v aCalls=%d prevCalls=%d", err, aCalls, prevCalls)
 	}
-	if err := srv.OnBinaryMessage(202, nil, nil); err != nil || bCalls != 1 || prevCalls != 0 {
+	if err := srv.currentBinaryHandler()(202, nil, nil); err != nil || bCalls != 1 || prevCalls != 0 {
 		t.Fatalf("route 202 err=%v bCalls=%d prevCalls=%d", err, bCalls, prevCalls)
 	}
-	if err := srv.OnBinaryMessage(203, nil, nil); !errors.Is(err, knownErr) || prevCalls != 0 {
+	if err := srv.currentBinaryHandler()(203, nil, nil); !errors.Is(err, knownErr) || prevCalls != 0 {
 		t.Fatalf("route 203 err=%v prevCalls=%d", err, prevCalls)
 	}
-	if err := srv.OnBinaryMessage(204, nil, nil); !errors.Is(err, knownErr) || prevCalls != 1 {
+	if err := srv.currentBinaryHandler()(204, nil, nil); !errors.Is(err, knownErr) || prevCalls != 1 {
 		t.Fatalf("route 204 fallback err=%v prevCalls=%d", err, prevCalls)
 	}
 
@@ -119,18 +119,16 @@ func TestBindServerLifecycleMergeDuplicateRejectStop(t *testing.T) {
 	if err := routerB.BindServer(srv); !errors.Is(err, ErrServerAlreadyStarted) {
 		t.Fatalf("BindServer after Stop err = %v, want ErrServerAlreadyStarted", err)
 	}
-	if err := srv.OnBinaryMessage(201, nil, nil); err != nil || aCalls != 3 {
+	if err := srv.currentBinaryHandler()(201, nil, nil); err != nil || aCalls != 3 {
 		t.Fatalf("post-stop bound handler err=%v aCalls=%d", err, aCalls)
 	}
 
-	// Updating through the callback lock after Stop takes effect without a stale snapshot.
+	// Updating through the atomic setter after Stop takes effect without a stale snapshot.
 	var postStopCalls int
-	srv.callbackCfgMu.Lock()
-	srv.OnBinaryMessage = func(uint32, *Client, *[]byte) error {
+	srv.SetOnBinaryMessage(func(uint32, *Client, *[]byte) error {
 		postStopCalls++
 		return nil
-	}
-	srv.callbackCfgMu.Unlock()
+	})
 	if !c.handleMessageWithScope(websocket.BinaryMessage, frame, nil, nil) {
 		t.Fatal("post-stop dispatch stopped unexpectedly")
 	}
@@ -143,9 +141,7 @@ func TestBindServerLifecycleMergeDuplicateRejectStop(t *testing.T) {
 	c.OnError = func(event EventError, err error) {
 		errCh <- callbackReportedError{event: event, err: err}
 	}
-	srv.callbackCfgMu.Lock()
-	srv.OnBinaryMessage = nil
-	srv.callbackCfgMu.Unlock()
+	srv.SetOnBinaryMessage(nil)
 	if !c.handleMessageWithScope(websocket.BinaryMessage, frame, nil, nil) {
 		t.Fatal("post-stop disabled dispatch stopped unexpectedly")
 	}
@@ -213,32 +209,26 @@ func TestOnBinaryMessageBehaviorStartNilAndRuntimeUpdates(t *testing.T) {
 	expectUnknown("nil handler at Start")
 
 	var firstCalls, secondCalls atomic.Int64
-	srv.callbackCfgMu.Lock()
-	srv.OnBinaryMessage = func(uint32, *Client, *[]byte) error {
+	srv.SetOnBinaryMessage(func(uint32, *Client, *[]byte) error {
 		firstCalls.Add(1)
 		return nil
-	}
-	srv.callbackCfgMu.Unlock()
+	})
 	expectNoError("set handler after Start")
 	expectNoError("second dispatch with first handler")
 	if firstCalls.Load() != 2 {
 		t.Fatalf("first handler calls = %d, want 2", firstCalls.Load())
 	}
 
-	srv.callbackCfgMu.Lock()
-	srv.OnBinaryMessage = func(uint32, *Client, *[]byte) error {
+	srv.SetOnBinaryMessage(func(uint32, *Client, *[]byte) error {
 		secondCalls.Add(1)
 		return nil
-	}
-	srv.callbackCfgMu.Unlock()
+	})
 	expectNoError("replace handler after Start")
 	if firstCalls.Load() != 2 || secondCalls.Load() != 1 {
 		t.Fatalf("replaced handler calls = (%d,%d), want (2,1)", firstCalls.Load(), secondCalls.Load())
 	}
 
-	srv.callbackCfgMu.Lock()
-	srv.OnBinaryMessage = nil
-	srv.callbackCfgMu.Unlock()
+	srv.SetOnBinaryMessage(nil)
 	expectUnknown("disable handler after Start")
 	if firstCalls.Load() != 2 || secondCalls.Load() != 1 {
 		t.Fatalf("disabled handler calls = (%d,%d), want (2,1)", firstCalls.Load(), secondCalls.Load())
@@ -246,11 +236,9 @@ func TestOnBinaryMessageBehaviorStartNilAndRuntimeUpdates(t *testing.T) {
 
 	// Handler that fails with ErrEventNotFound is reported as a callback error,
 	// distinct from the nil-handler UNKNOWN_MESSAGE_TYPE path.
-	srv.callbackCfgMu.Lock()
-	srv.OnBinaryMessage = func(uint32, *Client, *[]byte) error {
+	srv.SetOnBinaryMessage(func(uint32, *Client, *[]byte) error {
 		return ErrEventNotFound
-	}
-	srv.callbackCfgMu.Unlock()
+	})
 	if !c.handleMessageWithScope(websocket.BinaryMessage, frame, nil, nil) {
 		t.Fatal("ErrEventNotFound handler dispatch stopped unexpectedly")
 	}
@@ -310,7 +298,7 @@ func TestCallbackRuntimeHandlerSwapConcurrentDispatch(t *testing.T) {
 		return nil
 	}
 	srv, err := NewServer(context.Background(), cfg, covDiscardLogger(), func(s *Server) {
-		s.OnBinaryMessage = handler1
+		s.SetOnBinaryMessage(handler1)
 	}, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -343,9 +331,7 @@ func TestCallbackRuntimeHandlerSwapConcurrentDispatch(t *testing.T) {
 	if firstCalls.Load() != 1 {
 		t.Fatalf("initial handler1 calls = %d, want 1", firstCalls.Load())
 	}
-	srv.callbackCfgMu.Lock()
-	srv.OnBinaryMessage = handler2
-	srv.callbackCfgMu.Unlock()
+	srv.SetOnBinaryMessage(handler2)
 	if !clients[0].handleMessageWithScope(websocket.BinaryMessage, frame, nil, nil) {
 		t.Fatal("initial handler2 dispatch stopped unexpectedly")
 	}
@@ -370,13 +356,11 @@ func TestCallbackRuntimeHandlerSwapConcurrentDispatch(t *testing.T) {
 	go func() {
 		defer wg.Done()
 		for i := 0; i < 60; i++ {
-			srv.callbackCfgMu.Lock()
 			if i%2 == 0 {
-				srv.OnBinaryMessage = handler1
+				srv.SetOnBinaryMessage(handler1)
 			} else {
-				srv.OnBinaryMessage = handler2
+				srv.SetOnBinaryMessage(handler2)
 			}
-			srv.callbackCfgMu.Unlock()
 			runtime.Gosched()
 		}
 	}()

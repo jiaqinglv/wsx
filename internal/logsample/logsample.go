@@ -142,10 +142,34 @@ type keyState struct {
 	count       int
 }
 
-// sampleState 是采样键状态表的并发安全容器。
-type sampleState struct {
+// sampleShardCount 是采样状态分片数，必须为 2 的幂。
+// 热路径（已存在键）只获取对应分片锁，降低多键高并发日志下的锁争用；
+// 新增键/驱逐/过期清理的慢路径按固定顺序获取全局锁与全部分片锁。
+const sampleShardCount = 16
+
+// sampleShard 是单个采样分片；entries 与 sampleState.entries 共享同一
+// *keyState 指针，后者仅作为全表兼容索引并在慢路径持锁维护。
+type sampleShard struct {
 	mu      sync.Mutex
 	entries map[recordKey]*keyState
+}
+
+// sampleState 是采样键状态表的并发安全容器。
+type sampleState struct {
+	// mu 串行化新增键、驱逐与兼容索引 entries 的修改；热路径不获取该锁。
+	mu      sync.Mutex
+	entries map[recordKey]*keyState
+	shards  [sampleShardCount]sampleShard
+}
+
+// sampleShardIndex 返回 key 所属分片下标（FNV-1a 混合 level 与 message 字节）。
+func sampleShardIndex(key recordKey) uint32 {
+	h := uint64(14695981039346656037) ^ uint64(uint32(key.level))
+	for i := 0; i < len(key.message); i++ {
+		h ^= uint64(key.message[i])
+		h *= 1099511628211
+	}
+	return uint32(h & (sampleShardCount - 1))
 }
 
 // handler 是带采样能力的 slog.Handler 包装器。
@@ -363,41 +387,41 @@ func (h *handler) keep(r slog.Record) (keep bool) {
 	return keep
 }
 
-// allowNow samples the current clock under the state lock and updates the
-// sampling state for key. Reading the clock inside the critical section keeps
-// concurrent callers from applying an older timestamp after a newer window
-// start was already published.
+// allowNow samples the current clock under the shard lock for key. The clock is
+// still read while holding that key's shard lock, so concurrent records for the
+// same level+message cannot publish timestamps out of lock-acquisition order.
 func (s *sampleState) allowNow(key recordKey, cfg normalizedConfig) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.allowLocked(cfg.clk.Now(), key, cfg)
+	sh := &s.shards[sampleShardIndex(key)]
+	sh.mu.Lock()
+	if st := sh.entries[key]; st != nil {
+		allowed := advanceKeyState(st, cfg.clk.Now(), cfg)
+		sh.mu.Unlock()
+		return allowed
+	}
+	sh.mu.Unlock()
+	return s.allowSlow(key, cfg, time.Time{}, true)
 }
 
 // allow updates the sampling state for key at now and reports whether the
 // record should be forwarded.
 func (s *sampleState) allow(now time.Time, key recordKey, cfg normalizedConfig) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.allowLocked(now, key, cfg)
+	sh := &s.shards[sampleShardIndex(key)]
+	sh.mu.Lock()
+	if st := sh.entries[key]; st != nil {
+		allowed := advanceKeyState(st, now, cfg)
+		sh.mu.Unlock()
+		return allowed
+	}
+	sh.mu.Unlock()
+	return s.allowSlow(key, cfg, now, false)
 }
 
-// allowLocked 在持锁状态下计算本次日志是否放行并推进窗口计数。
-func (s *sampleState) allowLocked(now time.Time, key recordKey, cfg normalizedConfig) bool {
-	if s.entries == nil {
-		s.entries = make(map[recordKey]*keyState)
-	}
-	st := s.entries[key]
-	if st == nil {
-		if len(s.entries) >= cfg.maxKeys {
-			s.evictLocked(now, cfg)
-		}
-		st = &keyState{windowStart: now}
-		s.entries[key] = st
-	} else if windowExpired(st.windowStart, now, cfg.period) {
+// advanceKeyState 在持分片锁状态下推进单键窗口并返回是否放行。
+func advanceKeyState(st *keyState, now time.Time, cfg normalizedConfig) bool {
+	if windowExpired(st.windowStart, now, cfg.period) {
 		st.windowStart = now
 		st.count = 0
 	}
-
 	if st.count < cfg.first {
 		st.count++
 		return true
@@ -409,12 +433,57 @@ func (s *sampleState) allowLocked(now time.Time, key recordKey, cfg normalizedCo
 	return false
 }
 
-// evictLocked sweeps expired windows and, if the table is still at capacity,
-// evicts the entry with the oldest window start.
+// allowSlow 处理未命中分片热路径的新键或未初始化的键。它按固定顺序持有全局
+// 锁与全部分片锁以原子维护 MaxKeys、过期清理与最老窗口驱逐；若重检时发现键
+// 已被其他 goroutine 插入则直接按已有键推进。
+func (s *sampleState) allowSlow(key recordKey, cfg normalizedConfig, now time.Time, readClock bool) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.shards {
+		s.shards[i].mu.Lock()
+	}
+	defer func() {
+		for i := range s.shards {
+			s.shards[i].mu.Unlock()
+		}
+	}()
+
+	sh := &s.shards[sampleShardIndex(key)]
+	if st := sh.entries[key]; st != nil {
+		if readClock {
+			now = cfg.clk.Now()
+		}
+		return advanceKeyState(st, now, cfg)
+	}
+	if readClock {
+		now = cfg.clk.Now()
+	}
+	if s.entries == nil {
+		s.entries = make(map[recordKey]*keyState)
+	}
+	if len(s.entries) >= cfg.maxKeys {
+		s.evictLocked(now, cfg)
+	}
+	st := &keyState{windowStart: now}
+	if sh.entries == nil {
+		sh.entries = make(map[recordKey]*keyState)
+	}
+	sh.entries[key] = st
+	s.entries[key] = st
+	return advanceKeyState(st, now, cfg)
+}
+
+// evictLocked sweeps expired windows across all shards and, if the table is
+// still at capacity, evicts the entry with the oldest window start. Callers
+// must hold the global lock and every shard lock.
 func (s *sampleState) evictLocked(now time.Time, cfg normalizedConfig) {
-	for k, st := range s.entries {
-		if windowExpired(st.windowStart, now, cfg.period) {
-			delete(s.entries, k)
+	for i := range s.shards {
+		sh := &s.shards[i]
+		for k, st := range sh.entries {
+			if windowExpired(st.windowStart, now, cfg.period) {
+				delete(sh.entries, k)
+				delete(s.entries, k)
+			}
 		}
 	}
 	if len(s.entries) < cfg.maxKeys {
@@ -423,13 +492,16 @@ func (s *sampleState) evictLocked(now time.Time, cfg normalizedConfig) {
 	var oldestKey recordKey
 	var oldest time.Time
 	first := true
-	for k, st := range s.entries {
-		if first || st.windowStart.Before(oldest) {
-			oldestKey = k
-			oldest = st.windowStart
-			first = false
+	for i := range s.shards {
+		for k, st := range s.shards[i].entries {
+			if first || st.windowStart.Before(oldest) {
+				oldestKey = k
+				oldest = st.windowStart
+				first = false
+			}
 		}
 	}
+	delete(s.shards[sampleShardIndex(oldestKey)].entries, oldestKey)
 	delete(s.entries, oldestKey)
 }
 

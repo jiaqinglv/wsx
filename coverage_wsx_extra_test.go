@@ -232,7 +232,7 @@ func TestExtraSpaceAdapterBranches(t *testing.T) {
 	// ensureMapsLocked on zero adapter.
 	var zero spaceManagerAdapter
 	zero.ensureMapsLocked()
-	if zero.spaces == nil || zero.spaceKeys == nil || zero.spaceNames == nil || zero.byName == nil || zero.byKey == nil {
+	if zero.spaces == nil || zero.index == nil || zero.memberClients == nil {
 		t.Fatal("ensureMapsLocked did not init all maps")
 	}
 
@@ -241,25 +241,63 @@ func TestExtraSpaceAdapterBranches(t *testing.T) {
 	ad.mu.Lock()
 	ad.ensureSpaceLocked(nil, "nonspace")
 	ad.mu.Unlock()
-	if ad.byKey[ad.key("nonspace")] != nil {
+	if ad.index[ad.key("nonspace")] != nil {
 		t.Fatal("nil space branch should not register pointer")
 	}
 
-	// dropSpaceMapsLocked with empty name resolves from spaceNames.
+	// dropSpaceMapsLocked: empty name resolves from spaces; primary re-selection skips other names.
 	sp := &Space{name: "dropme"}
+	other := &Space{name: "other-drop"}
 	ad.mu.Lock()
 	ad.ensureSpaceLocked(sp, "dropme")
+	ad.ensureSpaceLocked(other, "other-drop")
 	ad.dropSpaceMapsLocked(sp, "", ad.key("dropme"))
 	ad.mu.Unlock()
-	if _, exists := ad.spaceNames[sp]; exists {
-		t.Fatal("dropSpaceMapsLocked should delete spaceName")
+	if _, exists := ad.spaces[sp]; exists {
+		t.Fatal("dropSpaceMapsLocked should delete space entry")
+	}
+	if _, exists := ad.index[spaceIndexNameKey("dropme")]; exists {
+		t.Fatal("dropSpaceMapsLocked should delete name index")
 	}
 
-	// dropClientPointerLocked nil receiver.
-	var nilAd *spaceManagerAdapter
-	nilAd.dropClientPointerLocked(1)
+	// 同名空间主指针切换与非主删除。
+	adDup := newSpaceManagerAdapter("covdup")
+	spPrimary := &Space{name: "dup"}
+	spSecondary := &Space{name: "dup"}
+	adDup.mu.Lock()
+	adDup.ensureSpaceLocked(spPrimary, "dup")
+	adDup.ensureSpaceLocked(spSecondary, "dup")
+	adDup.mu.Unlock()
+	if got := adDup.spaceKeyLocked(spPrimary, "dup"); got != adDup.key("dup") {
+		t.Fatalf("primary key = %q", got)
+	}
+	if got := adDup.spaceKeyLocked(spSecondary, "dup"); got == adDup.key("dup") {
+		t.Fatalf("secondary key unexpectedly primary: %q", got)
+	}
+	adDup.mu.Lock()
+	adDup.dropSpaceMapsLocked(spSecondary, "dup", adDup.spaceKeyLocked(spSecondary, "dup"))
+	adDup.mu.Unlock()
+	if got := adDup.primarySpaceLocked("dup"); got != spPrimary {
+		t.Fatalf("primary after secondary drop = %p, want %p", got, spPrimary)
+	}
+	adDup.mu.Lock()
+	adDup.dropSpaceMapsLocked(spPrimary, "dup", adDup.key("dup"))
+	adDup.mu.Unlock()
+	if got := adDup.primarySpaceLocked("dup"); got != nil {
+		t.Fatalf("primary after full drop = %p", got)
+	}
+	// nil 主指针索引解析回退纯名称键。
+	adDup.mu.Lock()
+	adDup.ensureMapsLocked()
+	adDup.index[spaceIndexNameKey("ghost")] = &Space{name: "ghost"}
+	gotKey := adDup.lookupKeyLocked("ghost")
+	adDup.mu.Unlock()
+	if gotKey != adDup.key("ghost") {
+		t.Fatalf("lookup ghost key = %q", gotKey)
+	}
 
 	// validateShadow nil receiver.
+	var nilAd *spaceManagerAdapter
 	nilAd.validateShadow(nil)
 
 	// rename conflict via non-primary candidate, and memberClients migration.
@@ -270,7 +308,7 @@ func TestExtraSpaceAdapterBranches(t *testing.T) {
 	ad2.ensureSpaceLocked(spOld, "old")
 	ad2.ensureSpaceLocked(spCand, "new")
 	// remove primary mapping to force loop branch
-	delete(ad2.byName, "new")
+	delete(ad2.index, spaceIndexNameKey("new"))
 	ad2.mu.Unlock()
 	if err := ad2.rename(spOld, "old", "new"); !errors.Is(err, spacemanager.ErrSpaceExists) {
 		t.Fatalf("rename conflict err = %v", err)
@@ -291,6 +329,9 @@ func TestExtraSpaceAdapterBranches(t *testing.T) {
 	if ad3.memberClients[ad3.key("b")][7] != mc {
 		t.Fatal("memberClients not migrated on rename")
 	}
+	if ad3.index[oldKey] != nil || ad3.index[ad3.key("b")] != spA || ad3.index[spaceIndexNameKey("a")] != nil || ad3.index[spaceIndexNameKey("b")] != spA {
+		t.Fatal("rename cache invalidation mismatch")
+	}
 	ad3.mu.RUnlock()
 
 	// memberTarget and isCurrentMember live!=sp branch.
@@ -300,7 +341,7 @@ func TestExtraSpaceAdapterBranches(t *testing.T) {
 	ad4.mu.Lock()
 	ad4.ensureMapsLocked()
 	key := ad4.spaceKeyLocked(spTarget, "same")
-	ad4.byKey[key] = spLive
+	ad4.index[key] = spLive
 	ad4.mu.Unlock()
 	if _, _, ok := ad4.memberTarget(spTarget, "same", 1); ok {
 		t.Fatal("memberTarget should reject foreign live space")
@@ -309,7 +350,7 @@ func TestExtraSpaceAdapterBranches(t *testing.T) {
 		t.Fatal("isCurrentMember should reject foreign live space")
 	}
 
-	// parentSpaceFor byName fallback.
+	// parentSpaceFor key owner and primary fallback branches.
 	ad5 := newSpaceManagerAdapter("cov5")
 	parentSp := &Space{name: "parent"}
 	childSp := &Space{name: "child"}
@@ -320,10 +361,12 @@ func TestExtraSpaceAdapterBranches(t *testing.T) {
 	if err := ad5.setParentChecked(childSp, "child", parentSp, "parent"); err != nil {
 		t.Fatalf("setParentChecked = %v", err)
 	}
+	if got := ad5.parentSpaceFor(childSp, "child"); got != parentSp {
+		t.Fatalf("parentSpaceFor key owner = %v", got)
+	}
 	keyP := ad5.key("parent")
 	ad5.mu.Lock()
-	delete(ad5.byKey, keyP)
-	ad5.byName["parent"] = parentSp
+	delete(ad5.index, keyP)
 	ad5.mu.Unlock()
 	if got := ad5.parentSpaceFor(childSp, "child"); got != parentSp {
 		t.Fatalf("parentSpaceFor fallback = %v", got)

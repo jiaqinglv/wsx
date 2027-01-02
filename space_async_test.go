@@ -111,11 +111,8 @@ func asyncInsertRawMember(sp *Space, id int64, c *Client) {
 		a.memberClients[key] = make(map[int64]*Client)
 	}
 	a.memberClients[key][id] = c
-	if c != nil {
-		a.clients[c.ID] = c
-		if c.spaceRefs != nil {
-			c.spaceRefs.Set(name, sp)
-		}
+	if c != nil && c.spaceRefs != nil {
+		c.spaceRefs.Set(name, sp)
 	}
 	_ = token
 }

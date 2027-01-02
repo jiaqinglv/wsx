@@ -48,7 +48,6 @@ func covManualServer() *Server {
 		OnAuth:      func(c *Client, _ *[]byte) error { c.SetAuth(true); return nil },
 		logger:      covDiscardLogger(),
 		stopCh:      make(chan struct{}),
-		stopDone:    make(chan struct{}),
 		wg:          new(sync.WaitGroup),
 	}
 }
@@ -619,7 +618,6 @@ func TestCovServerStartVariants(t *testing.T) {
 		serverMutex: new(sync.RWMutex),
 		HttpServer:  &http.Server{},
 		stopCh:      make(chan struct{}),
-		stopDone:    make(chan struct{}),
 		logger:      covDiscardLogger(),
 		OnError:     func(err error) { serveErrCh <- err },
 		listenFn:    func(_, _ string) (net.Listener, error) { return failLn, nil },
@@ -640,7 +638,6 @@ func TestCovServerStartVariants(t *testing.T) {
 		serverMutex: new(sync.RWMutex),
 		HttpServer:  &http.Server{},
 		stopCh:      make(chan struct{}),
-		stopDone:    make(chan struct{}),
 		logger:      covDiscardLogger(),
 		OnError:     func(error) {},
 	}
@@ -931,11 +928,11 @@ func TestCovServerStopVariants(t *testing.T) {
 	stopErr := errors.New("stop err")
 	ctxBg := context.Background()
 	// ctx fallback paths and stopped return error.
-	stopped1 := &Server{state: serverStateStopped, stopErr: stopErr}
+	stopped1 := &Server{state: serverStateStopped, stopCompat: serverStopCompat{err: stopErr}}
 	if err := stopped1.Stop(nil); !errors.Is(err, stopErr) {
 		t.Fatalf("stopped Stop rev=%v", err)
 	}
-	stopped2 := &Server{state: serverStateStopped, stopErr: stopErr, BaseContex: ctxBg}
+	stopped2 := &Server{state: serverStateStopped, stopCompat: serverStopCompat{err: stopErr}, BaseContex: ctxBg}
 	if err := stopped2.Stop(nil); !errors.Is(err, stopErr) {
 		t.Fatalf("stopped Stop ctx=%v", err)
 	}
@@ -950,15 +947,15 @@ func TestCovServerStopVariants(t *testing.T) {
 	// concurrent waiter on active stopDone.
 	doneCh := make(chan struct{})
 	close(doneCh)
-	stoppingDone := &Server{state: serverStateStopping, stopRunning: true, stopDone: doneCh, stopErr: stopErr}
+	stoppingDone := &Server{state: serverStateStopping, stopCompat: serverStopCompat{running: true, done: doneCh, err: stopErr}}
 	if err := stoppingDone.Stop(context.Background()); !errors.Is(err, stopErr) {
 		t.Fatalf("stopping done err=%v", err)
 	}
-	stoppingNilDone := &Server{state: serverStateStopping, stopRunning: true}
+	stoppingNilDone := &Server{state: serverStateStopping, stopCompat: serverStopCompat{running: true}}
 	if err := stoppingNilDone.Stop(context.Background()); err != nil {
 		t.Fatalf("stopping nil done err=%v", err)
 	}
-	stoppingTimeout := &Server{state: serverStateStopping, stopRunning: true, stopDone: make(chan struct{})}
+	stoppingTimeout := &Server{state: serverStateStopping, stopCompat: serverStopCompat{running: true, done: make(chan struct{})}}
 	ctxCancel, cancel := context.WithCancel(context.Background())
 	cancel()
 	if err := stoppingTimeout.Stop(ctxCancel); !errors.Is(err, context.Canceled) {
@@ -1001,7 +998,6 @@ func TestCovServerStopVariants(t *testing.T) {
 		spaces:      NewMap[string, *Space](),
 		serverMutex: new(sync.RWMutex),
 		stopCh:      make(chan struct{}),
-		stopDone:    make(chan struct{}),
 		logger:      covDiscardLogger(),
 		OnError:     func(error) {},
 	}
@@ -1142,7 +1138,6 @@ func TestCovServerStopVariants(t *testing.T) {
 		HttpServer:  hs,
 		spaces:      NewMap[string, *Space](),
 		stopCh:      make(chan struct{}),
-		stopDone:    make(chan struct{}),
 		wg:          shutdownWG,
 		serverMutex: new(sync.RWMutex),
 		logger:      covDiscardLogger(),

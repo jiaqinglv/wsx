@@ -817,19 +817,19 @@ func TestCovClientHandleMessageBinary(t *testing.T) {
 	custom := covNewClient(68, nil, covServer())
 	custom.SetAuth(true)
 	custom.handleMessageWithScope(websocket.BinaryMessage, covFrame(ClientMessageType(99), []byte("x")), nil, nil)
-	custom.WSServer.OnBinaryMessage = func(uint32, *Client, *[]byte) error { return errors.New("custom") }
+	custom.WSServer.SetOnBinaryMessage(func(uint32, *Client, *[]byte) error { return errors.New("custom") })
 	custom.handleMessageWithScope(websocket.BinaryMessage, covFrame(ClientMessageType(99), []byte("x")), nil, nil)
-	custom.WSServer.OnBinaryMessage = func(uint32, *Client, *[]byte) error { return nil }
+	custom.WSServer.SetOnBinaryMessage(func(uint32, *Client, *[]byte) error { return nil })
 	custom.handleMessageWithScope(websocket.BinaryMessage, covFrame(ClientMessageType(99), []byte("x")), nil, nil)
 	var gotType uint32
 	var gotData []byte
-	custom.WSServer.OnBinaryMessage = func(mt uint32, _ *Client, data *[]byte) error {
+	custom.WSServer.SetOnBinaryMessage(func(mt uint32, _ *Client, data *[]byte) error {
 		gotType = mt
 		if data != nil {
 			gotData = append([]byte(nil), (*data)...)
 		}
 		return nil
-	}
+	})
 	custom.handleMessageWithScope(websocket.BinaryMessage, covFrame(covBinaryType, []byte("raw-binary")), nil, nil)
 	if gotType != uint32(covBinaryType) || string(gotData) != "raw-binary" {
 		t.Fatalf("covBinaryType binary dispatch got type=%d data=%q", gotType, gotData)

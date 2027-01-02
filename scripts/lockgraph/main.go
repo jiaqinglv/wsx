@@ -11,7 +11,10 @@
 //	go run scripts/lockgraph/main.go -check -baseline docs/design/lock_graph.json
 //
 // 默认只扫描根包非 _test.go 文件与 internal/、connect/ 下非 _test.go 文件。
-// 豁免写在基线 JSON 的 exemptions 字段（kind=edge/node/unresolved，必须带 reason）。
+// 豁免写在基线 JSON 的 exemptions 字段（kind=edge/node/unresolved，必须带 reason；
+// unresolved 豁免还必须带 owner 与 deadline(YYYY-MM-DD)）。-check 同时输出
+// unresolved 相对基线的趋势（当前/基线/新增/移除）；新增未解析项默认失败，
+// 除非命中显式未解析豁免。
 package main
 
 import (
@@ -50,14 +53,16 @@ func main() {
 			os.Exit(1)
 		}
 		report := lockgraph.Check(baseline, graph)
+		trend := fmt.Sprintf("baseline %d, +%d/-%d", report.UnresolvedBaseline, report.UnresolvedAdded, report.UnresolvedRemoved)
 		if !report.OK() {
+			fmt.Fprintf(os.Stderr, "lockgraph: unresolved trend %s\n", trend)
 			for _, issue := range report.Issues {
 				fmt.Fprintf(os.Stderr, "[%s] %s\n", issue.Kind, issue.Message)
 			}
 			os.Exit(1)
 		}
-		fmt.Printf("lockgraph: OK (%d nodes, %d edges, %d unresolved)\n",
-			len(graph.Nodes), len(graph.Edges), len(graph.Unresolved))
+		fmt.Printf("lockgraph: OK (%d nodes, %d edges, %d unresolved; %s)\n",
+			report.Nodes, report.Edges, report.UnresolvedCurrent, trend)
 		return
 	}
 

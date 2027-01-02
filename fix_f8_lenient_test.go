@@ -22,12 +22,12 @@ func startFixF8RootLimitServer(t *testing.T, policy string, handled chan<- []byt
 	clientCh := make(chan *Client, 1)
 	errCh := make(chan EventError, 8)
 	srv, err := NewServer(context.Background(), cfg, covDiscardLogger(), func(s *Server) {
-		s.OnBinaryMessage = func(_ uint32, _ *Client, message *[]byte) error {
+		s.SetOnBinaryMessage(func(_ uint32, _ *Client, message *[]byte) error {
 			if message != nil {
 				handled <- append([]byte(nil), (*message)...)
 			}
 			return nil
-		}
+		})
 	}, func(_ *http.Request, c *Client) error {
 		c.OnError = func(et EventError, _ error) {
 			errCh <- et

@@ -620,7 +620,7 @@ func TestHeartbeatShadowFallbackHealthAndMissing(t *testing.T) {
 		t.Fatalf("shadow recovered stats = %+v", st)
 	}
 	// Shadow index missing branch.
-	srv.heartbeatIdx = nil
+	setHeartbeatPublishedForTest(srv, nil, nil)
 	hbCfg := deriveHeartbeatConfig(srv.configSnapshot())
 	nowInfo := srv.heartbeatNow()
 	srv.heartbeatRebuildFailHook = func() bool { return true }
@@ -844,7 +844,7 @@ func TestHeartbeatIndexFallbackRebuildFailureAndTokenOverflow(t *testing.T) {
 	c1 := registerHBClient(t, srvT, 170, true)
 	c2 := NewWebSocketClient(171, "c2", "/", PC_WEB, nil, srvT)
 	c2.SetAuth(true)
-	srvT.registrationTokenSeq.Store(math.MaxUint64)
+	forceNextAutoTokenCollision(t, srvT)
 	if !srvT.tryRegisterClient(c2) {
 		t.Fatal("register with token overflow failed")
 	}
@@ -956,7 +956,7 @@ func TestHeartbeatIndexCompatAndHelperBranches(t *testing.T) {
 	setHBStatus(closingN, CLOSEING)
 	srv.addClientToIndexLocked(closingN, 3, nowInfo.wall, nowInfo.rel)
 	// compat map nil initialization branch.
-	srv.heartbeatCompat = nil
+	setHeartbeatPublishedForTest(srv, srv.heartbeatIdx, nil)
 	compatC := &Client{ID: 193, rwMutex: new(sync.RWMutex), connState: testClientConnState(CONNECTED, false, false, "")}
 	srv.addClientToIndexLocked(compatC, 0, nowInfo.wall, nowInfo.rel)
 	if srv.heartbeatCompat == nil {
@@ -975,15 +975,15 @@ func TestHeartbeatIndexCompatAndHelperBranches(t *testing.T) {
 	srv.removeClientFromIndexLocked(999, 0, nil)            // no entry/compat
 	srv.removeClientFromIndexLocked(normal.ID, 999, normal) // token mismatch index + no compat
 	srv.removeClientFromIndexLocked(normal.ID, 0, normal)   // token 0 removes
-	srv.heartbeatCompat = map[int64]heartbeatCompatEntry{193: {client: compatC, token: 0}}
+	savedIdx := srv.heartbeatIdx
+	setHeartbeatPublishedForTest(srv, savedIdx, map[int64]heartbeatCompatEntry{193: {client: compatC, token: 0}})
 	srv.removeClientFromIndexLocked(193, 55, compatC) // pointer match removes
-	srv.heartbeatCompat = map[int64]heartbeatCompatEntry{193: {client: compatC, token: 7}}
+	setHeartbeatPublishedForTest(srv, savedIdx, map[int64]heartbeatCompatEntry{193: {client: compatC, token: 7}})
 	srv.removeClientFromIndexLocked(193, 55, nil) // mismatch not remove
 	customIdx := &heartbeatIndex{shards: nil, shardCount: 1}
-	savedIdx := srv.heartbeatIdx
-	srv.heartbeatIdx = customIdx
+	setHeartbeatPublishedForTest(srv, customIdx, srv.heartbeatCompat)
 	srv.removeClientFromIndexLocked(194, 0, normal) // shardFor nil
-	srv.heartbeatIdx = savedIdx
+	setHeartbeatPublishedForTest(srv, savedIdx, srv.heartbeatCompat)
 	var nilS2 *Server
 	nilS2.removeClientFromIndexLocked(1, 0, nil)
 
@@ -1015,11 +1015,11 @@ func TestHeartbeatIndexPutEntryBranchesAndRangeOverflow(t *testing.T) {
 	}
 	// idx nil branch.
 	savedIdx := srv.heartbeatIdx
-	srv.heartbeatIdx = nil
+	setHeartbeatPublishedForTest(srv, nil, srv.heartbeatCompat)
 	if srv.putEntryIfOwned(baseEntry(), c, false, nowInfo, false) {
 		t.Fatal("idx nil putEntry")
 	}
-	srv.heartbeatIdx = savedIdx
+	setHeartbeatPublishedForTest(srv, savedIdx, srv.heartbeatCompat)
 	// missing map / wrong pointer.
 	if srv.putEntryIfOwned(&heartbeatEntry{id: 999, token: 1}, c, false, nowInfo, false) {
 		t.Fatal("missing map putEntry")
@@ -1123,12 +1123,12 @@ func TestHeartbeatIndexHealthCorruptionBranches(t *testing.T) {
 		t.Fatal("repair failed")
 	}
 	// corrupt compat pointer mismatch branch.
-	srv.heartbeatCompat = map[int64]heartbeatCompatEntry{999: {client: c, token: 1}}
+	setHeartbeatPublishedForTest(srv, srv.heartbeatIdx, map[int64]heartbeatCompatEntry{999: {client: c, token: 1}})
 	if srv.heartbeatHealthCheck() {
 		t.Fatal("compat missing pointer mismatch undetected")
 	}
 	// health buckets > tracked and idx atomics mismatch.
-	srv.heartbeatCompat = nil
+	setHeartbeatPublishedForTest(srv, srv.heartbeatIdx, nil)
 	savedBuckets := srv.heartbeatIdx.buckets.Load()
 	srv.heartbeatIdx.buckets.Store(100)
 	if srv.heartbeatHealthCheck() {
@@ -1170,7 +1170,9 @@ func TestHeartbeatIndexMiscBranchesAndPulse(t *testing.T) {
 	// nil guards and small helpers.
 	var nilSrv *Server
 	nilSrv.initHeartbeatRuntimeState()
-	nilSrv.rebuildHeartbeatIndexLocked(deriveHeartbeatConfig(nil), heartbeatNowInfo{}, false)
+	if _, _, err := nilSrv.buildHeartbeatIndex(deriveHeartbeatConfig(nil), heartbeatNowInfo{}, false); err == nil {
+		t.Fatal("nil server build should fail")
+	}
 	nilSrv.dropHeartbeatIndex()
 	nilSrv.logHeartbeatFallback("x")
 	nilSrv.handleHeartbeatClockViolation(heartbeatRuntimeConfig{mode: "legacy"}, heartbeatNowInfo{}, 0)
@@ -1184,9 +1186,7 @@ func TestHeartbeatIndexMiscBranchesAndPulse(t *testing.T) {
 	fake := clock.NewFake(time.Unix(16000, 0))
 	srv.clock = fake
 	nowInfo := srv.heartbeatNow()
-	srv.heartbeatIndexMu.Lock()
-	err := srv.rebuildHeartbeatIndexLocked(deriveHeartbeatConfig(srv.cfg), nowInfo, true)
-	srv.heartbeatIndexMu.Unlock()
+	_, _, err := srv.buildHeartbeatIndex(deriveHeartbeatConfig(srv.cfg), nowInfo, true)
 	if err == nil {
 		t.Fatal("invalid shards rebuild should fail")
 	}
@@ -1201,12 +1201,11 @@ func TestHeartbeatIndexMiscBranchesAndPulse(t *testing.T) {
 	noClients.heartbeatStateMu.Lock()
 	noClients.heartbeatActiveCfg = deriveHeartbeatConfig(newHBTestConfig("index", 4, 1000, 5, 5))
 	noClients.heartbeatStateMu.Unlock()
-	noClients.heartbeatIndexMu.Lock()
-	err = noClients.rebuildHeartbeatIndexLocked(deriveHeartbeatConfig(newHBTestConfig("index", 4, 1000, 5, 5)), nowInfo, false)
-	noClients.heartbeatIndexMu.Unlock()
-	if err != nil {
-		t.Fatal(err)
+	idxNC, compatNC, errNC := noClients.buildHeartbeatIndex(deriveHeartbeatConfig(newHBTestConfig("index", 4, 1000, 5, 5)), nowInfo, false)
+	if errNC != nil {
+		t.Fatal(errNC)
 	}
+	setHeartbeatPublishedForTest(noClients, idxNC, compatNC)
 	// scanLegacyHeartbeat nil server/clients branches.
 	var nilLegacy *Server
 	hc := deriveHeartbeatConfig(nil)
@@ -1248,7 +1247,7 @@ func TestHeartbeatIndexMiscBranchesAndPulse(t *testing.T) {
 	noClients.clients = NewMap[int64, *Client]()
 	noClients.serverMutex = new(sync.RWMutex)
 	noClients.initHeartbeatRuntimeState()
-	noClients.heartbeatIdx = nil
+	setHeartbeatPublishedForTest(noClients, nil, nil)
 	_ = noClients.CheckHeartbeat()
 	// heartbeatScanNowReal nil/fn branches.
 	nilSrv.heartbeatScanNowReal()

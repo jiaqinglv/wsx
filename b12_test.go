@@ -12,8 +12,8 @@ func TestServerClientsShardsPilot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := defaultSrv.clients.ShardCount(); got != 1 {
-		t.Fatalf("default clients shards = %d, want 1", got)
+	if got := defaultSrv.clients.ShardCount(); got != 16 {
+		t.Fatalf("default clients shards = %d, want 16", got)
 	}
 	shardedSrv, err := NewServer(context.Background(), &WSConfig{Addr: "127.0.0.1:0", ServerClientsShards: 8}, nil, nil, nil)
 	if err != nil {
@@ -21,6 +21,13 @@ func TestServerClientsShardsPilot(t *testing.T) {
 	}
 	if got := shardedSrv.clients.ShardCount(); got != 8 {
 		t.Fatalf("sharded clients shards = %d, want 8", got)
+	}
+	singleSrv, err := NewServer(context.Background(), &WSConfig{Addr: "127.0.0.1:0", ServerClientsShards: 1}, nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := singleSrv.clients.ShardCount(); got != 1 {
+		t.Fatalf("single-shard fallback clients shards = %d, want 1", got)
 	}
 	if _, ok := shardedSrv.clients.Get(1); ok {
 		t.Fatal("empty sharded clients should not contain id 1")

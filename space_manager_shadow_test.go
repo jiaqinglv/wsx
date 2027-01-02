@@ -119,8 +119,8 @@ func TestSpaceManagerAuthoritativeLifecycle(t *testing.T) {
 	if len(got) != 2 || got[0].ClientID != 101 || got[1].ClientID != 102 || got[0].Token == 0 || got[1].Token == 0 {
 		t.Fatalf("authoritative members = %+v", got)
 	}
-	if resolved, ok := adapter.resolveClient(101); !ok || resolved != c1 {
-		t.Fatalf("resolveClient(101) = (%p,%v)", resolved, ok)
+	if resolved, _, ok := adapter.memberTarget(sp, "room", 101); !ok || resolved != c1 {
+		t.Fatalf("memberTarget(101) = (%p,%v)", resolved, ok)
 	}
 	if got := adapter.memberVersion("room"); got != sp.MemberVersion() {
 		t.Fatalf("memberVersion = %d, want %d", got, sp.MemberVersion())
@@ -346,11 +346,6 @@ func TestSpaceManagerAdapterDirectOpsAndEdgeBranches(t *testing.T) {
 
 	a := newSpaceManagerAdapter("ns")
 	sp, _ := NewSpace("direct", nil)
-	a.trackSpace(nil)
-	a.bindClient(1, nil)
-	if c, ok := a.resolveClient(1); ok || c != nil {
-		t.Fatal("nil client bound")
-	}
 	if err := a.manager.Validate(); err != nil {
 		t.Fatal(err)
 	}
@@ -359,9 +354,10 @@ func TestSpaceManagerAdapterDirectOpsAndEdgeBranches(t *testing.T) {
 	if a.memberCount("direct") != 0 {
 		t.Fatal("direct space should be empty")
 	}
-	a.join(sp, "direct", spaceRound2Client(1), 1)
-	if _, ok := a.resolveClient(1); !ok {
-		t.Fatal("resolveClient missing")
+	directClient := spaceRound2Client(1)
+	a.join(sp, "direct", directClient, 1)
+	if c, _, ok := a.memberTarget(sp, "direct", 1); !ok || c != directClient {
+		t.Fatal("memberTarget after join missing")
 	}
 	if !a.compareAndSwapToken("direct", 1, 1, 2) {
 		t.Fatal("CAS failed")
@@ -384,7 +380,7 @@ func TestSpaceManagerAdapterDirectOpsAndEdgeBranches(t *testing.T) {
 	if pc, ok := a.memberPointer("direct", 1); !ok || pc == nil {
 		t.Fatal("memberPointer missing")
 	}
-	if !a.isCurrentMember(sp, "direct", 1, a.clients[1], 5) {
+	if !a.isCurrentMember(sp, "direct", 1, directClient, 5) {
 		t.Fatal("isCurrentMember should be true")
 	}
 	if a.isCurrentMember(sp, "direct", 1, nil, 5) || a.isCurrentMember(sp, "direct", 1, &Client{ID: 1}, 5) {
@@ -404,8 +400,8 @@ func TestSpaceManagerAdapterDirectOpsAndEdgeBranches(t *testing.T) {
 	if a.removeClient(1) != 0 {
 		t.Fatal("removeClient empty count mismatch")
 	}
-	if st := a.snapshotState(); st.Namespace != "ns" || len(st.Spaces) != 1 {
-		t.Fatalf("snapshotState = %+v", st)
+	if names := a.manager.SpaceNames(); len(names) != 1 || names[0] != a.key("direct") {
+		t.Fatalf("manager space names = %v", names)
 	}
 	if keys := a.sortedSpaceKeys(); len(keys) != 1 {
 		t.Fatalf("sortedSpaceKeys = %v", keys)
@@ -490,13 +486,10 @@ func TestSpaceManagerAdapterDirectOpsAndEdgeBranches(t *testing.T) {
 
 	// validateShadow 统计与 nil manager 失配。
 	a.validateShadow(nil)
-	bad := &spaceManagerAdapter{namespace: "x", spaces: map[*Space]uint64{}, clients: map[int64]*Client{}}
+	bad := &spaceManagerAdapter{namespace: "x"}
 	bad.validateShadow(nil)
 	if bad.checks.Load() != 1 || bad.mismatches.Load() != 1 {
 		t.Fatalf("nil manager stats = checks %d mismatches %d", bad.checks.Load(), bad.mismatches.Load())
-	}
-	if got := sortedAdapterClientIDs(map[int64]*Client{2: nil, 1: nil}); len(got) != 2 || got[0] != 1 {
-		t.Fatalf("sortedAdapterClientIDs = %v", got)
 	}
 
 	// applyConfigSnapshot 正常配置应用。
@@ -765,21 +758,13 @@ func TestSpaceAdapterCoverageEdges(t *testing.T) {
 
 	z := newSpaceManagerAdapter("z")
 	z.spaces = nil
-	z.byName = nil
-	z.byKey = nil
-	z.clients = nil
+	z.index = nil
 	z.memberClients = nil
 	spz, _ := NewSpace("zero", nil)
 	z.ensureSpace(spz, "zero")
-	untracked, _ := NewSpace("tracked-later", nil)
-	z.trackSpace(untracked)
-	z.trackSpace(untracked)
-	z.trackSpace(spz)
-	z.trackSpace(spz)
 	c := spaceRound2Client(1)
-	z.bindClient(1, c)
-	if got, ok := z.resolveClient(1); !ok || got != c {
-		t.Fatalf("resolveClient = (%p,%v)", got, ok)
+	if c == nil {
+		t.Fatal("client nil")
 	}
 	if _, ok := z.unkey("bad-key"); ok {
 		t.Fatal("unkey bad key should fail")
@@ -822,9 +807,7 @@ func TestSpaceAdapterCoverageEdges(t *testing.T) {
 	if !z.deleteClientOnly("zero", 1) {
 		t.Fatal("deleteClientOnly should succeed")
 	}
-	// 直接 Manager 成员（缺少 pointer 条目）走 removeClient client 回退分支。
-	c2 := spaceRound2Client(2)
-	z.bindClient(2, c2)
+	// 直接 Manager 成员（缺少 pointer 条目）走 removeClient 无指针对照分支。
 	z.mu.Lock()
 	z.ensureMapsLocked()
 	_ = z.manager.Join(z.key("zero"), encodeManagerClientID(2), 3)
@@ -851,9 +834,6 @@ func TestSpaceAdapterCoverageEdges(t *testing.T) {
 	z.ensureSpace(spNew, "other")
 	if z.isCurrentMember(otherSp, "other", 1, c, 0) {
 		t.Fatal("stale space generation should not be current")
-	}
-	if sortedAdapterClientIDs(nil) != nil {
-		t.Fatal("sortedAdapterClientIDs nil")
 	}
 	cp := &Client{ID: 3, spaceRefs: NewMap[string, *Space]()}
 	cp.spaceRefs.Set("nil", nil)

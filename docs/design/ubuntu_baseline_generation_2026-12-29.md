@@ -21,12 +21,12 @@
 
 - `go.mod` 声明 `go 1.26.12`；`testdata/bench/` 下与 glob 匹配的基线唯一为 `testdata/bench/1.26.12-linux-amd64-wsx.txt`（`1.27.5-linux-amd64-wsx.txt` 是后续提交 `431fb10` 才新增）。
 - 该基线文件头为 `# Go go1.26.12 linux/x86_64 benchmark baseline (generated with go.mod toolchain)`，但 `cpu: Intel(R) N100`，即 **本地 N100 provenance**，不是 `ubuntu-latest` 生成。
-- 当前 `HEAD` 的 `go.mod` 已为 `go 1.27.5`，对应唯一基线 `testdata/bench/1.27.5-linux-amd64-wsx.txt` 同样标注 `cpu: Intel(R) N100`（本地 N100 provenance），所以即使 `c5980c4` 之外的后续 nightly 运行，只要仍在 `ubuntu-latest` 上对比 N100 基线，同一问题仍存在。
+- **诊断时点** `HEAD` 的 `go.mod` 已为 `go 1.27.5`，对应唯一基线 `testdata/bench/1.27.5-linux-amd64-wsx.txt` 当时同样标注 `cpu: Intel(R) N100`（本地 N100 provenance），所以即使 `c5980c4` 之外的后续 nightly 运行，只要仍在 `ubuntu-latest` 上对比 N100 基线，同一问题仍存在。**当前状态（后续已修复）**：该文件已替换为 ubuntu-latest 生成的基线（首行 `generated on ubuntu-latest`、`cpu: INTEL(R) XEON(R) PLATINUM 8573C`，sha256 `82b45bff...`）。
 - 三个基线文件的基准名/采样格式/allocs 值检查（`1.25.0-linux-amd64-410ee6f.txt`、`1.26.12-linux-amd64-wsx.txt`、`1.27.5-linux-amd64-wsx.txt`）：
   - 5 个期望基准名全部存在，均 6 次采样，每行均含 `ns/op B/op allocs/op`；
   - allocs 值（6 次采样范围）：`BenchmarkCheckHeartbeat10000=0`、`BenchmarkMapRangeInto1000=0`、`BenchmarkSpaceSendAll100=1`、`BenchmarkClientConnectSendData=4`（1.27.5 有一条 `3`，其余 `4`）、`BenchmarkPoolSubmit=5`；
   - 因此基线结构本身不会触发“名称缺失/缺 `allocs/op`/baseline 数量不为 1”这些早失败分支（`c5980c4` 时 `1.26.12-linux-amd64-wsx.txt` 与版本匹配且唯一）。
-- step 4 逻辑（`.github/workflows/nightly.yml:37-171`）顺序：先跑 3 条 `go test -run '^$' -bench ... -benchmem -benchtime=1s -count=6 -timeout=15m`（根包 3 个基准 + `./connect` + `./internal/pkg/pool`），再 glob 基线，再 awk allocs 门禁，再 `go run golang.org/x/perf/cmd/benchstat@v0.0.0-20251112180420-cfbd823f7301 -alpha 0.05 -format csv`，最后解析 CSV `sec/op` 的 `geomean` 行并要求 delta 非 `~` 且 `<= +10%`。
+- step 4 逻辑（`.github/workflows/nightly.yml:37-171`）顺序：先跑 3 条 `go test -run '^$' -bench ... -benchmem -benchtime=1s -count=6 -timeout=15m`（根包 3 个基准 + `./connect` + `./internal/pkg/pool`），再 glob 基线，再 awk allocs 门禁，再 `go run golang.org/x/perf/cmd/benchstat@v0.0.0-20251112180420-cfbd823f7301 -alpha 0.05 -format csv`，最后解析 CSV `sec/op` 的 `geomean` 行并要求 delta 非 `~` 且 `<= +10%`。（**2026-12-31 更新**：nightly awk 已修复为按 `pkg:` 分段逐包校验，要求每个包都存在 `geomean` 行、delta 非空且不为 `~`/`?`，任一包缺失/不可用/超过 `+10%` 均失败；见 `docs/design/ubuntu_baseline_generation_2026-12-29.md` §5 与 `nightly.yml`。）
 - step 4 耗时约 59s，说明三条基准命令大概率已执行完（3 包 × 6 次 × ≥1s 采样加编译），失败点更靠后：allocs awk 或 benchstat 时间门禁。
 - 最可能原因：**跨机器基线不可比导致 `sec/op` 门禁失败**：
   1. `ubuntu-latest` 与 N100 单核性能/共享负载差异使根包基准 `sec/op` geomean 相对 N100 基线超过 `+10%`，触发 `ERROR: benchmark sec/op geomean regression ... > 10%`；
@@ -88,6 +88,6 @@
 ## 5. 边界与未完成项
 
 - 本文与新增 workflow 只解决**基线生成自动化**，不修改 `.github/workflows/nightly.yml` 门禁逻辑、不修改根包 Go 代码/`go.mod/go.sum`。
-- 在真实 ubuntu 基线被取回并合入 `main` 之前，`ubuntu-latest` 正式基线仍为**未完成**；不得伪造数值或声明 nightly 已通过。
-- 本任务未执行任何 `git commit`/`git push`；`ci-bench-baseline` 分支需由 workflow 真实运行产生后取回。
-- 残余观察（仅记录，不修改 nightly）：`nightly.yml` 的 benchstat 门禁把 `geomean` delta 为 `~`（统计不显著）也视为失败，且 awk 仅解析输出中第一个包的 `sec/op` geomean 行（当前 benchstat 输出按包分段）；即使换成同 runner 基线，极端噪声下仍可能出现 `~`。如需调整门禁语义，需另行评审并只改最小相关行。
+- **历史记录**：在真实 ubuntu 基线被取回并合入 `main` 之前，`ubuntu-latest` 正式基线当时为未完成；不得伪造数值或声明 nightly 已通过。**当前状态（2026-12-29 后续）**：真实 ubuntu 基线已由 run `52446986163` 生成并取回/合入 `testdata/bench/1.27.5-linux-amd64-wsx.txt`（sha256 `82b45bff...`，cpu Xeon 8573C），Nightly push 复核 run `52459486644` 已 **completed success**，该项已关闭。
+- 本任务（生成 workflow 设计时点）未执行任何 `git commit`/`git push`；`ci-bench-baseline` 分支已由 workflow 真实运行产生，基线文件后续已取回并合入仓库（当前文件可核对 sha256 `82b45bff...`）。
+- 历史残余观察（**已修复，2026-12-31 工作树**）：当时 `nightly.yml` 的 awk 在 benchstat 按包分段输出中遇到每个包的 `geomean` 行都会覆盖 `delta`，最终只保留**最后一个包**的 `sec/op` geomean delta；当前已改为按 `pkg:` 逐包校验（记录 `checked`/`bad`），任一包缺少 `geomean` 行、delta 为空/`~`/`?`、无法解析或 `> +10%` 均失败，全部包通过才成功。`geomean` 为 `~`（统计不显著）仍按失败处理；如需调整门禁语义，需另行评审（workflow 由其他代理负责，本文仅记录）。

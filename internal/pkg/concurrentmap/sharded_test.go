@@ -20,8 +20,11 @@ func TestShardedMapNormalizeAndShardCount(t *testing.T) {
 	if zero.ShardCount() != 1 {
 		t.Fatalf("zero ShardCount = %d, want 1", zero.ShardCount())
 	}
-	if got := NewMap[int, int]().ShardCount(); got != 1 {
-		t.Fatalf("NewMap ShardCount = %d, want 1", got)
+	if got := NewMap[int, int]().ShardCount(); got != DefaultShardCount {
+		t.Fatalf("NewMap ShardCount = %d, want %d", got, DefaultShardCount)
+	}
+	if NewMap[int, int]().shards == nil {
+		t.Fatal("NewMap should use sharded path by default")
 	}
 
 	cases := []struct {

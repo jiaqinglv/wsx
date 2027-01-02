@@ -1795,6 +1795,18 @@ func (e *env) onSlowBinaryMessage(messageType uint32, conn *connect.ClientConnec
 	return nil
 }
 
+// onServerBinaryMessage 处理服务端收到的二进制消息（echo 类型回显）。
+func (e *env) onServerBinaryMessage(messageType uint32, client *ws.Client, message *[]byte) error {
+	if client == nil || message == nil || ws.ClientMessageType(messageType) != echoType {
+		return nil
+	}
+	payload := json.RawMessage(append([]byte(nil), (*message)...))
+	if err := sendClientFn(e.srv, roomName, client.ID, echoType, payload); err != nil {
+		e.ctr.serverEchoErr.Add(1)
+	}
+	return nil
+}
+
 // dialClient 创建一个压测客户端连接。
 func (e *env) dialClient(ctx context.Context, id int64, slow bool) (*connect.ClientConnect, error) {
 	conf := &connect.ClientConfig{
@@ -2256,16 +2268,7 @@ func setupEnvWithServerTLS(ctx context.Context, cfg *ws.WSConfig, connURL string
 			ctr.serverAuthOK.Add(1)
 			return nil
 		}
-		s.OnBinaryMessage = func(messageType uint32, client *ws.Client, message *[]byte) error {
-			if client == nil || message == nil || ws.ClientMessageType(messageType) != echoType {
-				return nil
-			}
-			payload := json.RawMessage(append([]byte(nil), (*message)...))
-			if err := sendClientFn(srv, roomName, client.ID, echoType, payload); err != nil {
-				ctr.serverEchoErr.Add(1)
-			}
-			return nil
-		}
+		s.SetOnBinaryMessage(e.onServerBinaryMessage)
 	}, nil)
 	if err != nil {
 		return nil, err
@@ -2330,6 +2333,7 @@ type selectedStats struct {
 	SpaceBroadcastAuthRejected          uint64 `json:"SpaceBroadcastAuthRejected"`
 	SpaceManagerShadowMismatches        uint64 `json:"SpaceManagerShadowMismatches"`
 	WriterPoolMode                      string `json:"WriterPoolMode"`
+	WriterPoolEnabled                   bool   `json:"WriterPoolEnabled"`
 	WriterPoolWorkers                   int    `json:"WriterPoolWorkers"`
 	WriterPoolBusyWorkers               int    `json:"WriterPoolBusyWorkers"`
 	WriterPoolPendingClients            int    `json:"WriterPoolPendingClients"`
@@ -2358,9 +2362,9 @@ type selectedStats struct {
 	WriterPoolSlowWriters               uint64 `json:"WriterPoolSlowWriters"`
 }
 
-// writerPoolStatField 读取 ServerStats 中可选的 writer 池统计字段。
-// 兼容平铺字段（WriterPoolWrites）与嵌套结构（WriterPool.Writes）；当前根包尚未
-// 暴露这些字段时返回零值，待 writer 池 Stats 字段合入后自动导出。
+// writerPoolStatField 读取 ServerStats 中的 writer 池统计字段。
+// 兼容平铺字段（WriterPoolWrites）与嵌套结构（WriterPool.Writes）；根包
+// ServerStats 已暴露 WriterPool* 字段，字段缺失或类型不符时由调用方回退零值。
 func writerPoolStatField(st any, name string) (reflect.Value, bool) {
 	v := reflect.ValueOf(st)
 	if nested := v.FieldByName("WriterPool"); nested.IsValid() && nested.Kind() == reflect.Struct {
@@ -2381,6 +2385,15 @@ func writerPoolStringStat(st any, name string) string {
 		return ""
 	}
 	return v.String()
+}
+
+// writerPoolBoolStat 提取 bool 类型 WriterPool 指标。
+func writerPoolBoolStat(st any, name string) bool {
+	v, ok := writerPoolStatField(st, name)
+	if !ok || v.Kind() != reflect.Bool {
+		return false
+	}
+	return v.Bool()
 }
 
 // writerPoolUintStat 提取 uint64 类型 WriterPool 指标。
@@ -2480,6 +2493,7 @@ func selectStats(st ws.ServerStats) selectedStats {
 		SpaceBroadcastAuthRejected:          st.SpaceBroadcastAuthRejected,
 		SpaceManagerShadowMismatches:        st.SpaceManagerShadowMismatches,
 		WriterPoolMode:                      writerPoolStringStat(st, "Mode"),
+		WriterPoolEnabled:                   writerPoolBoolStat(st, "Enabled"),
 		WriterPoolWorkers:                   writerPoolIntStat(st, "Workers"),
 		WriterPoolBusyWorkers:               writerPoolIntStat(st, "BusyWorkers"),
 		WriterPoolPendingClients:            writerPoolIntStat(st, "PendingClients"),
@@ -2555,6 +2569,7 @@ func (s selectedStats) lines() []string {
 		fmt.Sprintf("SpaceBroadcastAuthRejected:%d", s.SpaceBroadcastAuthRejected),
 		fmt.Sprintf("SpaceManagerShadowMismatches:%d", s.SpaceManagerShadowMismatches),
 		fmt.Sprintf("WriterPoolMode:%s", s.WriterPoolMode),
+		fmt.Sprintf("WriterPoolEnabled:%t", s.WriterPoolEnabled),
 		fmt.Sprintf("WriterPoolWorkers:%d", s.WriterPoolWorkers),
 		fmt.Sprintf("WriterPoolBusyWorkers:%d", s.WriterPoolBusyWorkers),
 		fmt.Sprintf("WriterPoolPendingClients:%d", s.WriterPoolPendingClients),

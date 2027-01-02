@@ -1,19 +1,19 @@
 # lockgraph unresolved 复核记录（2026-12-29）
 
-> **2026-12-31 更新（L6）**：`connect/` 已纳入默认扫描，基线刷新为 97 节点 / 53 边 / 157 未解析（新增 connect/ 17 节点 / 11 边 / 14 项 unresolved，均为跨函数/接口方法/回调保守标记）；本文以下 143 项为 2026-12-29 时点审计记录，保持不变。
+> **2026-12-31 更新（L6）**：`connect/` 已纳入默认扫描，基线刷新为 100 节点 / 56 边 / 157 未解析（新增 connect/ 17 节点 / 11 边 / 14 项 unresolved，均为跨函数/接口方法/回调保守标记）；本文以下 80 节点 / 42 边 / 143 项 unresolved 为 2026-12-29 当时基线审计记录（历史快照），保持不变；当前 2027-01-01 工作树基线为 119 节点 / 103 边 / 197 未解析（上一轮 100 节点 / 56 边 / 157 未解析为历史）。
 
-> 状态：**仓库内自动复核记录（只读源码核查），非正式独立评审签核**。本文对 `docs/design/lock_graph.json` 中既有的 143 项 `unresolved` 按文件/函数/原因聚合后逐类核实锁路径，确认是否属于保守标记、是否存在真实锁风险或需要豁免。**不修改锁图基线 JSON**，不伪造签名或 PASS 结论；正式独立评审仍待外部。
+> 状态：**仓库内自动复核记录（只读源码核查），非正式独立评审签核**。本文对 `docs/design/lock_graph.json` 中 2026-12-29 当时基线（80 节点 / 42 边）的 143 项 `unresolved` 按文件/函数/原因聚合后逐类核实锁路径，确认是否属于保守标记、是否存在真实锁风险或需要豁免。**不修改锁图基线 JSON**，不伪造签名或 PASS 结论；正式独立评审仍待外部。
 
 - 复核日期：2026-12-29
 - 代码基线：`HEAD = c5980c4`（主工作区另有并行未提交改动，本次复核未修改任何 Go 代码或 `docs/design/lock_graph.json`）
 - 工具与命令：`go run scripts/lockgraph/main.go -check -baseline docs/design/lock_graph.json`
-- 实测输出（退出码 0）：
+- 实测输出（2026-12-29 当时基线，退出码 0）：
 
 ```text
 lockgraph: OK (80 nodes, 42 edges, 143 unresolved)
 ```
 
-- 基线文件：[`lock_graph.json`](lock_graph.json)（`version=1`，80 节点 / 42 边 / 143 unresolved；无 `exemptions` 字段）
+- 基线文件：[`lock_graph.json`](lock_graph.json)（2026-12-29 当时基线 `version=1`，80 节点 / 42 边 / 143 unresolved；无 `exemptions` 字段；当前 2027-01-01 工作树为 119 节点 / 103 边 / 197 unresolved（上一轮 100/56/157 为历史））
 - 扫描/检查语义依据：`internal/lockgraph/scan.go`（无法静态求锁摘要的跨函数/接口/泛型/闭包调用写入 `unresolved`，同时不产生锁边）、`internal/lockgraph/check.go`（`unregistered_unresolved` 与 `stale_unresolved` 均导致 `-check` 失败）。
 - 历史评估参见 [`post_v2_release_readiness_2026-12-27.md`](post_v2_release_readiness_2026-12-27.md) §4（同口径：`unresolved` 为保守标记，不是已解析锁边，也不代表 0 未解析）。
 

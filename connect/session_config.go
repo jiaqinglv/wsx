@@ -3,7 +3,6 @@ package connect
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"net/http"
 	"sync"
@@ -37,6 +36,11 @@ type preparedClientConfig struct {
 	eventNameWhitelist   []string
 	writeTimeout         time.Duration
 	sendQueueCfg         SendQueueConfig
+	writeEngineMode      string
+	authGateMode         string
+	writeBatchMode       string
+	timerScheduler       *TimerScheduler
+	writePool            *SharedWritePool
 	malformedFramePolicy string
 	protocolVersion      string
 	mapLegacyType7       bool
@@ -86,9 +90,6 @@ func prepareClientSessionConfig(conf *ClientConfig) (*preparedClientConfig, erro
 	if readLimit <= 0 {
 		readLimit = defaultMaxMessageSize
 	}
-	if readLimit < minMessageFrameSize {
-		return nil, configError(ws.ConfigErrorCodeMaxMessageSize, fmt.Sprintf("max message size must be at least %d bytes, got %d", minMessageFrameSize, readLimit))
-	}
 	eventNameWhitelist, err := normalizeEventNameWhitelist(conf.EventNameWhitelist)
 	if err != nil {
 		return nil, err
@@ -97,9 +98,35 @@ func prepareClientSessionConfig(conf *ClientConfig) (*preparedClientConfig, erro
 	if writeTimeout <= 0 {
 		writeTimeout = defaultWriteTimeout
 	}
-	sendQueueCfg, err := normalizeSendQueueConfig(conf.SendQueue, writeTimeout)
+	if err := validateWriteEngineMode(conf.WriteEngineMode); err != nil {
+		return nil, err
+	}
+	writeEngineMode := conf.WriteEngineMode
+	if writeEngineMode == "" {
+		writeEngineMode = WriteEngineLegacy
+	}
+	if err := validateAuthGateMode(conf.AuthGateMode); err != nil {
+		return nil, err
+	}
+	authGateMode := conf.AuthGateMode
+	if authGateMode == "" {
+		authGateMode = AuthGateLegacyCompat
+	}
+	if err := validateWriteBatchMode(conf.WriteBatchMode); err != nil {
+		return nil, err
+	}
+	queueConfig := conf.SendQueue
+	if writeEngineMode == WriteEngineSingleWriter && !queueConfig.Enabled {
+		// 单写引擎同步模式复用同一有界队列/worker，但保持 SendQueue.Enabled=false 语义：
+		// 先按启用配置补齐默认值，再恢复异步标志。
+		queueConfig.Enabled = true
+	}
+	sendQueueCfg, err := normalizeSendQueueConfig(queueConfig, writeTimeout)
 	if err != nil {
 		return nil, err
+	}
+	if writeEngineMode == WriteEngineSingleWriter && !conf.SendQueue.Enabled {
+		sendQueueCfg.Enabled = false
 	}
 	if err := validateRequireTLS(conf); err != nil {
 		return nil, err
@@ -129,6 +156,11 @@ func prepareClientSessionConfig(conf *ClientConfig) (*preparedClientConfig, erro
 		eventNameWhitelist:   eventNameWhitelist,
 		writeTimeout:         writeTimeout,
 		sendQueueCfg:         sendQueueCfg,
+		writeEngineMode:      writeEngineMode,
+		authGateMode:         authGateMode,
+		writeBatchMode:       conf.WriteBatchMode,
+		timerScheduler:       conf.TimerScheduler,
+		writePool:            conf.WritePool,
 		malformedFramePolicy: conf.MalformedFramePolicy,
 		protocolVersion:      conf.ProtocolVersion,
 		mapLegacyType7:       conf.MapLegacyType7ToSYS,
@@ -248,8 +280,11 @@ func newWebSocketClientWithPrepared(
 	var sendQueue *sendQueue
 	var onAsyncSendError func(SendFailure)
 	errorNotifyQueueSize := 0
-	if prep.sendQueueCfg.Enabled {
+	if prep.sendQueueCfg.Enabled || prep.writeEngineMode == WriteEngineSingleWriter {
 		sendQueue = newSendQueue(prep.sendQueueCfg)
+		sendQueue.asyncEnabled = prep.sendQueueCfg.Enabled
+		sendQueue.syncWait = prep.writeEngineMode == WriteEngineSingleWriter && !prep.sendQueueCfg.Enabled
+		sendQueue.unifiedWriter = prep.writeEngineMode == WriteEngineSingleWriter
 		onAsyncSendError = prep.sendQueueCfg.OnAsyncSendError
 		errorNotifyQueueSize = prep.sendQueueCfg.ErrorNotifyQueueSize
 	}
@@ -280,6 +315,9 @@ func newWebSocketClientWithPrepared(
 		traceFlags:           prep.traceFlags,
 		logSampleEnabled:     prep.logSampleEnabled,
 		sendQueue:            sendQueue,
+		authGateMode:         prep.authGateMode,
+		timerScheduler:       prep.timerScheduler,
+		writePool:            prep.writePool,
 		onAsyncSendError:     onAsyncSendError,
 		errorNotifyQueueSize: errorNotifyQueueSize,
 	}

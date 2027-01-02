@@ -8,8 +8,8 @@
 
 - **客户端管理**：连接创建、认证、状态查询、心跳检测与幂等关闭
 - **空间分组**：通过 `Space` 对客户端进行逻辑分组，支持单播与广播
-- **消息处理**：文本消息与二进制消息统一回调，二进制原始 payload 通过 `OnBinaryMessage` 分发
-- **消息路由**：`BinaryRouter` 支持按二进制消息类型注册处理器
+- **消息处理**：文本消息与二进制消息统一回调，二进制原始 payload 通过 `SetOnBinaryMessage`（唯一设置/更新路径，启动后原子快照即时生效；`BinaryRouter.BindServer` 合并发布）分发
+- **消息路由**：`BinaryRouter` 支持按二进制消息类型注册处理器；`TextRouter` 支持按文本 `EventMessage` 的 `event_name` 注册处理器（`Use`/`Handle` 注册；`BindServer` 接入 `Server.OnTextMessage`）；`MessageRouter` 统一组合两侧分发，底层仍分别走 `SetOnBinaryMessage` 与 `OnTextMessage`
 - **心跳与超时**：支持 WebSocket Ping/Pong 控制帧保活、业务心跳、认证超时与读空闲超时
 - **并发处理**：每连接独立读写协程、有界发送队列、写超时、队列字节上限与总排空超时
 - **连接保护**：默认同源 Origin 校验、消息大小限制、连接数上限、认证默认拒绝
@@ -40,12 +40,17 @@
   - [剩余未实施方案整合状态](docs/performance/remaining_plans_status.md)
   - [后续性能与容量优化方案（P0/P1/P2）](docs/performance/next_optimization_plan_2026-12-24.md)
   - [独立进程观测与容量估算（2026-12-27）](docs/performance/independent_process_observation_2026-12-27.md)
-  - [安全配置 10k 连接爬坡自动验证记录（2026-12-27）](docs/performance/security_scale_ramp_validation_2026-12-27.md)
+  - [安全配置 10k 连接爬坡手工入口验证记录（2026-12-27，`WS_SCALE_RAMP=1`）](docs/performance/security_scale_ramp_validation_2026-12-27.md)
   - [v2 发布前本地可落地评估与签核清单（2026-12-27）](docs/design/post_v2_release_readiness_2026-12-27.md)
   - [性能架构审查报告（2026-12-30，只读静态审查，14 项）](docs/performance/performance_architecture_review_2026-12-30.md)
   - [性能架构问题整改方案（PRF-1~PRF-6，含 2026-12-30 首批与 2026-12-31 第二/三批实施进展）](docs/performance/performance_architecture_fix_plan_2026-12-30.md)
   - [性能整改实施评审结论汇总报告（2026-12-31，6 域独立评审；2 High/6 Medium/多项 Low）](docs/performance/performance_implementation_review_2026-12-31.md)
-  - [PRF-2 默认化决策表（2026-12-31 草案，无默认翻转获批）](docs/performance/prf2_defaultization_decision_2026-12-31.md)
+  - [PRF-2 默认化决策表（2026-12-31 草案；2027-01-01 工作树默认化见文档同步说明）](docs/performance/prf2_defaultization_decision_2026-12-31.md)
+  - [剩余项处置记录（2026-12-31，含 2027-01-01 工作树实施同步）](docs/performance/remaining_items_disposition_2026-12-31.md)
+  - [延后项设计评审汇总（2026-12-31，含 2027-01-01 后续实施备注）](docs/performance/deferred_design_review_2026-12-31.md)
+  - [设计评审核对记录（2027-01-01）](docs/performance/design_reviews/deferred_design_reviews_verification_2027-01-01.md)
+  - [P0 状态机/非法边与差分/故障注入/线格式测试矩阵（2027-01-01）](docs/performance/design_reviews/p0_state_machine_validation_matrix_2027-01-01.md)
+  - [P0 可复现基线与环境固定说明（2027-01-01）](docs/performance/design_reviews/p0_reproducible_baseline_2027-01-01.md)
   - [PRF-6c 独立签核与证据归档模板（2026-12-31，状态：待外部签核/未完成）](docs/performance/prf6c_signoff_template_2026-12-31.md)
 
 ## 安装
@@ -69,7 +74,7 @@ go get github.com/jiaqinglv/wsx
   "idle_timeout": 60,
   "heartbeat_sleep_time": 1000,
   "heartbeat_time_seconds": 10,
-  "heartbeat_scan_mode": "legacy",
+  "heartbeat_scan_mode": "index",
   "heartbeat_scan_shards": 64,
   "enable_heartbeat": true,
   "max_message_size": 4194304,
@@ -82,6 +87,7 @@ go get github.com/jiaqinglv/wsx
   "trusted_proxies": [],
   "send_queue_size": 256,
   "write_timeout_seconds": 10,
+  "client_error_report_wait_timeout_ms": 500,
   "default_accept_auth": false,
   "auth_timeout_seconds": 10,
   "connect_timeout_seconds": 10,
@@ -91,8 +97,9 @@ go get github.com/jiaqinglv/wsx
   "max_connections": 1000,
   "max_queued_bytes": 67108864,
   "max_total_queued_bytes": 0,
-  "shared_payload_single_charge": false,
-  "server_clients_shards": 0,
+  "shared_payload_single_charge": true,
+  "shared_payload_legacy_billing": false,
+  "server_clients_shards": 16,
   "stop_notify_mode": "sync",
   "stop_notify_workers": 4,
   "stop_notify_queue_size": 1024,
@@ -138,7 +145,7 @@ go get github.com/jiaqinglv/wsx
 | idle_timeout | int | 读空闲超时（秒）；`0` 使用默认 60 秒，`-1` 表示禁用读空闲超时且同步将 `http.Server.IdleTimeout` 设为 `0`，其他负值校验失败 |
 | heartbeat_sleep_time | int | 心跳检测间隔（毫秒），默认 1000 |
 | heartbeat_time_seconds | int | 已认证连接心跳超时（秒），默认 5；未认证连接使用 `auth_timeout_seconds` |
-| heartbeat_scan_mode | string | 心跳扫描模式：`""`/`legacy` 默认 O(n) 单飞扫描、`shadow` 影子比对、`index` 分桶索引 opt-in；非法值校验失败（错误码 1038） |
+| heartbeat_scan_mode | string | 心跳扫描模式：`""` 经 `ApplyDefaults` 归一化为默认 `index`（分桶时间轮索引）；显式 `legacy`（O(n) 单飞扫描回退）与 `shadow`（影子比对）仍可用；非法值校验失败（错误码 1038） |
 | heartbeat_scan_shards | int | 心跳索引分片数：`0` 默认 64，合法仅 2 的幂 `1..256`；仅 shadow/index 生效，非法值校验失败（错误码 1039） |
 | enable_heartbeat | bool | 是否启用心跳检测（默认 false，需显式开启） |
 | max_message_size | int64 | 单帧最大字节数（完整帧，含帧类型头：默认 v2 为 8 字节头、显式 v1 为 4 字节头），默认 4MB；`0` 使用默认值；负数或正数 `< 4` 校验失败（错误码 1006）；正数不得超过 codec 固定上限 4MB（`protocol.MaxFrameSize`，超过返回错误码 1006）；`protocol_version` 为 `""`/`auto`/`v2` 时正数必须 `>= 8`，否则同样返回错误码 1006 |
@@ -149,13 +156,16 @@ go get github.com/jiaqinglv/wsx
 | trusted_proxies | []string | 可信反向代理 IP/CIDR 列表；`trust_proxy` 开启且列表为空时仅信任回环代理；项首尾空白会被去除、空白项被忽略，格式非法校验失败（错误同时匹配 `ErrConfigInvalid` 与 `ConfigErrorCodeTrustedProxies`）；IPv4-mapped IPv6 CIDR 要求前缀位数 `>= 96`（`< 96` 校验失败，不再夹为 `/0`），通过后 Unmap 为 IPv4 前缀；XFF 从右向左跳过可信代理取首个不可信地址，全链路均为可信代理时回退真实对端地址 |
 | send_queue_size | int | 每连接发送队列最大条数，默认 256 |
 | write_timeout_seconds | int | 单次写超时（秒），默认 10 |
+| client_error_report_wait_timeout_ms | int | 同步错误上报等待 `OnError` 回调完成的上限（毫秒）；`0` 默认 500，合法范围 `0` 或 `1..60000`，负数/过大校验失败（错误码 1054）；仅 sync 客户端队列路径生效，async 路径不等待 |
+| client_error_report_mode | string | 客户端错误上报模式：`""`/`sync`（默认，`ApplyDefaults` 归一化为 `sync`）使用客户端有界队列并最多等待 `client_error_report_wait_timeout_ms`；`async` opt-in 将错误投递到服务端有界异步错误队列（与 `stop_notify_mode=async` 共享同一队列、单客户端串行与 `Server.Stop` 关闭排空协调；`stop_notify_mode=sync` 时按需懒创建通知器，server 不可用/通知器已停止时回退客户端有界队列不等待），队列满策略与既有 async 路径一致并计数；显式回退设为 `sync` 或省略；非法值校验失败（沿用错误码 1023） |
 | default_accept_auth | bool | 未配置 `OnAuth` 时是否默认接受认证，默认 false（拒绝） |
 | auth_timeout_seconds | int | 未认证连接绝对认证超时（秒），默认 10 |
 | connect_timeout_seconds | int | `OnConnect` 回调超时（秒），默认 10 |
-| max_connections | int | 最大连接数（含 pending 预留，默认 10000，负数校验失败）；升级前通过 `reserveConn` 原子预留配额（超限返回 `ErrConnectionLimit`，返回 503 并拒绝升级），注册阶段由 `tryRegisterClient` 复核；生产应按容量配置该已有配置项，高连接数下 O(n) 心跳扫描 CPU 属于预期/正常现象，无需新增重复连接上限配置 |
+| max_connections | int | 最大连接数（含 pending 预留，默认 10000，负数校验失败）；升级前通过 `reserveConn` 原子预留配额（超限返回 `ErrConnectionLimit`，返回 503 并拒绝升级），注册阶段由 `tryRegisterClient` 复核；生产应按容量配置该已有配置项；2027-01-01 工作树起 `heartbeat_scan_mode` 默认 `index`（显式 `legacy` 可回退 O(n) 扫描），无需新增重复连接上限配置 |
 | max_queued_bytes | int64 | 每连接发送队列最大字节数，默认 64MB |
 | max_total_queued_bytes | int64 | 全局排队字节预算；`0` 表示不启用全局上限（兼容旧行为），负数校验失败 |
-| shared_payload_single_charge | bool | 默认 false；开启后空间共享广播帧对全局排队预算按物理帧只计一次字节（receiver 本地 `MaxQueuedBytes` 仍按条目逻辑字节计费）；仅 opt-in 生效，默认逻辑计费口径不变 |
+| shared_payload_single_charge | bool | v2 默认 true（`ApplyDefaults` 将未配置归一化为 true）；空间共享广播帧对全局排队预算按物理帧只计一次字节（receiver 本地 `MaxQueuedBytes` 仍按条目逻辑字节计费）；仅在 `max_total_queued_bytes>0` 时影响实际预算口径；兼容回退：JSON 显式 `false` 保留旧逻辑计费，Go 构造可设 `shared_payload_legacy_billing=true` |
+| shared_payload_legacy_billing | bool | 默认 false；为 true 时显式回退旧逻辑收件字节计费（关闭共享帧单次计费），优先于 `shared_payload_single_charge`；用于 Go 零值 bool 无法表达显式 false 的兼容回退 |
 | stop_notify_mode | string | Stop 回调通知模式：`""`/`sync` 默认同步完成边界，`async` opt-in 有界异步通知；非法值错误码 1023 |
 | stop_notify_workers | int | async 通知 worker 数：`0` 默认 4，合法 1..64，错误码 1024 |
 | stop_notify_queue_size | int | 终端回调队列/槽位容量：`0` 默认 1024，合法 1..65536，错误码 1025 |
@@ -176,10 +186,12 @@ go get github.com/jiaqinglv/wsx
 | tls_reload_interval_seconds | int | 证书文件轮询热更新间隔（秒）opt-in：`0`（默认）关闭且不创建 watcher/不启动 goroutine；正数仅在 `tls_cert_file`/`tls_key_file` 文件模式且未设置自定义 `tls.Config` 时按 `stat`（大小/mtime）轮询并在变化时重载；负数校验失败（错误码 1017，沿用 TLS 配置错误码） |
 | malformed_frame_policy | string | 畸形事件帧处理策略（V2-6，默认严格断开）：`""` 经 `ApplyDefaults` 归一化为 `"strict"`，`"strict"` 首帧畸形即关闭连接；显式 `"default"` 保留旧连接级阈值 16 兼容；`"lenient"` 仅上报不因阈值断开 |
 | unauth_control_frame_policy | string | 未认证阶段二进制控制帧策略（V2-7）：`""`/`reject` 默认严格保持现状（`ApplyDefaults` 保留 `""`，语义等价 `reject`；未认证仅 AUTH 二进制帧放行，其它二进制帧及文本帧拒绝并关闭连接）；`allow_ping_pong` 为 opt-in 兼容放行，仅允许未认证的应用层 `PING`/`PONG`（类型 3/4）通过并触发既有 `OnPing`/`OnPong` 回调、刷新心跳时间与受绝对认证截止约束的读超时，不延长 `authDeadline`；`HEARTBEAT`、`SYS_MESSAGE`、`RES_CONNECT` 及自定义类型仍拒绝并关闭；WebSocket 底层 Ping/Pong 控制帧沿用既有处理；非法值校验失败（错误码 1045）；仅影响未认证连接，认证后行为不变；回退方式为设回 `""` 或 `reject`（默认配置零行为变化） |
-| server_clients_shards | int | `Server.clients` 内部分片 opt-in 试点：0/1 默认单分片，其余为 1..64 的 2 的幂（`ws.NewShardedMap`）；默认不变 |
+| server_clients_shards | int | `Server.clients` 内部分片数：未配置经 `ApplyDefaults` 默认 16，合法值为 1..64 的 2 的幂（等价向上取 2 的幂）；显式 1 或 JSON 显式 0 可回退单分片（Go 零值 0 无法与未配置区分，Go 侧回退请用 1）；`ws.NewMap` 默认 16 分片，`ws.NewShardedMap(0/1)` 回退单分片 |
 | event_name_whitelist | []string | 非空时 `SYS_MESSAGE`/文本事件名必须在白名单中；项首尾空白会被去除（匹配白名单项时也按去除首尾空白后的值比较），空白事件名项校验失败 |
 | max_concurrent_upgrades | int | 升级并发准入 opt-in：`0`（默认）不限制（不创建信号量，行为与响应不变）；正数合法范围 `1..4096`，限制同时进入升级/未注册流程（握手预校验通过后到注册完成前）的请求数，超限快速返回 `503` 并附 `Retry-After: 1`，不排队、不占用连接配额/`OnHandshake`；负数/超限校验失败（错误码 1020，复用 `ConfigErrorCodeOnConnectLimit`）；不替代 `max_concurrent_on_connect`（后者仅约束 Upgrade 成功后的 `OnConnect` 回调并发） |
 | max_concurrent_on_connect | int | `OnConnect` 回调最大并发数；`0`（默认）使用服务端默认值 64（`Server.MaxConcurrentOnConnect` 在构造/`Start` 归一化为 64），负数校验失败；并发或残留回调达到上限时记录日志并关闭已升级连接（见 `ErrOnConnectConcurrency` 说明）；同一上限也用于 `OnAuth` 回调的有界并发保护（槽位满时立即返回认证回调并发错误并关闭连接，高突发认证需相应调高该上限） |
+| on_connect_combined_quota_legacy | bool | 默认 false；为 true 时显式回退旧策略（`OnConnect`/`OnAuth` 的 active 与 residual 分别检查，有效准入上限约 `2*limit`），优先于 `on_connect_combined_quota`；用于 Go 零值 bool 无法表达显式关闭场景的兼容回退 |
+| on_connect_combined_quota | bool | 默认 true（`ApplyDefaults`/未显式配置归一化为 true）：`OnConnect`/`OnAuth` 的 active 与 residual 按 `max_concurrent_on_connect` 合并为单一配额（总上限 `limit`），超时残留回调退出前继续占用配额，不抢占运行中回调；显式回退旧行为（active/residual 分别检查，有效准入上限约 `2*limit`）：JSON 设 `on_connect_combined_quota=false`，或 Go 构造设 `on_connect_combined_quota_legacy=true`（优先于 `on_connect_combined_quota`）；breaking：默认下超时残留会阻塞新准入直到残留退出 |
 | callback_control_enabled | bool | `OnHandshake` 与入站消息回调控制 opt-in：默认 false（不创建 `Controller`/`Sequencer`，保持既有同步执行行为）；开启后共享有界并发与超时控制，入站回调按连接串行保持顺序/背压，超时仅提前返回并计入残留统计，不抢占运行中回调 |
 | callback_timeout_seconds | int | 启用回调控制后的单次回调超时（秒）；`0` 默认 10，合法范围 1..300，非法值校验失败（错误码 1013） |
 | callback_max_concurrency | int | 启用回调控制后的共享最大并发数；`0` 默认 64，合法范围 1..1024，非法值校验失败（错误码 1020） |
@@ -189,7 +201,7 @@ go get github.com/jiaqinglv/wsx
 | log_sample_thereafter | int | 首次配额用尽后同一窗口内额外放行条数；`0`（默认）表示仅放行首次配额，负数校验失败 |
 | log_sample_period_seconds | int | 采样固定窗口长度（秒）；`0` 默认 1，负数校验失败 |
 | log_sample_max_keys | int | 采样状态最大键数上限；`0` 默认 1024，负数校验失败 |
-| writer_pool_enabled | bool | Server 级 writer 池 opt-in：默认 false，保持每连接 `writeLoop`、不创建调度器/worker goroutine；为 true 时入队成功的 client 注册到有界固定 worker 池（`writer_pool_workers`），默认路径零行为变化 |
+| writer_pool_enabled | bool | Server 级 writer 池 opt-in：默认 false，保持每连接 `writeLoop`、不创建调度器/worker goroutine；为 true 时入队成功的 client 注册到有界固定 worker 池（`writer_pool_workers`），启用时默认采用 2027-01-01 PF-08 快慢队列/优先级（快队列优先，连续快配额 8 或慢队首老化 200ms 强制慢服务）/慢写驱逐（慢队首等待 400ms 或慢队列容量 64 满时驱逐排队 token，不抢占在途写；内部保留 legacyPolicy 旧 FIFO 回退，公开配置不暴露）；默认关闭语义不变 |
 | writer_pool_workers | int | writer 池固定 worker 数：`0` 经 `ApplyDefaults` 归一化为 4，合法范围 `0` 或 `1..64`，非法值校验失败（错误码 1051）；关闭 `writer_pool_enabled` 时不生效 |
 | writer_pool_batch_size | int | writer 池每 client 单次 worker 最多消费消息数（另有 100ms 软时间片让出，关闭排空路径同样分块让出）：`0` 经 `ApplyDefaults` 归一化为 32，合法范围 `0` 或 `1..1024`，非法值校验失败（错误码 1052）；未清空队列重新排队尾以保证公平/同 client FIFO；关闭中的 client 每次让出后重新排队，剩余消息仍在排空截止时间内由池继续排空（超时/失败后由关闭流程释放剩余预算/租约）；关闭 `writer_pool_enabled` 时不生效 |
 | writer_pool_overflow_workers | int | 慢消费者溢出 worker 上限：`0` 经 `ApplyDefaults` 归一化为 4，`-1` 显式禁用溢出（调度器归一化为 0），合法范围 `-1`（禁用）、`0`（默认 4）或 `1..32`，非法值校验失败（错误码 1053）；仅当基础 worker 全忙且存在 pending client、且任务超过 100ms 软时间片时由单 watchdog 按上限补临时 worker，空闲回收并受 Stop 收敛；不改变 write_timeout/drain 语义 |
@@ -209,7 +221,7 @@ go get github.com/jiaqinglv/wsx
 ## v2 字段/锁私有化与状态 owner（B16c/B20b）
 
 - 根包公开可变字段/锁已按 `docs/design/v2_breaking_changes.md` V2-2/V2-3 私有化：`Client.Status/IsAuth/Conn/Name/HeartbeatTime`、`Client.RWMutex/SendMutex/HeartbeatTimeRWMutex`、`Space.SpaceMutex`、`Server.Config/ServerMutex` 不再导出；`GetClients()`/`GetSpaces()` 返回独立只读快照 Map，`SetClients/SetSpaces` 为 Deprecated 安全 no-op。
-- 服务端锁域拆分：原 `ServerMutex` 单锁已真正拆分为 `serverMutex`（clients/registry/pending 域）+ `spacesMu` + `heartbeatIndexMu` + `addrMu` + `callbackCfgMu`（保留 `serverLock()`/`fallbackServerMutex` 兼容；锁序 `serverMutex -> spacesMu/addrMu/heartbeatIndexMu`，测试见 `server_lock_split_test.go`，lockgraph 基线 97 节点 / 53 边 / 157 未解析）。
+- 服务端锁域拆分：原 `ServerMutex` 单锁已真正拆分为 `serverMutex`（clients/registry/pending 域）+ `spacesMu` + `heartbeatIndexMu` + `addrMu`（二进制处理器由 `SetOnBinaryMessage`/`BinaryRouter.BindServer` 通过 `atomic.Pointer` 快照发布，无独立回调配置锁；保留 `serverLock()`/`fallbackServerMutex` 兼容；锁序 `serverMutex -> spacesMu/addrMu/heartbeatIndexMu`，测试见 `server_lock_split_test.go`）。
 - TLS 自定义配置：`Server.SetTLSConfig` 深拷贝 `ClientCAs`/`RootCAs`/slices/map/`Leaf`；`tls_mtls_sni_test.go` 覆盖 SNI 多证书/`GetCertificate`/mTLS 真实握手/`RequireTLS`+可信代理/Reload 冲突/过期与错误证书/并发 Start 扩展矩阵。
 - 迁移：读取使用 `GetStatus/IsAuthenticated/GetName/GetHeartbeatTime/GetConnectTime/GetType/GetRemoteAddr/GetPath/GetRealRemoteAddr/GetID/Snapshot` 与 `Server.GetConfig/Snapshot/SnapshotClients/SnapshotSpaces/SpaceNames/SpaceCount/HasSpace`；修改使用 `SetAuth/ReName/SetName/Join/Exit/DeleteClient/JoinSpace/DeleteSpace` 等事务 API；空间成员/父子/版本权威在 `internal/spacemanager.Manager`。
 - 内部 owner：`internal/clientstate.ConnState/Identity` 承载 Client 连接/认证/心跳/名称/身份；`internal/broadcaststate.Hub` 承载 Server 空间异步广播 coordinator/任务/活跃预算/停止/统计/认证槽位；`internal/serverstate.Metrics` 承载全局预算、共享帧、强关结算与 Stop 统计；根包仅保留薄适配/调度与锁外回调整合。
@@ -305,10 +317,12 @@ server.OnAuth = func(c *ws.Client, authData *[]byte) error {
 }
 
 // 所有二进制消息（自定义非零类型，如 100）统一在这里接收原始 payload
-server.OnBinaryMessage = func(messageType uint32, client *ws.Client, message *[]byte) error {
+// SetOnBinaryMessage：唯一设置/更新路径，可在 Start 前/后安全调用，热路径走原子快照，
+// 启动后替换/清除立即生效（M1 运行期更新语义）。
+server.SetOnBinaryMessage(func(messageType uint32, client *ws.Client, message *[]byte) error {
 	logger.Info("收到二进制消息", "message_type", messageType, "client_id", client.ID)
 	return nil
-}
+})
 
 // 文本消息按严格 EventMessage JSON 解析（拒绝未知字段/尾随内容/非法 base64/空白事件名）
 server.OnTextMessage = func(client *ws.Client, eventName string, message *[]byte) error {
@@ -338,7 +352,7 @@ server.OnClosed = func(c *ws.Client) error {
 
 ### 用户回调责任约定
 
-所有用户回调（`OnAuth`、`OnConnect`、`OnClose`、`OnClosed`、`OnError`、`OnBinaryMessage`、`OnTextMessage`、`OnSystemMessage`、`OnEventMessage`、`OnPing`、`OnPong`、`SpaceAuth`、`OnHandshake`、`AuthProvider` 及事件回调等）必须**非阻塞且快速返回**。回调内部阻塞、死锁、耗时或阻塞式 I/O 均由使用方自行负责保证；框架只提供锁外调用、panic 隔离、有界并发/超时计数/有界队列等能力，不承诺强制终止或抢占正在执行的回调。请避免在回调内执行耗时操作或等待自身关闭/停止。
+所有用户回调（`OnAuth`、`OnConnect`、`OnClose`、`OnClosed`、`OnError`、`SetOnBinaryMessage` 处理器/`BinaryRouter` 处理器、`OnTextMessage`、`OnSystemMessage`、`OnEventMessage`、`OnPing`、`OnPong`、`SpaceAuth`、`OnHandshake`、`AuthProvider` 及事件回调等）必须**非阻塞且快速返回**。回调内部阻塞、死锁、耗时或阻塞式 I/O 均由使用方自行负责保证；框架只提供锁外调用、panic 隔离、有界并发/超时计数/有界队列等能力，不承诺强制终止或抢占正在执行的回调。请避免在回调内执行耗时操作或等待自身关闭/停止。
 
 ## 核心概念
 
@@ -360,20 +374,72 @@ router.Use(customType, func(c *ws.Client, message *[]byte) error {
 	// 处理自定义二进制类型 100 的消息
 	return nil
 })
-// 可选：接入 Server 分发流程（返回 error；必须在 Server.Start 前调用，存在已有 OnBinaryMessage 时会合并）
+// 可选：接入 Server 分发流程（返回 error；必须在 Server.Start 前调用，存在已有 SetOnBinaryMessage 处理器时会合并）
 if err := router.BindServer(server); err != nil {
 	// nil server / 已启动服务返回状态错误
 }
-// 或手动赋值：server.OnBinaryMessage = router.Handler()
+// 或手动赋值：server.SetOnBinaryMessage(router.Handler())（推荐；启动后安全）
 // 也可独立触发：err := router.Emit(customType, client, message)
 ```
 
 - `BinaryFn func(c *Client, message *[]byte) error`
-- 事件表 `events` 已私有化，通过 `Use/Get/Len/Snapshot/Range/Emit` 受控访问；`Snapshot` 返回浅拷贝，`Range` 遍历只读快照；旧版 `BinaryRouter.Events` 直接读写请迁移到 `Use/Get/Snapshot/Range`
-- `Use(mType, event)` 注册处理器（`event == nil` 时移除）
-- `Emit(mType, c, message)` 触发处理器，未注册类型/ nil 路由器返回包装 `ErrEventNotFound` 的错误；处理器 panic 隔离并返回错误，日志优先使用 `client.WSServer` 的 logger；`Handler()` 返回可直接赋给 `Server.OnBinaryMessage` 的处理函数
-- `BindServer(s) error`：必须在 Server 启动前（内部创建态）调用，`s == nil` 返回参数错误、已启动返回 `ErrServerAlreadyStarted` 状态错误；通过服务器私有读写锁同步写入并**合并**已有 `OnBinaryMessage`：优先匹配本路由器已注册类型，未注册（`ErrEventNotFound`）时回退原有处理器，避免静默覆盖
-- `BinaryRouter` 是可选的辅助组件；未调用 `BindServer`/`Handler` 时不会自动接入 `Server.OnBinaryMessage`
+- 内部处理器表已私有化（由 `internal/router.Table` 承载），可通过 `Use/Handle/Get/Range/Snapshot` 受控访问；`Snapshot` 返回浅拷贝，`Range` 遍历只读快照；旧版 `BinaryRouter.Events` 直接读写请迁移到 `Use/Handle/Get/Snapshot/Range`
+- `Use(mType, event)` / `Handle(mType, event)` 注册处理器（`Handle` 是同语义别名；`event == nil` 时移除；nil 接收者安全）
+- `Emit(mType, c, message)` 触发处理器，未注册类型/ nil 路由器返回包装 `ErrEventNotFound` 的错误；处理器 panic 隔离并返回错误，日志优先使用 `client.WSServer` 的 logger；`Handler()` 返回可用于 `Server.SetOnBinaryMessage` 的处理函数
+- `BindServer(s) error`：必须在 Server 启动前（内部创建态）调用，`s == nil` 返回参数错误、已启动返回 `ErrServerAlreadyStarted` 状态错误；通过 `Server.SetOnBinaryMessage` 发布并**合并**已有处理器：优先匹配本路由器已注册类型，未注册（`ErrEventNotFound`）时回退原有处理器，避免静默覆盖；绑定后可通过 `Use` 在运行期更新路由表
+- `Merge(other, overwrite bool)`：将另一个 BinaryRouter 的路由合并到当前路由器；`overwrite=true` 时 other 覆盖同类型已有处理器，`false` 时保留当前处理器；nil 接收者/other 安全，other 为空不改变当前路由器；合并基于 `other` 当前快照，运行期并发 `Use` 与 `Merge` 最终遵循后写入者优先
+- `BinaryRouter` 是可选的辅助组件；未调用 `BindServer`/`Handler` 时不会自动接入 Server 分发流程
+
+### 文本路由（TextRouter）
+
+```go
+textRouter := ws.NewTextRouter()
+textRouter.Handle("news", func(c *ws.Client, eventName string, message *[]byte) error {
+	// 处理文本 EventMessage 的 news 事件
+	return nil
+})
+textRouter.Handle("chat", func(c *ws.Client, eventName string, message *[]byte) error {
+	return nil
+})
+
+// 可选：接入 Server 分发流程（必须在 Server.Start 前调用；存在已有 OnTextMessage 时会合并）
+if err := textRouter.BindServer(server); err != nil {
+	// nil server / 已启动服务返回状态错误
+}
+// 或手动赋值：server.OnTextMessage = textRouter.Handler()（需自行保证启动前设置）
+// 也可独立触发：err := textRouter.Emit("news", client, message)
+```
+
+- `TextFn func(c *Client, eventName string, message *[]byte) error`
+- `Use(eventName, event)` / `Handle(eventName, event)` 注册/移除（`event == nil` 移除；nil 接收者安全）；绑定后可通过 `Use`/`Handle` 运行期更新路由表
+- `Get/Len/Snapshot/Range` 只读访问；`Emit` 触发处理器，未注册事件/ nil 路由器返回包装 `ErrEventNotFound` 的错误，处理器 panic 隔离
+- `Handler()` 返回可用于 `Server.OnTextMessage` 的处理函数
+- `BindServer(s) error`：必须在 Server 创建态（Start 前）调用，`s == nil` 返回参数错误、已启动返回 `ErrServerAlreadyStarted` 状态错误；已有 `OnTextMessage` 时优先匹配本路由器事件，未注册事件（`ErrEventNotFound`）回退原处理器
+- `Merge(other, overwrite bool)`：合并另一个 TextRouter 的事件路由；`overwrite` 决定同 event_name 是否由 other 覆盖；nil 接收者/other 安全，other 为空不改变当前路由器
+- **仅适用于 WebSocket 文本帧的 `EventMessage`**；`OnSystemMessage`（SYS_MESSAGE）与二进制消息仍走各自回调/`BinaryRouter`
+- `Server.OnEventMessage` 优先级高于 `OnTextMessage`；设置 `OnEventMessage` 后 TextRouter 不会被分发
+
+### 统一消息路由（MessageRouter）
+
+```go
+mr := ws.NewMessageRouter()
+mr.HandleBinary(100, func(c *ws.Client, message *[]byte) error {
+	return nil
+}).HandleText("news", func(c *ws.Client, eventName string, message *[]byte) error {
+	return nil
+})
+// 可选：将 Binary/Text 两侧一起绑定；必须在 Server.Start 前调用
+if err := mr.BindServer(server); err != nil {
+	// nil server / 已启动 / 任一路由器绑定失败；失败后应重建 Server 重新绑定
+}
+```
+
+- `MessageRouter{Binary *BinaryRouter, Text *TextRouter}`：统一持有两类路由器，底层仍分别接 `SetOnBinaryMessage` 与 `OnTextMessage`，**不是单一消息表**；
+- `NewMessageRouter()` 创建双侧空路由器；零值 `MessageRouter{}` 也可用，`HandleBinary/HandleText` 会惰性创建对应路由器；
+- `HandleBinary(mType, event)` / `HandleText(eventName, event)` 返回自身支持链式注册；nil 接收者返回 nil；
+- `Merge(other *MessageRouter, overwrite bool)` 同时合并两侧路由；nil 接收者/other 安全；`overwrite` 语义与单路由器一致；`other` 某侧为 nil 时不改动当前对应侧，当前对应侧为 nil 且 `other` 该侧非 nil 时会惰性创建后合并；
+- `BindServer(s)` 只绑定非 nil 侧（两侧都 nil 为 no-op；按 Binary、Text 顺序绑定）；nil 接收者或 `s == nil` 返回参数错误；必须在创建态调用；若 Binary/Text 任一侧绑定失败会返回错误，已绑定成功的一侧不会自动回滚，调用方应重建 Server 后重新绑定；`OnEventMessage` 仍优先于 TextRouter。
+- 不使用 `MessageRouter` 时，`BinaryRouter`/`TextRouter` 可独立使用；`BinaryRouter` 与 `TextRouter` 也支持各自 `Merge`。
 
 ### 消息帧结构
 
@@ -475,7 +541,7 @@ SYS_MESSAGE = 6
 
 自定义类型   > 6 / 非零
   Payload  : 任意原始字节
-  分发     : OnBinaryMessage(messageType, client, payload)
+  分发     : SetOnBinaryMessage(messageType, client, payload) / BinaryRouter 处理器
 ```
 
 ### AUTH 认证数据与确认边界（AUTH=1）
@@ -489,7 +555,7 @@ SYS_MESSAGE = 6
 
 **会话恢复不在本项目范围内**（见 [`docs/design/scope_boundaries.md`](docs/design/scope_boundaries.md)）：本项目以 Go package 形式提供连接、收发、事件、空间等基础能力，不管理业务身份/会话存储。`ReconnectClient` 只负责重新建连并重新发送认证数据；服务端 ID/UUID、空间成员关系、订阅、服务端数据和未发送消息的恢复由客户端/业务层自行处理。`RES_CONNECT=5` 仅保留为消息常量与 `OnReConnect` 回调入口，框架不执行会话恢复，使用方可自定义其 payload 语义。
 
-> 旧版消息枚举仅保留源码迁移用 Deprecated 别名（不保证 wire 兼容）：`BL_MESSAGE = 6`（已与 `SYS_MESSAGE = 6` 冲突）、`LegacySYSMessage = 7`，以及 `UNKNOWN=8`、`ALARM=9`、`EVENT=10`、`UPFILE=11`、`DOWNFILE=12`、`CLIENT_INFO=13`、`PIC_UPLOAD=14`、`VIDEO_UPLOAD=15`、`CONCEAL_PICUPLOAD=16`、`JOIN_SPACE=17`、`EXIT_SPACE=18`、`LOG_UPLOAD=19`。新代码请使用自定义非零 `ClientMessageType` 并通过 `OnBinaryMessage` 处理；收到旧类型值 6 会按 `SYS_MESSAGE` 严格解析，值 7..19 会进入自定义二进制分支。
+> 旧版消息枚举仅保留源码迁移用 Deprecated 别名（不保证 wire 兼容）：`BL_MESSAGE = 6`（已与 `SYS_MESSAGE = 6` 冲突）、`LegacySYSMessage = 7`，以及 `UNKNOWN=8`、`ALARM=9`、`EVENT=10`、`UPFILE=11`、`DOWNFILE=12`、`CLIENT_INFO=13`、`PIC_UPLOAD=14`、`VIDEO_UPLOAD=15`、`CONCEAL_PICUPLOAD=16`、`JOIN_SPACE=17`、`EXIT_SPACE=18`、`LOG_UPLOAD=19`。新代码请使用自定义非零 `ClientMessageType` 并通过 `SetOnBinaryMessage` 处理器（或 `BinaryRouter` 处理器）处理；收到旧类型值 6 会按 `SYS_MESSAGE` 严格解析，值 7..19 会进入自定义二进制分支。
 
 认证 Payload 示例：
 
@@ -548,7 +614,7 @@ RES_CONNECT = 5   重连消息
 SYS_MESSAGE = 6   系统消息（走 OnSystemMessage）
 ```
 
-> 其他非零消息类型值可作为自定义二进制消息，直接透传给 `OnBinaryMessage`，无需预定义常量。旧枚举（`BL_MESSAGE`、`LegacySYSMessage`、`UNKNOWN`..`LOG_UPLOAD`）仅作为 Deprecated 源码别名保留以辅助迁移，详见上文“二进制消息类型定义”说明。
+> 其他非零消息类型值可作为自定义二进制消息，直接透传给 `SetOnBinaryMessage` 处理器（或 `BinaryRouter` 处理器），无需预定义常量。旧枚举（`BL_MESSAGE`、`LegacySYSMessage`、`UNKNOWN`..`LOG_UPLOAD`）仅作为 Deprecated 源码别名保留以辅助迁移，详见上文“二进制消息类型定义”说明。
 
 ## API 文档
 
@@ -570,7 +636,7 @@ SYS_MESSAGE = 6   系统消息（走 OnSystemMessage）
 
 #### HTTP 入口迁移（v2 移除 gin/Kratos 公开类型）
 
-根包已移除 `Server.Router`、`Server.Upgrade(*gin.Context)` 及 gin/Kratos 依赖；`NewServer` 的 `HttpServer.Handler` 默认使用标准库 `ServeHTTP`（`GET /` 升级、其余路径/方法 404，并在分发前注入 `*ws.Transport` 上下文）。使用 gin 的项目迁移到可选适配包 `github.com/jiaqinglv/wsx/adapters/gin`（`Handler`/`Register`），使用 Kratos 的项目迁移到 `github.com/jiaqinglv/wsx/adapters/kratos`（`Handler`/`Register`/`RegisterPath`），或直接将 `UpgradeHTTP`/`ServeHTTP` 挂到自定义路由；自定义中间件可在调用入口前通过 `ws.NewServerContext`/`ws.FromServerContext` 传递 Transport 并设置 Operation/ReplyHeader。
+根包已移除 `Server.Router`、`Server.Upgrade(*gin.Context)` 及 gin/Kratos 依赖；`NewServer` 的 `HttpServer.Handler` 默认使用标准库 `ServeHTTP`（`GET /` 升级、其余路径/方法 404，并在分发前注入 `*ws.Transport` 上下文）。使用 gin 的项目迁移到可选适配包 `github.com/jiaqinglv/wsx/adapters/gin`（`Handler`/`Register`），使用 Kratos 的项目迁移到 `github.com/jiaqinglv/wsx/adapters/kratos`（`Handler`/`Register`/`RegisterPath`，以及 `MountedServer`/`NewMountedServer`、`StandaloneServer`/`NewStandaloneServer`：混合挂载用 `MountedServer` 交给 `kratos.App` 管理并由根包 `StartHandlerOnly` 仅启动状态机/心跳/生命周期（不绑定内部监听、不启动内部 HttpServer.Serve/TLS watcher、`Addr()` 保持空，配置 `Addr` 仍须非空合法但不被绑定；执行与 `Start` 相同配置校验，含 `Addr` 非空、`HttpServer` 非空、TLS 证书文件校验；handler-only 下根包 `Server.Endpoint()` 返回状态错误（无监听端点），`MountedServer` 不实现 `Endpoint()`；`Start`/`StartHandlerOnly` 为非阻塞返回，运行期监听/Serve 错误经 `OnError`/日志上报，不会自动让 `kratos.App` 退出，如需 App 退出需业务侧监控/自定义 wrapper）；独立部署用 `StandaloneServer` 的 `Endpoint()` 返回基于配置地址的 `ws://`/`wss://`（配置 TLS 证书文件或自定义 TLS 时为 `wss`）），或直接将 `UpgradeHTTP`/`ServeHTTP` 挂到自定义路由；自定义中间件可在调用入口前通过 `ws.NewServerContext`/`ws.FromServerContext` 传递 Transport 并设置 Operation/ReplyHeader。Kratos 注意事项：`Server.Handle(path, http.Handler)` 是 HTTP transport 正式路由入口（不要使用已移除的 `Server.Router`/`Upgrade(*gin.Context)`）；Kratos `Use` 只作用于生成式 handler/`Router` Context 链路，**不会**自动包裹 `Handle` 注册的 WS handler，握手前中间件应使用 `khttp.Filter`（或在 adapter 外显式包装 handler），且 Filter 必须保留/显式实现或转发 `http.Hijacker`（仅实现 `Unwrap()` 不足：gorilla/websocket v1.5.3 与 adapter `Handler` 都直接断言 `w.(http.Hijacker)`；直接不包装 `ResponseWriter` 最安全，包装后丢失 Hijacker 会导致升级失败；adapter 仅对明确 WebSocket 升级意图（GET、`Connection: Upgrade`、`Upgrade: websocket` 且具备 `Sec-WebSocket-Key`/`Sec-WebSocket-Version`）且 `ResponseWriter` 不支持 Hijack 时返回清晰 500）；混合挂载可运行示例见 `example/kratos-http/`（`khttp.Timeout(0)` 会全局关闭同一 Kratos HTTP server 所有路由的 1s 超时，属折中；`StrictSlash=true` 下 `/ws/` 会 301，客户端应使用精确 `/ws`）。
 
 #### `(s *Server) UpgradeHTTP(w http.ResponseWriter, r *http.Request)` / `ServeHTTP(w, r)`
 
@@ -580,9 +646,13 @@ SYS_MESSAGE = 6   系统消息（走 OnSystemMessage）
 
 同步绑定 `config.Addr` 并启动监听与心跳；绑定失败返回错误。
 
+#### `(s *Server) StartHandlerOnly(ctx context.Context) error`
+
+与 `Start` 相同的状态机/配置校验/心跳/`Stop` 生命周期，但不绑定网络监听、不启动内部 `HttpServer.Serve`/TLS watcher；`Addr()` 保持为空；执行与 `Start` 相同的配置校验（含 `Addr` 非空、`HttpServer` 非空、TLS 证书文件校验，但不会绑定 `Addr`）。handler-only 启动后根包 `Endpoint()` 返回状态错误（无监听端点），混合挂载使用不实现 `Endpoint()` 的 `MountedServer`。`Start`/`StartHandlerOnly` 为非阻塞返回，运行期监听/Serve 错误通过 `OnError`/日志上报，不会自动让 `kratos.App` 退出（与 Kratos 内置 server Start 阻塞到错误/停止不同）；如需 App 退出需业务侧监控/自定义 wrapper。用于 Kratos HTTP 等宿主负责监听的挂载模式（`adapters/kratos.MountedServer.Start` 调用此入口）。
+
 #### `(s *Server) Heartbeat() error` / `CheckHeartbeat() error`
 
-`Heartbeat` 阻塞运行心跳检测循环，直到上下文取消或 `Stop`；`CheckHeartbeat` 执行一次心跳检查，通过幂等异步关闭（`triggerAsyncClose`）关闭已失效/超时/未认证超时的客户端，不阻塞心跳循环等待慢 `OnClosed`，并仅在发现已关闭/无效/超时条目时清理注册表（清理本身仍为全表扫描）。`CheckHeartbeat` 通过内部 `heartbeatScanMu` 全程单飞，每次扫描只捕获一次 `now`；清理注册表与投递异步关闭前校验注册表指针 owner 身份，仅当 owner 校验通过且本次 `triggerAsyncClose()` CAS 成功时才同时计入 `HeartbeatTimeouts` 与 `HeartbeatCloseDispatch`，`cleanupClosedClients` 与关闭路径按指针身份 `CompareAndDelete` 防止误删同 ID 新连接。心跳时间在内部使用原子 `lastSeenNano` 更新与读取（内部字段，不新增公开 API；兼容手工构造客户端回退 `HeartbeatTime`）、扫描复用快照缓冲以减少稳态分配；支持 `heartbeat_scan_mode`=`legacy`（默认 O(n) 单飞全表扫描）/`shadow`（影子比对）/`index`（opt-in 分桶时间轮索引），失效回退与重建状态可由 `Server.Stats()` 观测；扫描次数、超时数、最近扫描耗时与关闭投递数可通过 `Server.Stats()` 的 `HeartbeatScans`/`HeartbeatTimeouts`/`HeartbeatScanNanos`/`HeartbeatCloseDispatch` 观测。`enable_heartbeat` 开启时 `Start` 会自动启动心跳循环，通常无需手动调用。
+`Heartbeat` 阻塞运行心跳检测循环，直到上下文取消或 `Stop`；`CheckHeartbeat` 执行一次心跳检查，通过幂等异步关闭（`triggerAsyncClose`）关闭已失效/超时/未认证超时的客户端，不阻塞心跳循环等待慢 `OnClosed`，并仅在发现已关闭/无效/超时条目时清理注册表（清理本身仍为全表扫描）。`CheckHeartbeat` 通过内部 `heartbeatScanMu` 全程单飞，每次扫描只捕获一次 `now`；清理注册表与投递异步关闭前校验注册表指针 owner 身份，仅当 owner 校验通过且本次 `triggerAsyncClose()` CAS 成功时才同时计入 `HeartbeatTimeouts` 与 `HeartbeatCloseDispatch`，`cleanupClosedClients` 与关闭路径按指针身份 `CompareAndDelete` 防止误删同 ID 新连接。心跳时间在内部使用原子 `lastSeenNano` 更新与读取（内部字段，不新增公开 API；兼容手工构造客户端回退 `HeartbeatTime`）、扫描复用快照缓冲以减少稳态分配；支持 `heartbeat_scan_mode`=`index`（默认分桶时间轮索引）/`legacy`（O(n) 单飞全表扫描回退）/`shadow`（影子比对），失效回退与重建状态可由 `Server.Stats()` 观测；扫描次数、超时数、最近扫描耗时与关闭投递数可通过 `Server.Stats()` 的 `HeartbeatScans`/`HeartbeatTimeouts`/`HeartbeatScanNanos`/`HeartbeatCloseDispatch` 观测。`enable_heartbeat` 开启时 `Start` 会自动启动心跳循环，通常无需手动调用。
 
 #### `(s *Server) Stop(ctx context.Context) error`
 
@@ -602,7 +672,7 @@ SYS_MESSAGE = 6   系统消息（走 OnSystemMessage）
 
 #### `prometheus` 包（opt-in 文本导出）
 
-新增独立可选包 `github.com/jiaqinglv/wsx/prometheus`（无第三方依赖、不自动注册路由/全局指标）：另有 `prometheus/metricsadmin` 可选包提供配置化独立内部 `/metrics` HTTP 服务（TLS/mTLS + Basic Auth、默认合并 WriterPool 指标，见 `docs/kratos_integration.md` §5）；`StatsSource` 接口（`*ws.Server` 满足）；`Handler(source)` 挂载后 GET 返回 Prometheus 文本格式（`text/plain; version=0.0.4; charset=utf-8`）、HEAD 同头无 body、其他方法 405 + Allow，nil source 视作零值统计；`WriteMetrics(w, ws.ServerStats)`/`MetricsText(ws.ServerStats)` 导出 `ServerStats` 数值/布尔字段（`ws_server_` 前缀、counter/gauge，无高基数标签；字符串/枚举字段暂不导出）；客户端侧新增 `ClientStatsSource`（`*ws.Client` 满足）、`ClientHandler(source)`、`WriteClientMetrics(w, ws.ClientStats)`/`ClientMetricsText(ws.ClientStats)`（`ws_client_` 前缀，无 ID 标签，枚举 `Status` 暂不导出）。
+新增独立可选包 `github.com/jiaqinglv/wsx/prometheus`（无第三方依赖、不自动注册路由/全局指标）：另有 `prometheus/metricsadmin` 可选包提供配置化独立内部 `/metrics` HTTP 服务（TLS/mTLS + Basic Auth，默认合并 `MetricsText`+`WriterPoolMetricsText`+`BroadcastMetricsText`，`writer_pool_metrics`/`broadcast_metrics` 默认开启、显式 false 关闭；新增可选 `callback_metrics` 开关 `CallbackMetrics *bool`，nil 默认 false、显式 true 才合并 `CallbackMetricsText`；见 `docs/kratos_integration.md` §5）；`StatsSource` 接口（`*ws.Server` 满足）；`Handler(source)` 挂载后 GET 返回 Prometheus 文本格式（`text/plain; version=0.0.4; charset=utf-8`）、HEAD 同头无 body、其他方法 405 + Allow，nil source 视作零值统计；`WriteMetrics(w, ws.ServerStats)`/`MetricsText(ws.ServerStats)` 导出 `ServerStats` 数值/布尔字段（`ws_server_` 前缀、counter/gauge，无高基数标签；字符串/枚举字段暂不导出）；客户端侧新增 `ClientStatsSource`（`*ws.Client` 满足）、`ClientHandler(source)`、`WriteClientMetrics(w, ws.ClientStats)`/`ClientMetricsText(ws.ClientStats)`（`ws_client_` 前缀，无 ID 标签，枚举 `Status` 暂不导出）。
 
 #### `(s *Server) ReloadTLSCert() error`
 
@@ -626,11 +696,11 @@ SYS_MESSAGE = 6   系统消息（走 OnSystemMessage）
 
 #### `(s *Server) Addr() string`
 
-返回实际监听地址（`Start` 后有效）。
+返回实际监听地址（`Start` 后有效；`StartHandlerOnly` 不绑定监听，`Addr()` 保持为空）。
 
 #### `(s *Server) Kind() ws.Kind` / `Endpoint() (*url.URL, error)`
 
-返回 transport 适配信息：`Kind` 为自有类型 `ws.Kind` 的 `ws.KindWebsocket`（值 `websocket`，不再依赖 Kratos）；`Endpoint` 在配置 `tls_cert_file`/`tls_key_file` 时返回 `wss://<监听地址>`，否则返回 `ws://<监听地址>`（不含请求 path；请求感知端点用 `EndpointForRequest`）。
+返回 transport 适配信息：`Kind` 为自有类型 `ws.Kind` 的 `ws.KindWebsocket`（值 `websocket`，不再依赖 Kratos）；`Endpoint` 在配置 `tls_cert_file`/`tls_key_file` 或自定义 TLS 时返回 `wss://<监听地址>`，否则返回 `ws://<监听地址>`（不含请求 path；请求感知端点用 `EndpointForRequest`）；handler-only 模式无监听端点，`Endpoint()` 返回状态错误。
 
 #### `Transport`（自有 ws transport，仅服务端握手阶段可用）
 
@@ -682,7 +752,7 @@ SYS_MESSAGE = 6   系统消息（走 OnSystemMessage）
 
 #### `(s *Server) GetSpaces() *Map[string, *Space]` / `SetSpaces(*Map[string, *Space])` / `GetTask() *pool.Pool` / `SetTaskChecked(*pool.Pool) error`
 
-`Server.Spaces` 与 `Server.Task` 字段已私有化。`GetSpaces()` 返回注册表的独立只读快照 Map（修改返回 Map 不影响注册表）；空间/成员关系必须通过 `JoinSpace`/`DeleteSpace`/`ExitSpace` 等事务 API 维护；`SetSpaces` 为 Deprecated 安全 no-op 兼容 shim，不再允许替换注册表绕过不变量。`GetTask()` 读取任务池指针（nil 安全）；v2/B21b 起移除公开 `SetTask` 运行期静默换池入口，仅保留带状态校验的 `SetTaskChecked(task)`：只在 `Created`（Start 前）允许设置/清空（`task == nil` 可清空并禁用惰性创建），Running/Stopping/Stopped 返回 `*ws.Error`（`ErrorCategoryServer`/`ErrorCodeState`，分别包装 `ErrServerAlreadyStarted`/`ErrServerClosed`）且不替换当前池，并与 Start/Stop 通过 `startMu` 串行。Start 前多次 `SetTaskChecked` 会安装多代租约（旧代际标记 retired 但仍登记），`SubmitTask`/`RunTask` 绑定当前代际，`Server.Stop` 在状态迁移前冻结全部已登记租约（含 retired）并等待/按池去重恰好释放各池，超时重试只等待既有释放完成；自调用检测覆盖全部已登记租约。`SubmitTask(ctx, func(context.Context)) error` / `RunTask(ctx, func(context.Context) error) error` 使用当前任务池快照并经 `SubmitGuarded`/`RunGuarded` 执行（任务 ctx 携带 TaskGuard，任务内 `Server.Stop(taskCtx)` 返回 `internal/pkg/pool.ErrReleaseFromTask` 且不改变状态/指标；nil Server/task/池/停止后各有明确错误，panic 包装 `pool.ErrTaskPanicked`）。兼容任务池按需惰性创建：`NewServer`/`finishInit` 不无条件创建池；`GetTask` 首次在 Created/Running 状态调用时创建并返回同一指针（`newPoolFn` 失败时记录日志返回 nil，不 panic），`SubmitTask`/`RunTask` 按需确保创建；Stop 只在入口读取现有池快照（不因停止而新建池）并仅释放实际创建/绑定的池；`GetTask` 在 Stopping/Stopped 不创建新池；显式 `SetTaskChecked`（含 nil）仍可覆盖/清空。`Server.Config`/`Server.ServerMutex` 已按 v2 私有化：配置读取使用 `GetConfig()`，外部不再直接持有/替换服务器锁；服务端原单锁已拆为 `serverMutex`（clients/registry/pending 域）+ `spacesMu` + `heartbeatIndexMu` + `addrMu` + `callbackCfgMu`（保留 `serverLock()`/`fallbackServerMutex` 兼容）。
+`Server.Spaces` 与 `Server.Task` 字段已私有化。`GetSpaces()` 返回注册表的独立只读快照 Map（修改返回 Map 不影响注册表）；空间/成员关系必须通过 `JoinSpace`/`DeleteSpace`/`ExitSpace` 等事务 API 维护；`SetSpaces` 为 Deprecated 安全 no-op 兼容 shim，不再允许替换注册表绕过不变量。`GetTask()` 读取任务池指针（nil 安全）；v2/B21b 起移除公开 `SetTask` 运行期静默换池入口，仅保留带状态校验的 `SetTaskChecked(task)`：只在 `Created`（Start 前）允许设置/清空（`task == nil` 可清空并禁用惰性创建），Running/Stopping/Stopped 返回 `*ws.Error`（`ErrorCategoryServer`/`ErrorCodeState`，分别包装 `ErrServerAlreadyStarted`/`ErrServerClosed`）且不替换当前池，并与 Start/Stop 通过 `startMu` 串行。Start 前多次 `SetTaskChecked` 会安装多代租约（旧代际标记 retired 但仍登记），`SubmitTask`/`RunTask` 绑定当前代际，`Server.Stop` 在状态迁移前冻结全部已登记租约（含 retired）并等待/按池去重恰好释放各池，超时重试只等待既有释放完成；自调用检测覆盖全部已登记租约。`SubmitTask(ctx, func(context.Context)) error` / `RunTask(ctx, func(context.Context) error) error` 使用当前任务池快照并经 `SubmitGuarded`/`RunGuarded` 执行（任务 ctx 携带 TaskGuard，任务内 `Server.Stop(taskCtx)` 返回 `internal/pkg/pool.ErrReleaseFromTask` 且不改变状态/指标；nil Server/task/池/停止后各有明确错误，panic 包装 `pool.ErrTaskPanicked`）。兼容任务池按需惰性创建：`NewServer`/`finishInit` 不无条件创建池；`GetTask` 首次在 Created/Running 状态调用时创建并返回同一指针（`newPoolFn` 失败时记录日志返回 nil，不 panic），`SubmitTask`/`RunTask` 按需确保创建；Stop 只在入口读取现有池快照（不因停止而新建池）并仅释放实际创建/绑定的池；`GetTask` 在 Stopping/Stopped 不创建新池；显式 `SetTaskChecked`（含 nil）仍可覆盖/清空。`Server.Config`/`Server.ServerMutex` 已按 v2 私有化：配置读取使用 `GetConfig()`，外部不再直接持有/替换服务器锁；服务端原单锁已拆为 `serverMutex`（clients/registry/pending 域）+ `spacesMu` + `heartbeatIndexMu` + `addrMu`（保留 `serverLock()`/`fallbackServerMutex` 兼容）。
 
 ### 客户端 API
 
@@ -713,7 +783,7 @@ SYS_MESSAGE = 6   系统消息（走 OnSystemMessage）
 - **释放契约**：调用成功即表示 `data` 所有权已移交；在 `onRelease` 被调用前，调用方不得修改、复用或释放 `data` 底层内存（`onRelease` 可为 nil）。`onRelease` 恰好调用一次（写完成、写失败、队列满/字节预算超限丢弃、关闭中止、空间删除、目标/权限校验失败等均触发），且总在客户端/Space/队列锁外执行，回调 panic 被隔离。队列/异步广播路径下若 Close/强关发生在 writer 仍持有 payload 期间，释放延迟到 writer 真正退出后；同步直写路径在调用返回前完成写与释放。空/nil slice 兼容并按同一契约释放一次。
 - **语义风格**：`Space.SendAllBytesOwned/SendAllTextOwned` 与 `Server.SendAllSpaceBytesOwned/SendAllSpaceTextOwned`、`Client.SendAllSpaceBytesOwned/SendAllSpaceTextOwned` 在广播时所有收件人共享同一只读 payload，通过引用计数聚合各收件人 writer 的退出/失败/丢弃，最后一个 writer 退出且广播处理完成后 `onRelease` 恰好执行一次；任一收件人失败不会提前释放其他 writer 仍使用的 payload。
 - **异步空间广播**：`Server.SendAllSpaceBytesOwnedAsync/SendAllSpaceTextOwnedAsync` 将所有权移交 `BroadcastTask`；任务提交失败也在返回前释放一次；任务取消/停止不撤回已入队消息，已入队 writer 退出后才释放。
-- **connect 客户端**：`ClientConnect.SendBytesOwned/SendTextOwned` 及 `*Context` 变体同时覆盖默认同步写与 opt-in `SendQueue` 异步队列（入队/等待者/单写 worker/写失败/关闭丢弃/等待取消/未启动/未认证错误路径）；`ReconnectClient` 提供同名包装，重连当前不可用时立即释放并返回重连错误。
+- **connect 客户端**：`ClientConnect.SendBytesOwned/SendTextOwned` 及 `*Context` 变体同时覆盖默认同步写与 opt-in `SendQueue` 异步队列（入队/等待者/单写 worker/写失败/关闭丢弃/等待取消/未启动/未认证错误路径）；`ReconnectClient` 提供同名包装，重连当前不可用时立即释放并返回重连错误。 在 opt-in `single_writer` 模式下 `onRelease` 运行在唯一 writer worker 上：回调内同步 `Send/SendBytes/SendBytesOwned/Ping/Pong` 会立即返回包装 `ws.ErrWouldBlock` 的错误（避免等待自身），异步 `SendQueue` 入队路径不变；需要在回调内继续发送时应改用异步入队或从其他 goroutine 发送。
 - **可选有界帧池**：`FramePool`/`FramePoolConfig`/`FramePoolStats`/`NewFramePool`（内部实现 `internal/framepool`）可在 `onRelease` 中归还/复用缓冲（例如 `pool.Put(buf)`）；等待 writer 退出前不会提前复用或清零，池容量/总字节/单缓冲上限有界。默认发送路径不使用池。
 - **测试门禁**：`owned_send_test.go`、`owned_send_space_test.go`、`owned_send_stress_test.go`、`connect/owned_send_test.go`、`connect/owned_send_stress_test.go` 覆盖成功/失败/丢弃/强关/writer-done/共享引用计数/FramePool 复用/并发压力；`ws_faultinject` 覆盖回调恰好一次与故障点触发。
 
@@ -781,7 +851,7 @@ ok := m.CompareAndDelete(1, "one") // 值比较删除：类型相同、可比较
 - 常用方法：`Insert`（仅不存在时插入并返回是否插入）、`Set`、`Get`、`GetOrInsert`（不存在插入返回 `(value,false)`，存在返回 `(existing,true)`）、`Del`、`CompareAndDelete(key, expected)`（仅 key 存在且存储值与 expected 动态类型相同、可比较且值相等时删除并返回 true；不存在/类型不同/不可比较如 slice/map/func 返回 false，不 panic、不调用回调；nil Map 安全返回 false）、`Len`、`String`（快照格式化）。
 - `Range(fn)` 每次调用生成锁外独立快照；默认内部通过所属 Map 的有界 `sync.Pool` 缓冲复用减少临时分配（单缓冲容量上限 16384，超限清理丢弃；回调 panic 时锁已释放、panic 原样传播、缓冲由 GC 回收），公开 API/行为/并发/重入语义与默认值不变；回调内可再次访问/修改 Map，适合低频或无需调用方管理缓冲的场景。
 - `SnapshotInto(buf)` / `RangeInto(buf, fn)` 使用调用方复用切片做一次性快照，签名使用导出的 `[]MapEntry[K,V]`（`MapEntry{Key,Value}`），先在锁内复制、再在锁外回调（同样可重入访问/修改 Map；`fn == nil` 时 `RangeInto` 只返回快照），返回切片保留可复用容量；包内保留 `type mapEntry = MapEntry` 兼容别名。复用前会清理 `buf[:len(buf)]` 可见旧元素以避免缩容/复用残留引用，因此调用方**应原样传回上次返回的切片**（不要截断或改变 len），不要只传 `buf[:0]` 期望清理旧引用；实现不隐式清理整个 `cap`。nil/零值 `Map` 同样清理传入切片可见旧元素后返回空切片。
-- `Map` 默认单分片（`NewMap`/零值保持单锁路径）；需要更高并发时可 opt-in 使用 `NewShardedMap[K,V](shards int) *Map[K,V]`（`shards<=1` 等价单分片，其余向上取最近 2 的幂、最大 64），并通过 `ShardCount()` 查询实际分片数。分片 Map 单键操作只锁目标分片，`SnapshotInto`/`RangeInto`/`Range`/`String` 在全部读锁内复制/合并后于锁外回调或格式化，保持与单分片一致的快照与重入语义；`Len` 为计数维护的并发观测值，不保证与随后快照同一时点。`Server.clients` 等内部注册表默认仍为单分片；空间成员权威已迁移至 `internal/spacemanager.Manager`。
+- `Map` 自 2027-01-01 工作树（未提交）起 `NewMap` 默认 16 分片（零值 `Map` 仍为单分片兼容路径）；显式单分片回退使用 `NewShardedMap(0)` / `NewShardedMap(1)`（`shards<=1` 等价单分片，其余向上取最近 2 的幂、最大 64），并通过 `ShardCount()` 查询实际分片数。分片 Map 单键操作只锁目标分片，`SnapshotInto`/`RangeInto`/`Range`/`String` 在全部读锁内复制/合并后于锁外回调或格式化，保持与单分片一致的快照与重入语义；`Len` 为计数维护的并发观测值，不保证与随后快照同一时点。`Server.clients` 默认 `server_clients_shards=16`（JSON 显式 0 或显式 1 可回退单分片；Go 零值 0 不可区分，Go 侧回退请用 1）；空间成员权威已迁移至 `internal/spacemanager.Manager`（其内部 32 分片）。
 
 ### 空间 API
 
@@ -798,7 +868,7 @@ ok := m.CompareAndDelete(1, "one") // 值比较删除：类型相同、可比较
 - `SetFatherSpaceChecked(parent *Space) error`：并发安全设置父空间并返回校验错误（拒绝 nil 空间/已删除空间/自引用/父空间已删除/跨 Server/未注册父空间/成环）。
 - `GetName() string` / `SetName(name string) error` / `Rename(newName string) error`：`Space.Name` 字段已私有化；`SetName` 与 `Rename` 具有相同的事务语义（同名重命名在任意成员状态下都是幂等 no-op；nil 空间/空名/已删除空间 `ErrSpaceDeleted`/改名时存在成员/已注册空间重名均返回错误；已注册空间同步更新注册表索引 key，未注册空间仅更新内部名称），并发安全。
 - v2 空间单一数据源：`internal/spacemanager.Manager` 是成员、token、成员版本、删除墓碑、父子关系与客户端→空间成员关系的唯一权威；已移除包级 `spaceRelationMu` 与旧字段双写，命名空间/实例级适配器使用 `relMu`（锁序 `relMu -> serverMutex -> client.rwMutex -> spaceMutex -> adapter.mu -> Manager.mu`，Manager 锁为叶锁，回调/快照/预算释放在锁外）。`DeleteSpace` 在事务内标记删除/摘除/清理子空间父引用，成员与反向投影由 Manager 原子清理。
-- 字段私有化与访问器：`Space.Name`、`Space.clients/memberTokens/memberSeq/memberVersion`、`Client.spaces`、`Server.spaces`、`Server.Task` 字段已私有化/移除，分别通过 `GetName/SetName`、`GetClients`（只读快照 Map）、`GetSpaceAuth/SetSpaceAuth`、`GetFatherSpace/SetFatherSpace/SetFatherSpaceChecked`、`GetSpaces`（Client/Server 只读快照 Map）、`GetTask/SetTaskChecked` 访问（`SetTask` 已按 v2 移除）；`SetClients`/`SetSpaces` 为 Deprecated 安全 no-op shim，不能绕过 Manager/注册表不变量。成员/空间关系必须通过 `Join/Exit/DeleteClient/JoinSpace/DeleteSpace` 等事务 API 维护。`Space.SpaceMutex`、`Server.ServerMutex`/`Config`、`Client.Name`/`Status`/`IsAuth`/`Conn`/`HeartbeatTime` 与 `Client.RWMutex`/`SendMutex`/`HeartbeatTimeRWMutex` 已按 v2 私有化；`Server.serverMutex` 已拆为 `serverMutex`/`spacesMu`/`heartbeatIndexMu`/`addrMu`/`callbackCfgMu`（保留 `serverLock()`/`fallbackServerMutex` 兼容）；连接/认证/心跳/名称由 `internal/clientstate.ConnState` owner 承载，身份由 `internal/clientstate.Identity` owner 承载，异步广播 hub 状态由 `internal/broadcaststate.Hub` 承载，异常/预算/Stop 计数由 `internal/serverstate.Metrics` 承载。
+- 字段私有化与访问器：`Space.Name`、`Space.clients/memberTokens/memberSeq/memberVersion`、`Client.spaces`、`Server.spaces`、`Server.Task` 字段已私有化/移除，分别通过 `GetName/SetName`、`GetClients`（只读快照 Map）、`GetSpaceAuth/SetSpaceAuth`、`GetFatherSpace/SetFatherSpace/SetFatherSpaceChecked`、`GetSpaces`（Client/Server 只读快照 Map）、`GetTask/SetTaskChecked` 访问（`SetTask` 已按 v2 移除）；`SetClients`/`SetSpaces` 为 Deprecated 安全 no-op shim，不能绕过 Manager/注册表不变量。成员/空间关系必须通过 `Join/Exit/DeleteClient/JoinSpace/DeleteSpace` 等事务 API 维护。2027-01-01 工作树已移除公开 `Server.OnBinaryMessage` 字段与 `callbackCfgMu`，二进制处理器仅通过 `SetOnBinaryMessage`/`BinaryRouter.BindServer` 发布原子快照（公开 `BinaryRouter.Use/Handle/Merge/Emit/Get/Range/Snapshot` 保持，`TextRouter`/`MessageRouter` 公开注册/合并 API 见上文消息路由说明）。`Space.SpaceMutex`、`Server.ServerMutex`/`Config`、`Client.Name`/`Status`/`IsAuth`/`Conn`/`HeartbeatTime` 与 `Client.RWMutex`/`SendMutex`/`HeartbeatTimeRWMutex` 已按 v2 私有化；`Server.serverMutex` 已拆为 `serverMutex`/`spacesMu`/`heartbeatIndexMu`/`addrMu`（保留 `serverLock()`/`fallbackServerMutex` 兼容）；连接/认证/心跳/名称由 `internal/clientstate.ConnState` owner 承载，身份由 `internal/clientstate.Identity` owner 承载，异步广播 hub 状态由 `internal/broadcaststate.Hub` 承载，异常/预算/Stop 计数由 `internal/serverstate.Metrics` 承载。
 - `Space.GetClients()`、`Client.GetSpaces()`、`Server.GetSpaces()` 返回的成员/空间表类型仍为项目自有的并发安全泛型集合 `*ws.Map`，但 v2 起返回独立只读快照副本（修改不影响内部状态）；只读一致快照优先使用 `Snapshot`/`SnapshotMembers`/`SnapshotClients`/`Server.SnapshotSpaces`/`Client.SnapshotSpaces`。`Map` 仍提供 `Insert`/`Set`/`Get`/`GetOrInsert`/`Del`/`CompareAndDelete`/`Len`/`Range`/`RangeInto`/`SnapshotInto`/`String`。
 
 #### `(s *Space) GetClients() *Map[int64, *Client]` / `SetClients(*Map[int64, *Client])`
@@ -869,7 +939,7 @@ ok := m.CompareAndDelete(1, "one") // 值比较删除：类型相同、可比较
 - `NewWebSocketClientWithContext(ctx context.Context, conf *ClientConfig, task *pool.Pool) (*ClientConnect, error)`
 - 两个构造器只完成配置校验、WebSocket 拨号（`Dialer`/`DialContext`）、默认回调初始化与初始状态设置；**不再自动启动监听**，也不在构造期启动 `watchContext`、不发送认证。调用方应在返回后设置回调字段与 `On/Off` 事件，再调用 `Start()`/`Listen()` 启动。
 - 配置错误统一使用根包错误模型（`Category=ErrorCategoryConfig`、`errors.Is(err, ErrConfigInvalid)`）：`nil` 配置 `ConfigErrorCodeNil`、`MaxMessageSize` `1..3` 使用 `ConfigErrorCodeMaxMessageSize`、`EventNameWhitelist` 空白项使用 `ConfigErrorCodeEventNameWhitelist`、`SendQueue` 任意负值使用 `ConfigErrorCodeSendQueueSize`/`ConfigErrorCodeMaxQueuedBytes`/`ConfigErrorCodeWriteTimeout`（`WriteTimeout` 与 `CloseDrainTimeout` 负值复用 `ConfigErrorCodeWriteTimeout`）；URL/重连数值等参数错误使用 `ErrorCategoryConfig` + `ErrorCodeInvalidArgument`。
-- `ClientConfig` 字段：`ID`、`Name`、`ConnectUrl`、`HeartbeatTime`、`WriteTimeout`（`<=0` 时默认 10s）、`ConnectTimeout`（拨号/握手总超时，`<=0` 默认 10s，并取配置的 `Dialer.HandshakeTimeout`（若更小）为上限；ctx 取消会立即中止等待并回收迟到的连接/响应）、`MaxMessageSize`（单帧完整字节上限，含帧类型头；默认 v2 为 8 字节头、显式 v1 为 4 字节头；`<=0` 默认 4MB，正数上限 4MB，且 `auto`/`v2` 须 `>= 8`、显式 `v1` 须 `>= 4`，否则配置错误）、`Dialer`、`Logger`（nil 使用 `slog.Default()`）、`NoAuth`（为 true 时表示无需本地发送 AUTH 帧，构造后即视为认证就绪，心跳可直接启动）、`EventNameWhitelist`（可选入站事件名白名单，为空不限制，项会去除首尾空白并拒绝空白项，匹配时按去除首尾空白后的名称比较，配置会深拷贝）、`HandshakeHeader`（可选握手请求头，`json:"-"`，每次拨号深拷贝，调用方后续修改不影响已配置连接）、`TLSClientConfig`（可选 wss TLS 配置，`json:"-"`，每次拨号独立克隆并优先于 `Dialer.TLSClientConfig`，不修改调用方 `Dialer`/默认 `websocket.DefaultDialer`，支持 RootCAs/ServerName/客户端证书等）、`RequireTLS`（`json:"require_tls,omitempty"`，默认 false；为 true 时连接 URL 必须为 `wss`，否则返回包装 `ws.ErrConfigInvalid` 的配置错误，`NewWebSocketClient*`/`NewClientConnect`/`NewReconnectClient` 均校验）、`Traceparent`（`json:"traceparent,omitempty"`，可选合法 W3C traceparent v00 字符串；非空时每次拨号/重连发送/覆盖握手 `Traceparent` 头，非法值返回包装 `ws.ErrConfigInvalid` 的配置错误；为空时保持 `HandshakeHeader` 原样；`ClientConnect.TraceID()/SpanID()/TraceFlags()` 可读取实际发送上下文）、`ProtocolVersion`（`json:"protocol_version,omitempty"`，默认 `""` 经 `ApplyDefaults` 归一化为 `"auto"` 并优先 v2，新客户端默认发送 v2 帧/心跳并锁定 v2；显式 `"v1"` 回退 v1 黄金帧，`"v2"` 固定 v2，`auto` 锁定后拒绝混用）、`MapLegacyType7ToSYS`（`json:"map_legacy_type7_to_sys,omitempty"`，默认 false，仅 v1 解码生效）、`MalformedFramePolicy`（畸形帧策略：v2 默认严格 `""`/`"strict"` 首帧上报并关闭连接；显式 `"default"`/`"lenient"` 保持上报后继续读循环的兼容行为；非法值返回配置错误）、`SendQueue`（可选有界异步发送队列配置，零值默认关闭并保持同步写行为，详见下文）。`task` 参数与 `ClientConnect.Task`/`WebSocketClientServer.Task` 为已废弃兼容字段：当前监听/心跳协程独立运行、不使用任务池，传入时由调用方负责 `Release`。
+- `ClientConfig` 字段：`ID`、`Name`、`ConnectUrl`、`HeartbeatTime`、`WriteTimeout`（`<=0` 时默认 10s）、`ConnectTimeout`（拨号/握手总超时，`<=0` 默认 10s，并取配置的 `Dialer.HandshakeTimeout`（若更小）为上限；ctx 取消会立即中止等待并回收迟到的连接/响应）、`MaxMessageSize`（单帧完整字节上限，含帧类型头；默认 v2 为 8 字节头、显式 v1 为 4 字节头；`<=0` 默认 4MB，正数上限 4MB，且 `auto`/`v2` 须 `>= 8`、显式 `v1` 须 `>= 4`，否则配置错误）、`Dialer`、`Logger`（nil 使用 `slog.Default()`）、`NoAuth`（为 true 时表示无需本地发送 AUTH 帧，构造后即视为认证就绪，心跳可直接启动）、`EventNameWhitelist`（可选入站事件名白名单，为空不限制，项会去除首尾空白并拒绝空白项，匹配时按去除首尾空白后的名称比较，配置会深拷贝）、`HandshakeHeader`（可选握手请求头，`json:"-"`，每次拨号深拷贝，调用方后续修改不影响已配置连接）、`TLSClientConfig`（可选 wss TLS 配置，`json:"-"`，每次拨号独立克隆并优先于 `Dialer.TLSClientConfig`，不修改调用方 `Dialer`/默认 `websocket.DefaultDialer`，支持 RootCAs/ServerName/客户端证书等）、`RequireTLS`（`json:"require_tls,omitempty"`，默认 false；为 true 时连接 URL 必须为 `wss`，否则返回包装 `ws.ErrConfigInvalid` 的配置错误，`NewWebSocketClient*`/`NewClientConnect`/`NewReconnectClient` 均校验）、`Traceparent`（`json:"traceparent,omitempty"`，可选合法 W3C traceparent v00 字符串；非空时每次拨号/重连发送/覆盖握手 `Traceparent` 头，非法值返回包装 `ws.ErrConfigInvalid` 的配置错误；为空时保持 `HandshakeHeader` 原样；`ClientConnect.TraceID()/SpanID()/TraceFlags()` 可读取实际发送上下文）、`ProtocolVersion`（`json:"protocol_version,omitempty"`，默认 `""` 经 `ApplyDefaults` 归一化为 `"auto"` 并优先 v2，新客户端默认发送 v2 帧/心跳并锁定 v2；显式 `"v1"` 回退 v1 黄金帧，`"v2"` 固定 v2，`auto` 锁定后拒绝混用）、`MapLegacyType7ToSYS`（`json:"map_legacy_type7_to_sys,omitempty"`，默认 false，仅 v1 解码生效）、`MalformedFramePolicy`（畸形帧策略：v2 默认严格 `""`/`"strict"` 首帧上报并关闭连接；显式 `"default"`/`"lenient"` 保持上报后继续读循环的兼容行为；非法值返回配置错误）、`SendQueue`（可选有界异步发送队列配置，零值默认关闭并保持同步写行为，详见下文）、`WriteEngineMode`（`json:"write_engine_mode,omitempty"`，`""`/`legacy` 默认保持旧路径；`single_writer` opt-in 统一单写引擎）、`TimerScheduler`（`json:"-"`，opt-in 集中最小堆定时调度器，nil 保持每连接定时器）、`WritePool`（`json:"-"`，opt-in 共享写池，nil 保持每连接写语义）。`task` 参数与 `ClientConnect.Task`/`WebSocketClientServer.Task` 为已废弃兼容字段：当前监听/心跳协程独立运行、不使用任务池，传入时由调用方负责 `Release`。
 - `NoAuth` 优先级：`ClientConfig.NoAuth=true` 时 `ReconnectClient` 与 `WebSocketClientServer.NewClientConnect` 会跳过 `AuthData`/`AuthProvider`，不生成也不发送 AUTH 帧；显式调用 `SendAuthData(nil/空)` 也按无认证就绪处理（但先校验连接未关闭，已关闭返回 `ErrClientClosed` 且不会置 `IsAuth`）。
 - 认证与心跳：心跳协程在认证就绪、连接关闭或上下文取消前等待，不提前发送心跳。心跳帧为 `HEARTBEAT` 类型 + 固定单字节 payload `{20}`（不是空 payload；内部预计算为只读共享帧并使用单次锁读取状态，协议内容不变）；心跳上报错误使用 `HEARTBEAT_ERROR`（发送失败包装 `send heartbeat failed` 并关闭连接）。启用 `SendQueue` 后心跳通过单个 pending 标志请求单写 worker 在业务帧间插入，不占业务队列容量/字节预算，队列满时不会被拒绝，并等待真实写结果（关闭门闩时未开始的待发心跳被拒绝唤醒等待者）。当前实现尚未启用服务端 AUTH 确认：`SendAuthData` 写入非空 AUTH 帧成功后仅在本地置 `IsAuth=true`，不代表服务端已接受认证；服务端拒绝通常表现为随后关闭连接。服务端 ACK/DENY 复用 `AUTH=1` 的协议约定见上文“AUTH 认证请求与确认”及 `docs/design/design_refactor_plan.md` 第 14 节。`connect` 客户端入站分发不再以本地 `IsAuth` 拒绝服务端消息。
 - 真实控制帧：`connect` 为真实 WebSocket 连接安装 Ping/Pong 控制帧处理器，更新 `HeartbeatTime`、触发 `OnPing`/`OnPong`，`OnPing` 未在同 goroutine 主动 `Pong` 时自动回复 Pong；回调 panic 隔离并按 `RECOVER_ERROR` 上报，`OnPing`/`OnPong` 为 nil 仍正常回复 Pong。
@@ -884,7 +954,7 @@ ok := m.CompareAndDelete(1, "one") // 值比较删除：类型相同、可比较
 - `Ping(appData string) error` / `Pong(appData string) error`（控制帧，不取发送锁）/ `Heartbeat() error`；心跳发送失败会关闭连接并返回包装错误（由心跳协程按 `HEARTBEAT_ERROR` 上报）。异步发送模式下 `Ping`/`Pong` 仍通过 `WriteControl` 绕过队列与 `SendMutex`，但 gorilla 内部控制帧写与慢业务写仍共享控制帧写超时边界。
 - `CloseContext(ctx context.Context) error` / `Close() error`：首个调用方执行关闭并聚合底层连接关闭错误、用户 `OnClose` 返回错误/panic、内部关闭 hook 错误（`errors.Join`），并确保 `closeDone` 在 `OnClose` 与 hook 完成后关闭；并发 `CLOSEING`/`CLOSED` 调用会等待首个关闭流程完成，等待受 `ctx` 与默认 1 秒超时约束（`Close()` 使用 `context.Background()`），超时返回 `ws.ErrCloseTimeout`，在关闭清理回调内重入返回 `ws.ErrCloseInProgress`；完成后再调用返回同一聚合错误。首个关闭流程只执行一次。启用 `SendQueue` 时 owner 在关门闩后排空队列（受 `min(CloseDrainTimeout, ctx 未到期 deadline)` 与 ctx 取消约束），超时/取消/致命写错会强制关闭连接打断在途写；强制关闭后仅在有界宽限（`CloseDrainTimeout` 钳制到 50–250ms，ctx 有未到期更近 deadline 时进一步缩短）内等待 worker 退出，若仍未退出则由唯一收尾协程在 worker 真正退出后执行 `finishClose`/关闭 `closeDone`（`closeDone` 始终晚于 worker 退出），本次调用返回聚合错误，后续 `Close`/`CloseContext` 重试等待 `closeDone` 并按 `ctx`/默认 1s 收敛；异步模式下错误经每会话有界通知队列派发，慢 `OnError` 不阻塞发送 worker/`Close`/`closeDone`，错误通知回调/worker 内重入 `Close` 返回 `ws.ErrCloseInProgress`。默认同步模式关闭行为不变。
 - `DroppedErrorCount() uint64`：返回因 `OnError` 同 goroutine 重入被抑制的错误回调数量。
-- `On(eventName string, event ws.ClientEvent)` / `Off(eventName string)` / `Emit(eventName string, data *[]byte) error`：事件注册、移除与本地触发（未命中返回包装 `ws.ErrEventNotFound` 的错误）；导出字段 `OnBinaryMessage(messageType, client, message)`、`OnError`、`OnClose` 等为回调字段，应在 `Start`/`Listen` 前设置。
+- `On(eventName string, event ws.ClientEvent)` / `Off(eventName string)` / `Emit(eventName string, data *[]byte) error`：事件注册、移除与本地触发（未命中返回包装 `ws.ErrEventNotFound` 的错误）；二进制消息处理器推荐通过 `SetOnBinaryMessage` 设置/更新（并发安全）；connect `ClientConnect.OnBinaryMessage` 公开回调字段仍保留用于启动前兼容赋值（根包 `Server` 的公开 `OnBinaryMessage` 字段与 `callbackCfgMu` 已于 2027-01-01 工作树移除，仅 `SetOnBinaryMessage`/`BinaryRouter.BindServer` 为根包唯一路径）；`OnError`、`OnClose` 等回调字段应在 `Start`/`Listen` 前设置。
 
 #### connect 可选异步发送队列（SendQueueConfig，默认关闭）
 
@@ -912,6 +982,7 @@ type SendQueueConfig struct {
 - 背压 Wait 模式（opt-in）：`FullPolicy=wait` 时队列满在锁外按 waiter FIFO 等待（无小帧插队），等待者占用受 `MaxWaiters`/`MaxWaiterBytes` 约束，超限立即拒绝（`ErrSendQueueFull`/`ErrQueuedBytesExceeded`）；`WaitTimeout` 到期返回 `ws.ErrSendWaitTimeout`，ctx 取消返回 `ctx.Err()`；`SendContext(ctx, m)`/`SendBytesContext`/`SendTextContext`/`SendDataContext` 支持 ctx 取消等待，同步模式下 ctx 不中断网络写、Reject 仅入口检查 ctx 且队列满仍立即 `ErrSendQueueFull`；grant 在队列锁内一次性转移预算并入队，关闭/致命错误唤醒等待者返回既有错误链；AUTH/心跳不进入 waiter/业务队列优先级不变。`SendQueueStats()` 返回只读快照，字段包括 `Enabled`、`Size`、`MaxQueuedBytes`、`MaxWaiters`、`MaxWaiterBytes`、`Queued`、`InFlight`、`QueuedBytes`、`Waiters`、`WaiterBytes`、`FullPolicy`、`Enqueued`、`Written`、`Rejected`、`WaitTimeouts`、`Closed`、`ErrorNotifyQueueDepth`、`ErrorNotifyDropped`。
 - 异步错误通知与慢 `OnError`：启用 `SendQueue` 后异步错误上报经每会话唯一、懒启动的有界通知 worker 串行调用 `OnError`/`OnAsyncSendError`（队列容量 `ErrorNotifyQueueSize` 默认 16 槽环形、懒分配；排空后通知 worker 退出，后续错误按需重启，每会话至多一个）。队列满时淘汰最旧错误，淘汰日志限频（首次及每64次）并递增公开 `AsyncErrorDroppedCount()`（可查询）；`OnError` 与 `OnAsyncSendError` 按入队序号串行派发且不在发送 worker/队列锁内执行，panic 隔离；致命写错/关闭清空批次只生成一个聚合 `SendFailure`（`Cause`/`Enqueued`/`Written`/`Dropped`/`CloseResult`/`SessionClosed`，value receiver `Error`/`Unwrap`）并与 `OnError`/Close 结果去重；异步日志由容量 8 的有界日志队列处理，慢 logger 不阻塞发送 worker/`Close`。最新错误（含致命错误）仍保留并通过 `OnError` 可见；发送 worker 与 `Close`/`closeDone` 不等待慢回调。失败仍可通过 `OnError`、`Close`/`CloseContext` 返回值与 `closeReason` 观测；同步模式（`SendQueue.Enabled=false`）保持原有同步上报行为。
 - 限制：`Reject` 仍为默认策略（`FullPolicy` 空/`reject`）；Wait 仅在显式 `FullPolicy=wait` 开启且等待者受 `MaxWaiters`/`MaxWaiterBytes` 有界约束；已接受帧发生致命写失败时会清空剩余队列，但错误通过 `WRITE_MESSAGE_ERROR`/`OnError`/`OnAsyncSendError`、AUTH/心跳等待者和 `Close` 返回值可见，不会静默丢弃；外部代码直接持有公开 `SendMutex` 或直接写 `Conn` 与异步模式不兼容；所有用户回调仍必须非阻塞/快速返回，回调内阻塞由使用方负责。
+- 统一单写引擎与 PF-11 剩余 opt-in（2027-01-01）：默认值全部保持旧行为。2027-01-01 后续新增 opt-in：`ClientConfig.AuthGateMode`（`""`/`legacy_compat` 默认；`unified_gate` 在 legacy 同步路径也强制 AUTH 前置门闸）、`WriteBatchMode`（`""`/`single_frame` 默认，`framed_batch` 未启用并返回配置错误）、`ReconnectConfig.SupervisorMode`（`""`/`legacy` 默认；`supervisor` 启用会话代际屏蔽迟到回调并接入集中定时器重连）、`WebSocketClientServer.CloseOwnerIndexMode`（`""`/`legacy_gid` 默认；`owner_token` 启用 token/epoch 索引与陈旧清理）；修复 `ClientsRegistryMode=rcu` 下 `AddClient` 与公开 `Clients` 投影冲突。协议协商状态机已下沉 `internal/protocol/negotiation.go` 并由 `internal/config.ValidateProtocolConfig` 统一校验，connect 协议错误标记/畸形帧阈值/错误码与根包一致，外部配置/行为不变。`ClientConfig.WriteEngineMode`（`""`/`legacy` 默认；`single_writer` opt-in）启用每连接唯一 writer owner，同步 `Send*` 等待真实写结果、AUTH 先于业务数据、Ping/Pong/心跳/owned 写经同一队列与写顺序，写失败关闭连接；ctx 取消在未出队前返回确定未发送错误，已出队等待返回包装 `ErrSendMayHaveBeenWritten` 的错误。`ClientConfig.TimerScheduler`（`NewTimerScheduler()`）可共享集中最小堆定时调度器（心跳/重连退避，支持注入 clock 测试）；`ClientConfig.WritePool`（`NewSharedWritePool(workers, queueSize)`）为 opt-in 共享写池（WebSocketClientServer 同名字段会被未显式配置的新客户端继承）。`ReconnectConfig.Outbox`（默认关闭）显式启用断线期有界内存 FIFO（`Size` 默认 64、`MaxBytes` 默认 1MiB、仅 `reject` 满策略，至少一次语义，Owned 发送不进入 outbox，可用 `ReconnectClient.OutboxLen()` 查询）。`WebSocketClientServer.ClientsRegistryMode`（`""`/`legacy` 默认；`rcu` opt-in）启用内部 16 分片 copy-on-write 不可变快照权威集合，提供 `AddClient`/`RemoveClient`/`SnapshotClients`/`ForEachClient`；公开 `Clients` 保持兼容投影，rcu 模式下外部不应直接修改。所有新能力均 opt-in 且零值默认关闭。
 
 #### WebSocketClientServer
 
@@ -922,7 +993,7 @@ type SendQueueConfig struct {
 - `NewClientConnect`：新建底层连接、先绑定内部关闭 hook（关闭完成后移除客户端，不覆盖用户 `OnClose`）、发送认证（`NoAuth=true` 跳过发送；`authData` 为 nil/空按无认证模式就绪，不发送空 AUTH 帧）、在锁内校验 Server 状态/ctx/客户端连接状态后登记到 `Clients`；**不再自动启动监听**，调用方可在返回后设置回调/事件再调用 `Start()`/`Listen()`。Server 正在停止/已停止/处于未完成停止流程时拒绝创建；登记前 ctx 取消或连接已关闭返回错误且不登记。
 - `Start(ctx)`：设置启动上下文并允许重启已完成 `Stop` 的服务（重置致命/累计错误与 pending 记录）；`stopping` 或存在未完成停止流程（`shutdown`）时返回 `ErrServerClosed` 状态错误。
 - `Stop(ctx)`：在 `ctx` 与单客户端 `CloseTimeout` 约束内按 `CloseConcurrency`（默认 16）有界并发关闭并等待跟踪的客户端，跨重试累计并聚合返回单客户端关闭错误；`ctx` 超时或单客户端关闭超时返回等待错误（`ErrCloseTimeout`/ctx 错误）且保留未完成客户端供后续 `Stop` 继续关闭；若已无剩余客户端则以关闭成功为准（即使 ctx 已取消也标记 stopped）；`stopped && !shutdown` 后重复调用返回固化聚合错误；`stopping` 时并发调用等待当前停止流程并在其超时后继续重试。在外部 `ClientConnect.Close` 触发的用户 `OnClose`/`OnError` 回调内重入调用 `Stop` 返回 `ErrStopFromClientCloseCallback`，避免等待自身 `closeDone` 死锁。
-- `Clients` 顺序：内部维护 `*ClientConnect` 指针索引 `clientIdx`，正常移除/关闭/Stop 采用 O(1) 定位 + swap-remove，因此删除后 `Clients` 中剩余元素顺序不保证（不要依赖切片顺序）；若调用方直接修改公开字段 `Clients` 导致索引失效，移除路径会惰性重建索引以保持兼容。并发访问 `Clients` 仍需遵守 `RWMutex` 约定。
+- `Clients` 顺序：内部维护 `*ClientConnect` 指针索引 `clientIdx`，正常移除/关闭/Stop 采用 O(1) 定位 + swap-remove，因此删除后 `Clients` 中剩余元素顺序不保证（不要依赖切片顺序）；若调用方直接修改公开字段 `Clients` 导致索引失效，移除路径会惰性重建索引以保持兼容。并发访问 `Clients` 仍需遵守 `RWMutex` 约定。2027-01-01 工作树新增 opt-in `ClientsRegistryMode`（`""`/`legacy` 默认；`rcu` 启用内部 16 分片 copy-on-write 不可变快照权威集合，提供 `AddClient`/`RemoveClient`/`SnapshotClients`/`ForEachClient`，公开 `Clients` 仅兼容投影且 rcu 模式下外部不应直接修改；非法值配置错误）。
 
 `Server.CallbackContext(parent)` 可在 Server 用户回调内创建携带回调作用域令牌的派生 context：回调内启动的子 goroutine 将该 ctx 传给 `Server.Stop` 时返回 `ErrStopFromCallback`（不改变状态/指标/不启动 goroutine）；回调返回后令牌自动失效，外部/其他 Server 不命中。
 
@@ -1022,6 +1093,7 @@ if err := rc.SendData(ws.ClientMessageType(100), map[string]string{"hello": "wor
 | `OnReconnectFailed` | nil | 重试耗尽（达到 `MaxRetries`）或遇到不可重试失败（如 `AuthProvider` 返回错误/panic）时异步回调；`attempt` 为实际失败尝试次数；`err` 为脱敏后的原始错误（`AuthProvider` 错误保留其底层 cause 链）；短命连接反复建连成功后直接关闭导致无底层错误时可能为合成错误 `reconnect failed after N attempts`；主动 `Close` 或 `ctx` 取消不会触发（已入队但尚未执行的终态回调在停止/取消后也会被跳过） |
 | `TerminalNotifyQueueSize` | `0` → 默认 64；显式合法范围 `1..4096` | 终态通知（`OnClose`/`OnReconnectFailed`）独立有界槽位容量；普通通知固定容量 256。负值或超过 4096 在构造时返回 `ErrConfigInvalid` 配置错误 |
 | `CloseTimeout` | `<=0` → 5s | `Close`/`CloseContext` 等待重连循环与通知协程退出的上限，超时返回 `ws.ErrCloseTimeout` |
+| `Outbox` | 默认关闭（`Enabled=false`） | 断线期有界内存 FIFO opt-in：`Size` 默认 64、`MaxBytes` 默认 1MiB、`FullPolicy` 仅空/`reject`；至少一次语义、Owned 发送不进入，`OutboxLen()` 查询；关闭时保持断线不缓存/不补发 |
 | `Logger` | nil → `slog.Default()` | 可选日志器；也为底层 `ClientConfig.Logger` 提供默认值 |
 
 重连行为说明：
@@ -1029,7 +1101,7 @@ if err := rc.SendData(ws.ClientMessageType(100), map[string]string{"hello": "wor
 - 底层连接因读错误、心跳写失败（`HEARTBEAT_ERROR`）或服务端关闭而结束时，自动按 `MinBackoff`/`MaxBackoff`/`Multiplier`/`Jitter` 指数退避重连；每次新连接建立后重新发送认证帧或调用 `AuthProvider` 生成新认证数据。认证帧网络写入失败按可重试网络错误处理，消耗重试尝试但不会立即终止重连；成功建连后会清空旧的拨号错误（`lastErr`），避免耗尽时误报历史原因。
 - 启用 `Client.SendQueue` 时：每个重连会话使用新建的独立队列/worker，不跨重连复用、不重放旧会话未发送/失败消息；初始 AUTH 在 `Listen`/`Start` 之前发送（按 `Start` 前同步单写），随后 `Listen`/`Start` 启动该会话 worker，会话内业务发送返回 `nil` 仅表示已入队；异步队列回收/致命错误处理与 `ClientConnect` 一致。
 - 已注册的 `On` 事件与 `OnBinaryMessage`/`OnError`/`OnClose` 回调通过动态代理查表，在新连接上自动生效；断线期间调用 `On`/`Off` 或 setter 也会即时反映到后续连接。代理回调 panic 与直接路径一致按 `RECOVER_ERROR` 分类上报。
-- 断线/重连期间 `Current()` 返回 `nil`，调用 `Send*` 返回 `ErrReconnectNotConnected`；客户端已 `Close` 或 `ctx` 取消后返回 `ErrReconnectClientClosed`。底层连接已关闭错误（内部 `errConnectionClosed` 或 `ws.ErrClientClosed`）统一映射为 `ErrReconnectNotConnected`，其他底层写错误原样返回；断线期间的业务消息不会缓存、补发或重放。
+- 断线/重连期间 `Current()` 返回 `nil`，调用 `Send*` 返回 `ErrReconnectNotConnected`；客户端已 `Close` 或 `ctx` 取消后返回 `ErrReconnectClientClosed`。底层连接已关闭错误（内部 `errConnectionClosed` 或 `ws.ErrClientClosed`）统一映射为 `ErrReconnectNotConnected`，其他底层写错误原样返回；默认（`Outbox.Enabled=false`）断线期间的业务消息不会缓存、补发或重放；显式启用 `Outbox` 时按有界内存 FIFO 在重连后至少一次重放（调用方自行幂等）。
 - **重试计数与认证失败分类**：每次失败尝试都会递增 `attempt`；`MaxRetries=2` 时最多发起 2 次重试，耗尽后 `OnReconnectFailed` 收到 `attempt=2`。`AuthProvider` 返回错误或 panic 会立即以实际尝试次数触发 `OnReconnectFailed` 并停止重连；认证帧网络发送失败可重试。主动 `Close`/`ctx` 取消会立即停止并关闭通知入口，不触发 `OnReconnect`/`OnReconnectFailed`。
 - **显式关闭触发 OnClose**：显式 `Close()`/`CloseContext` 或 `ctx` 取消在存在已连接会话且尚未通知关闭时，会异步触发一次用户 `SetOnClose`（与远端关闭一致，按 `closeNotified` 去重，与远端关闭/停止竞态下也恰好触发一次）；无当前连接时不触发。
 - **回调执行方式**：`OnReconnect`、`OnReconnectFailed`、`OnClose` 均经独立通知协程串行异步派发，不阻塞重连循环。普通通知使用固定容量 256 条 ring，满时 O(1) 淘汰最旧的普通回调（如 `OnReconnect`）并计入 `DroppedNotifyCount()`。终态回调（`OnClose`、`OnReconnectFailed`）进入独立有界队列，容量由 `ReconnectConfig.TerminalNotifyQueueSize` 控制（默认 64，1..4096）：每个会话在建连/创建前预留一个终态槽位，**不合并不同会话的 `OnClose`**；槽位满时在锁外背压等待槽位释放或返回 `ErrReconnectNotifyFull` 并计入 `TerminalNotifyBackpressureCount()`，不静默丢弃也不无限 append；`Start()` 槽位耗尽返回 `ErrReconnectNotifyFull`，重连循环等待槽位不消耗 `MaxRetries` 重试预算。重连通知/失败/停止日志在 `c.mu`/`notifyMu` 锁外输出。回调内可安全调用 `Close()`/`Wait()`，不会自死锁；停止时先排空已入队通知再退出（`notifyDone` 以 `once` 通知），`CloseContext`/`Close` 在 `ctx`/`CloseTimeout` 内等待通知协程退出（超时返回 `ErrCloseTimeout`；停止阶段终态入队错误可通过聚合错误返回），回调 panic 会被隔离并上报错误。
@@ -1058,8 +1130,16 @@ go run ./example/connect -url ws://127.0.0.1:8081/ -token demo-token
 
 # 4. 运行自动重连客户端示例（连接基础服务器；AuthProvider 每次建连生成带当前时间戳的认证数据）
 go run ./example/reconnect -url ws://127.0.0.1:8080/ -token demo-token
+
+# 5. 运行 Kratos HTTP/gRPC/WebSocket 三套独立入口示例（嵌套 module，需进入示例目录）
+(cd example/kratos-separate && go run .)
+
+# 6. 运行 Kratos HTTP 混合挂载 WebSocket 示例（嵌套 module；默认监听 127.0.0.1:18080，握手头 X-Demo-Token: demo-token）
+(cd example/kratos-http && go run . -http-addr 127.0.0.1:18080)
 ```
 
+> `example/kratos-separate/` 与 `example/kratos-http/` 为独立嵌套 module（不在根模块 `go test ./...` 范围内），分别演示 Kratos HTTP/gRPC/WebSocket 三套独立入口与 Kratos HTTP 混合挂载（wsx 走 `StartHandlerOnly`）；详见 [`example/kratos-separate/README.md`](example/kratos-separate/README.md) 与 [`example/kratos-http/README.md`](example/kratos-http/README.md)。
+>
 > `example/basic` 在客户端认证成功后会发送一条 `SYS_MESSAGE` 类型的 `news` 事件（`EventMessage`），供 `connect`/`reconnect` 示例的 `On("news", ...)` 订阅演示；`example/basic` 与 `example/space` 的认证回调均通过 `c.ReName(...)` 更新客户端名称。`example/connect` 在 `NewWebSocketClientWithContext`（构造只拨号、不监听）返回后先注册 `On("news", ...)` 与回调，再调用 `Start()`，最后发送 AUTH，因此不会因构造期自动监听产生首条消息竞态。`example/reconnect` 的 `NewReconnectClient` 只构造不拨号/认证/监听，示例先注册事件与回调再调用 `Start()` 建立初始连接、发送认证并启动监听；示例使用 `AuthProvider` 在每次建连/重连时生成带当前时间戳的认证数据（静态 `AuthData` 会原样重放旧载荷/时间戳），已注册事件在初始连接与后续重连上均通过动态代理解析生效（当前仅重新发送 AUTH 请求，尚未启用服务端 AUTH=1 ACK/DENY；重连不恢复服务端会话/ID/空间状态）。
 >
 > `test/index.html` 为浏览器协议示例：协议常量、合法 JSON AUTH、base64 `EventMessage` 与单字节心跳 `{20}` 与服务端一致；点击重连时旧 socket 的 `onclose` 不会清理新连接状态/心跳/按钮。浏览器会携带 `Origin`，默认同源校验下直接以 `file://` 或从不同端口/域名页面打开会被拒绝，请使用与服务端同源的页面访问，或仅在开发环境配置 `allow_all_origins: true`。
@@ -1131,7 +1211,7 @@ CI 定义见 [`.github/workflows/ci.yml`](.github/workflows/ci.yml)，当前包�
 - Fuzz smoke：自动枚举 root 以及 `connect`/`internal/pkg/pool` 的 `Fuzz` 目标并逐个执行 2s smoke；root 必须存在 fuzz 目标，connect/pool 当前无目标时跳过、后续新增目标自动纳入。
 - 契约与时钟/门禁基础（当前代码已实施）：`internal/clock` 最小实例时钟包（`Clock`/`Timer`/`Real`/`Default`/`Or`/`Fake`/`NewFake`/`Advance`；无包级可变时钟、显式实例注入，已注入心跳索引写/读路径、Pool 重试 timer 与 connect 重连退避/稳定期，其余生产 `time.*` 尚未批量替换）；根包 `round8_contract_test.go` 反射校验 `WSConfig`、`ServerStats`/`ClientStats`、`connect.SendQueueConfig`/`SendQueueStats` 与 `internal/pkg/pool.Stats` 的字段/JSON/README 契约；`defaultization_contract_test.go` 锁定全部 opt-in 默认关闭与 `Map.Range` 内部优化边界，`error_constants_contract_test.go` 锁定错误常量/分类别名语义；`internal/faultpoint`（正常构建空实现、`ws_faultinject` 构建 hook，生产热路径已接入状态迁移/入队前后/预算/关闭/worker 唤醒/队列满 hook，由 `faultpoint_hooks_test.go`、`internal/pkg/pool/faultinject_test.go`、`connect/faultinject_test.go` 覆盖）、`internal/goleakutil`（goleak v1.3.0 VerifyNone 基线与失败 pprof）、`ws_faultinject` 独立 CI job、goleak `leak` job、PR benchmark 小集合 allocs/op 硬门禁与 nightly benchstat/pprof 门禁；固定基线产物见 `testdata/bench/`（`BenchmarkCheckHeartbeat10000`/`BenchmarkSpaceSendAll100`/`BenchmarkMapRangeInto1000`/`BenchmarkClientConnectSendData`/`BenchmarkPoolSubmit`）；nightly 另新增固定小规模 `scripts/loadtest` load/ramp smoke 门禁（performance load/ramp 与 security TLS 小档，`.github/scripts/check_loadtest.py` 校验 0 错误、完整率≥99.9%、广播队列满/失败 0、goroutine/RSS/alloc 上界，失败上传 `artifacts/loadtest/nightly-*.json`/`.rc`）；`scripts/loadtest` 支持 `-role all|server|client` 独立进程观测（server-only 与 driver-only 资源/延迟/ServerStats，详见 `scripts/loadtest/README.md` 与 `docs/performance/independent_process_observation_2026-12-27.md`）。
 - 基础并发用例与依赖漏洞扫描：`leak` job 运行 `internal/goleakutil` 自检与 `Test.*(Leak|Goroutine|Goleak)` 用例（goleak `VerifyNone` + 基线忽略 ants 空闲 worker/report worker，失败输出 pprof artifact）；独立 `vulncheck` job 固定使用与当前 Go 版本兼容的 `govulncheck`（`go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...`），发现可达漏洞时阻塞，工具/网络异常仅 warning 不破坏主 CI，并校验不修改 `go.mod`/`go.sum`。
-- 发布门禁与一致性（B23）：CI 保留 `go run scripts/lockgraph/main.go -check -baseline docs/design/lock_graph.json`，新增只读离线检查 `go run scripts/releasecheck/main.go`（检查 README/`CHANGELOG.md`/v2 兼容矩阵基线、相对链接、gofmt、`go mod verify`、vet、关键契约测试与 diff；本地可加 `-base <sha>`，不联网/不改文件；lockgraph 语义检查由独立步骤执行）；`lint` job 使用 `fetch-depth: 0` 基于 PR `base.sha`/push `before`（取 merge-base）检查提交范围 whitespace，缺失时回退 `HEAD^..HEAD`/根提交 `git show --check`，并保留工作区/暂存区 `git diff --check`；新增 `faultinject-stress` job 执行 `go test -tags ws_faultinject -race -count=3 -timeout=15m -shuffle=on . ./connect ./internal/pkg/pool`（job 30m 超时隔离）；`.github/workflows/release.yml` 在 `v*` 标签/手动触发复跑发布门禁。v2 兼容矩阵/迁移/回滚与 B23 状态见 [docs/design/v2_breaking_changes.md](docs/design/v2_breaking_changes.md)，变更日志（v2.0.0，2026-12-24；后续变更追加到 Unreleased）见 [CHANGELOG.md](CHANGELOG.md)。
+- 发布门禁与一致性（B23）：CI 保留 `go run scripts/lockgraph/main.go -check -baseline docs/design/lock_graph.json`，新增只读离线检查 `go run scripts/releasecheck/main.go`（检查 README/`CHANGELOG.md`/v2 兼容矩阵基线、相对链接、gofmt、`go mod verify`、vet、关键契约测试与 diff；本地可加 `-base <sha>`，不联网/不改文件；lockgraph 语义检查由独立步骤执行）；`lint` job 使用 `fetch-depth: 0` 基于 PR `base.sha`/push `before`（取 merge-base）检查提交范围 whitespace，缺失时回退 `HEAD^..HEAD`/根提交 `git show --check`，并保留工作区/暂存区 `git diff --check`；新增 `faultinject-stress` job 执行 `go test -tags ws_faultinject -race -count=3 -timeout=15m -shuffle=on . ./connect ./internal/pkg/pool`（job 30m 超时隔离）；`.github/workflows/release.yml` 在 `v*` 标签/手动触发复跑发布门禁。v2 兼容矩阵/迁移/回滚与 B23 状态见 [docs/design/v2_breaking_changes.md](docs/design/v2_breaking_changes.md)，变更日志（当前正式版本 v2.3.0，2027-01-02；正式 tag 为 v2.2.0/v2.2.1/v2.3.0，v2.1.0/v2.0.0 为历史记录且无正式 tag；`Unreleased` 记录 v2.3.0 之后变更）见 [CHANGELOG.md](CHANGELOG.md)。
 
 ## 任务池（internal/pkg/pool）
 
@@ -1163,10 +1243,10 @@ CI 定义见 [`.github/workflows/ci.yml`](.github/workflows/ci.yml)，当前包�
 
 已实施的主要优化（均不改变消息协议/既有公共语义）：
 - 根包消息回调使用长期 goroutine 缓存的 goroutine ID 快路径，避免每回调 `runtime.Stack`；回调 goroutine 跟踪集合按 ID 分为 64 个分片锁降低竞争，仍保留嵌套计数与 `Stop`/`Close` 重入检测语义。
-- 心跳内部使用原子 `lastSeenNano` 更新/读取，扫描复用快照缓冲，仅在发现关闭/无效/超时条目时清理；`CheckHeartbeat` 通过 `heartbeatScanMu` 单飞、每次扫描单一 `now`、owner 校验通过且 `triggerAsyncClose` CAS 成功才计数超时/关闭投递，清理按指针身份 `CompareAndDelete`；默认 `HeartbeatScanMode=legacy` 仍为 O(n) 全表扫描，高连接数下 O(n) 心跳扫描 CPU 属于预期/正常现象；已存在 `WSConfig.MaxConnections`（JSON `max_connections`，默认 10000，含 pending 预留，升级前 `reserveConn` 原子配额校验、`tryRegisterClient` 复核，负数校验失败）用于限制连接数/资源上限，生产应按容量配置，不新增重复配置项；Batch 3 #6 心跳分桶时间轮索引已实施（opt-in：`HeartbeatScanMode=legacy/shadow/index`，默认 legacy、先 shadow 比对零差异后 index，`HeartbeatScanShards` 1..256/2 的幂；分片轮转仅作备选/基准对照，未单独实现；`internal/clock` 已注入心跳写/读路径；健康检查/fallback 粘滞/校准/预热状态机与 Stats 见 `docs/performance/performance_optimization_next_batch_plan.md` §7.10.4/§7.10.5/§7.12 与 §7.13）。
+- 心跳内部使用原子 `lastSeenNano` 更新/读取，扫描复用快照缓冲，仅在发现关闭/无效/超时条目时清理；`CheckHeartbeat` 通过 `heartbeatScanMu` 单飞、每次扫描单一 `now`、owner 校验通过且 `triggerAsyncClose` CAS 成功才计数超时/关闭投递，清理按指针身份 `CompareAndDelete`；默认 `HeartbeatScanMode=index`（显式 `legacy` 回退仍为 O(n) 全表扫描）；已存在 `WSConfig.MaxConnections`（JSON `max_connections`，默认 10000，含 pending 预留，升级前 `reserveConn` 原子配额校验、`tryRegisterClient` 复核，负数校验失败）用于限制连接数/资源上限，生产应按容量配置，不新增重复配置项；Batch 3 #6 心跳分桶时间轮索引已实施（2027-01-01 工作树起 `HeartbeatScanMode` 空值默认归一化为 `index`，历史 opt-in 默认 legacy；显式 `legacy`/`shadow` 回退仍保留，`HeartbeatScanShards` 1..256/2 的幂；分片轮转仅作备选/基准对照，未单独实现；`internal/clock` 已注入心跳写/读路径；健康检查/fallback 粘滞/校准/预热状态机与 Stats 见 `docs/performance/performance_optimization_next_batch_plan.md` §7.10.4/§7.10.5/§7.12 与 §7.13）。
 - 全局排队预算关闭时跳过原子记账；启用时正常释放走原子减、边界钳制才 CAS。发送预算条目记录本地/全局归属与 owner，释放不读取当前配置/当前 `WSServer`；下界不足不吞并发预留并计预算异常；`inFlight` 单槽配合 finalized/busy 防出队到在途窗口泄漏/双扣，Close/强关/panic 结算预算但不清零 payload；`ReportQueue`（`internal/clientstate`）固定 64 且关键关闭错误可挤出非关键项，相关计数见 `ClientStats.ReportQueueDropped`/`BudgetAnomalies`/`ForceSettledEntries` 与 `ServerStats.BudgetAnomalies`/`ForceSettledEntries`。慢消费者相关字段与默认值不变。
 - `Server.StopClientConcurrency`（默认 16）可配置，`Server.StopAdaptiveConcurrency`（默认 false）在未显式配置并发时启用 `clamp(GOMAXPROCS*4,16,64)`，`Server.Stats()` 新增心跳与 Stop 耗时/剩余指标；第一批低风险已实现 Stop 阶段 0：`StopAttempts`/`StopLastErrorStage`/`StopHeartbeatNanos`/`StopInFlightNanos`/`StopHTTPShutdownNanos`/`StopWaitGroupNanos`/`StopReleaseTaskNanos`/`StopClearSpacesNanos`、私有 `closingEntry`（queued/running/done/startedAt，worker 退出后删除）及 `ClosingClientsRunning`/`ClosingClientsQueued`，并在 `Stop(ctx)` 状态机前检查全部已登记任务池租约的活跃任务令牌（命中返回 `internal/pkg/pool.ErrReleaseFromTask`，不改变状态/不启动 goroutine/不计数）；默认 Stop/Close 行为不变。`OnClosed` 在 sync 默认模式下仍同步执行；async opt-in 由 `StopNotifyMode` 启用有界异步通知/两阶段等待（用户回调必须非阻塞、快速返回，回调内阻塞由使用方负责，框架不承诺强制终止）。
-- `ws.Map` 公开 `SnapshotInto`/`RangeInto`（使用导出 `MapEntry`、复用前清理 `buf[:len(buf)]`、要求原样传回上次返回切片、nil Map 同样清理）与 `CompareAndDelete`（值比较无回调、不可比较返回 false）；`Map.Range` 默认路径内部通过所属 Map 的有界 `sync.Pool` 复用快照缓冲（容量上限 `16384`，超限清理丢弃、回调 panic 不归还由 GC 回收），无新增配置开关、公开 API/行为/并发/重入语义不变，可独立回滚为 `SnapshotInto(nil)` 分配实现；新增 opt-in 公共 `ws.MapBuffer[K,V]`/`ws.NewMapBuffer` 复用 `SnapshotInto` 快照/`RangeInto` 迭代缓冲（返回视图只在下一次 Snapshot/Range/Clear 前有效、单 owner 非并发安全、`Clear` 清零完整 cap；MapBuffer 仍为显式 opt-in API）。空间广播复用成员快照缓冲（每空间最多 4 槽位、归还清零完整 cap、单缓冲容量上限 `maxMemberBufCap=16384` 超限清理丢弃）、内部关键路径在相应锁下本地捕获成员/空间表 Map 指针避免 TOCTOU（对外经 `GetClients()`/`GetSpaces()` 访问）、无 `RecheckAuthOnSend` 时在单次锁域内合并状态/成员/预算/入队并精确复核，有回调时保持锁外回调+最终精确复核；逐收件人错误包装为 `*BroadcastRecipientError`（前 64 条样本 + 汇总错误 + 末尾 `ErrSpaceDeleted`，汇总/删除错误不包装）；旧同步广播仍为 O(n) 且默认按逻辑收件人计费；Batch 3 已实施 opt-in 共享帧 `SharedPayloadSingleCharge` 物理单次计费（`frameBudget`/claim 位图/强关结算/Stats）与 opt-in 异步广播（`SpaceBroadcastAsyncEnabled`、有界 hub/shard worker/7b 有界认证执行器），默认关闭/旧行为不变。2026-12-27 补充：同步/异步广播阶段耗时与队列深度写入 `ServerStats.SpaceBroadcast*` 原子计数；`Server.SetSpaceBroadcastBatchSize(n)` 提供异步 worker 批处理 opt-in（默认 1 关闭、范围 1..64、要求异步广播已启用，仅改变 worker 一次取出任务粒度且保持任务/收件人 FIFO）；`prometheus` 包新增独立 opt-in 导出 `BroadcastMetricsText`/`WriteBroadcastMetrics` 与固定桶 `NewBroadcastLatencyHistograms`，不自动注册、不改变默认 `MetricsText`/`Handler` 输出；`CallbackMetricsText`/`WriteCallbackMetrics` 以同样方式导出 `ServerStats.Callback*`（active/residual/timeouts/acquired/rejected）。
+- `ws.Map` 公开 `SnapshotInto`/`RangeInto`（使用导出 `MapEntry`、复用前清理 `buf[:len(buf)]`、要求原样传回上次返回切片、nil Map 同样清理）与 `CompareAndDelete`（值比较无回调、不可比较返回 false）；`Map.Range` 默认路径内部通过所属 Map 的有界 `sync.Pool` 复用快照缓冲（容量上限 `16384`，超限清理丢弃、回调 panic 不归还由 GC 回收），无新增配置开关、公开 API/行为/并发/重入语义不变，可独立回滚为 `SnapshotInto(nil)` 分配实现；新增 opt-in 公共 `ws.MapBuffer[K,V]`/`ws.NewMapBuffer` 复用 `SnapshotInto` 快照/`RangeInto` 迭代缓冲（返回视图只在下一次 Snapshot/Range/Clear 前有效、单 owner 非并发安全、`Clear` 清零完整 cap；MapBuffer 仍为显式 opt-in API）。空间广播复用成员快照缓冲（每空间最多 4 槽位、归还清零完整 cap、单缓冲容量上限 `maxMemberBufCap=16384` 超限清理丢弃）、内部关键路径在相应锁下本地捕获成员/空间表 Map 指针避免 TOCTOU（对外经 `GetClients()`/`GetSpaces()` 访问）、无 `RecheckAuthOnSend` 时在单次锁域内合并状态/成员/预算/入队并精确复核，有回调时保持锁外回调+最终精确复核；逐收件人错误包装为 `*BroadcastRecipientError`（前 64 条样本 + 汇总错误 + 末尾 `ErrSpaceDeleted`，汇总/删除错误不包装）；旧同步广播仍为 O(n)；共享帧 `SharedPayloadSingleCharge` 物理单次计费默认开启（JSON 显式 `false` 或 `shared_payload_legacy_billing=true` 回退逻辑计费）（`frameBudget`/claim 位图/强关结算/Stats）与 opt-in 异步广播（`SpaceBroadcastAsyncEnabled`、有界 hub/shard worker/7b 有界认证执行器），默认关闭/旧行为不变。2026-12-27 补充：同步/异步广播阶段耗时与队列深度写入 `ServerStats.SpaceBroadcast*` 原子计数；`Server.SetSpaceBroadcastBatchSize(n)` 提供异步 worker 批处理 opt-in（默认 1 关闭、范围 1..64、要求异步广播已启用，仅改变 worker 一次取出任务粒度且保持任务/收件人 FIFO）；`prometheus` 包新增独立 opt-in 导出 `BroadcastMetricsText`/`WriteBroadcastMetrics` 与固定桶 `NewBroadcastLatencyHistograms`，不自动注册、不改变默认 `MetricsText`/`Handler` 输出；`CallbackMetricsText`/`WriteCallbackMetrics` 以同样方式导出 `ServerStats.Callback*`（active/residual/timeouts/acquired/rejected）。
 - `connect` 的 `WebSocketClientServer.CloseConcurrency`（默认 16）支持 Stop 有界并发、内部指针索引 O(1) 定位（swap-remove 后顺序不保证）、心跳帧预计算与发送分配优化；`ReconnectClient` 普通通知固定 256 ring O(1) 淘汰、终态通知独立有界槽位（`ReconnectConfig.TerminalNotifyQueueSize` 默认 64，1..4096）、每会话建连前预留终态槽、槽满锁外背压/`ErrReconnectNotifyFull`、暴露 `TerminalNotifyBackpressureCount()`，不合并不同会话 `OnClose`；`ClientConnect` 默认仍为同步写，新增 opt-in `ClientConfig.SendQueue` 有界异步发送队列（默认关闭、预分配 ring、单写 worker、AUTH 队首屏障、心跳单 pending 插入、写错误致命关闭、关闭排空受 `CloseDrainTimeout`/ctx 约束、重连每会话独立队列）；第一批低风险已完成前置修复：锁内 ctx 方法移出、每会话有界错误通知（16 槽环形、单 notifier、队列满淘汰最旧并递增公开 `AsyncErrorDroppedCount()`（可查询），慢 `OnError` 不阻塞 worker/Close，错误仍经 `OnError`/Close 结果/`closeReason` 可见，新增公开 `AsyncErrorDroppedCount()`；未新增 Stats 结构）、`asyncCloseSession` 有界等待（强制关闭后 50–250ms 宽限，未退出则由收尾协程等待 worker 退出后完成 `finishClose`/`closeDone`，重试收敛）及 async send/close/error-notify benchmark；Phase 2 已实现 `FullPolicy=wait` 有界 FIFO 背压、`MaxWaiters`/`MaxWaiterBytes`、`SendContext*`、`OnAsyncSendError` 聚合 `SendFailure` 去重派发与 `SendQueueStats()`，外部直持 `SendMutex`/直写 `Conn` 仍不兼容。
 - `internal/pkg/pool` 准入/重试队列改为侵入式双向链表 FIFO（任意移除 O(1)），每次等待使用全新一次性 waiter/channel（取消 waiter/channel/timer free-list 复用），`stateCh` 条件广播使关闭/`TuneContext`/active 归零 O(1) 唤醒全部等待者，移除 drain 等待队列；`ctx.Done()/Err()` 锁外调用，任务 panic/logger panic 隔离且先释放名额再记日志；`taskWrapper` 继续复用。新增 opt-in `SubmitGuarded`/`RunGuarded` 与 checked API `ReleaseContext`/`ReleaseTimeoutContext`/`TuneContext`（唯一任务令牌 + `ErrReleaseFromTask`/`ErrTuneFromTask`，任务内自调用立即返回错误；跨池/逃逸 ctx 按外部调用；旧 `Submit`/`SubmitContext`/`Run`/`Release`/`ReleaseTimeout`/`Tune` 已移除，不新增 `Stats`）；新增纯查询 `IsTaskContext(ctx)`（不改变状态/不关闭等待/不启 goroutine）并已在 `Server.Stop` 状态机前接入收敛版自调用检测（命中返回 `internal/pkg/pool.ErrReleaseFromTask`，不改变状态/不启动 goroutine/不计数；仅识别同池活跃 guarded ctx，包括派生 ctx；任务内经 `SubmitGuarded`/`RunGuarded` 收到的 ctx 被识别，任务内改用外部普通 ctx 调用 `Server.Stop` 仍依赖 `StopTimeout` 有界返回）。公开 API/错误/`Stats` 语义不变，默认仍为单池锁；另提供 opt-in `internal/pkg/pool.ShardedPool`（round-robin 多池路由、聚合 `ShardedStats`、跨分片 TaskGuard/关闭收敛，未接入 Server）。**基准取舍**：一次性等待对象使等待路径分配/延迟较第五轮复用方案上升，旧 `PoolSubmit`/`SlotHandoffWake` 低分配数字不再代表当前实现；当前代码 smoke 基线（Submit ~836ns/150B/2 alloc、SlotHandoffWake ~2.73µs/656B/9 alloc）见 `docs/performance/performance_optimization_next_batch_plan.md` §1.1，非正式门禁值（未新增本轮 benchstat 数值）。
 
@@ -1179,15 +1259,14 @@ CI 定义见 [`.github/workflows/ci.yml`](.github/workflows/ci.yml)，当前包�
 2026-12-23 Round 2 第二批执行：B16b `internal/registry` 接入根包预留/注册/token/删除/Stop 准入并保留 live Map 兼容（根包/registry 100% 覆盖）；B16c `internal/serverstate.Metrics` 纯原子统计容器、lockgraph 基线刷新；B18b `log_sample_*` 配置字段与 `internal/logsample.NewLogger`/`KeepAttr` 包装工厂（默认关闭，README 配置表同步）；B17a/B17b 审阅修复（Sequencer.Close 中断共享 Gate 准入等待、Gate 锁外 ctx.Err、Stop 冻结补登记手工任务池/未登记池租约缓存）；B17b 根包 `OnHandshake`/入站消息回调控制接入（`callback_control_enabled` opt-in，默认零行为变化，新增 `ServerStats.Callback*`）；B18b connect 侧 `ClientConfig.LogSample*` 采样包装与关键关闭/重连日志保留及 trace 属性；B21 `internal/protocol.DetectCodec` 首帧识别 helper 与 `protocol_version`/`map_legacy_type7_to_sys` 配置前置；B23 CI 增加 lockgraph 基线与 diff 检查；根包 B18b `LogSample*` 单次包装/关键日志保留/trace 属性、B19b `Options.LockSampleEnabled` 锁采样、B20 S0 只读快照访问器与 B22 默认化证据文档同步已完成；根包 `OnHandshake` 超时/拒绝中止升级（504/503）与入站回调错误上报已修复；上述批次的后续待做项（Outbox/OutboxQueue 单一 owner、Phase 2b、SpaceManager S1/S2、协议 v2 根包/connect 接入、B21b/B21c、B22 评审与 B23 发布门禁）已在 2026-12-24 收尾完成（见下）。
 
 2026-12-24 Round 2 收尾（B16–B23 最终状态，基线 `572fdbd` 已提交并推送；全量测试/契约/`gofmt`/`vet`/`git diff --check`/`releasecheck`/lockgraph 均通过）：
-- **B16**：完成 OutboxQueue 根包单一 owner 替换与测试 helper 全量迁移、Phase 2b `Lifecycle/StopState/StopProgress/Metrics`/callbackcontrol/registry 根包接入、lockgraph 工具与 CI、owner 抽取（`internal/broadcaststate.Hub`、`clientstate.ConnState/Identity`、`serverstate.Metrics`）与 Server/Client/Space 锁/字段私有化/兼容访问器/集中 helper；`ServerMutex` 已真正拆锁为 `serverMutex`（clients/registry/pending 域）+ `spacesMu` + `heartbeatIndexMu` + `addrMu` + `callbackCfgMu`（保留 `serverLock()`/`fallbackServerMutex` 兼容），锁序与 `server_lock_split_test.go` 测试完成；lockgraph 基线 `97 节点 / 53 边 / 157 未解析`。
+- **B16（历史时点；后续锁域/API 见 2027-01-01 工作树）**：完成 OutboxQueue 根包单一 owner 替换与测试 helper 全量迁移、Phase 2b `Lifecycle/StopState/StopProgress/Metrics`/callbackcontrol/registry 根包接入、lockgraph 工具与 CI、owner 抽取（`internal/broadcaststate.Hub`、`clientstate.ConnState/Identity`、`serverstate.Metrics`）与 Server/Client/Space 锁/字段私有化/兼容访问器/集中 helper；`ServerMutex` 当时拆锁为 `serverMutex`（clients/registry/pending 域）+ `spacesMu` + `heartbeatIndexMu` + `addrMu` + `callbackCfgMu`（保留 `serverLock()`/`fallbackServerMutex` 兼容；2027-01-01 工作树已移除 `callbackCfgMu`），锁序与 `server_lock_split_test.go` 测试完成；当时 lockgraph 基线 `100 节点 / 56 边 / 157 未解析`（历史；当前工作树 `119 节点 / 103 边 / 200 未解析`）。
 - **B17**：全部完成（多代任务池租约/旧池恰好一次释放/`TaskContextPool`、回调控制 opt-in 根包接入、`OnHandshake` 超时/拒绝中止升级 504/503）。
 - **B18**：全部完成（connect/root 日志采样与 trace 属性、`internal/lograte` 限频迁移、`prometheus.Histogram` 独立 opt-in 包；默认关闭零包装/现有导出文本不变）。
 - **B19**：全部完成（基准、shadow 观测证据 `p6_profiling.md` §7、Pool 锁采样 opt-in、TLS 热更新 opt-in；shadow 预检短路保持未启用并文档化理由）。
 - **B20**：全部完成（SpaceManager 单一数据源/移除双写与包级 `spaceRelationMu`、live Map 与 `SetClients/SetSpaces` 收紧、根包/connect 字段与锁私有化、`connect.SetOn*`/访问器迁移；`SpaceManagerMode` 默认 `manager`，`off`/`shadow` 仅诊断）。
-- **B21**：全部完成（协议 v2 codec 与根包/connect 接入、`auto` 首帧锁定/混用拒绝/广播分组/心跳缓存/Legacy 类型 7 开关；V2-7 `unauth_control_frame_policy` 默认 `""`/reject（`""` 等价 reject）+ `allow_ping_pong`（错误码 1045）；B21b 根包 gin/Kratos 公开类型与依赖移除（核心 deps clean，gin 保留 `adapters/gin`）、`RemoteAddr`/`EndpointForRequest` 规范化、旧 Pool API 与运行期 `SetTask` 移除；B21c TLS 热更新）。V2-5/V2-6 默认切换已落地：根包/connect 默认 `protocol_version="auto"`（优先 v2，显式 `v1` 回退保留）与 `malformed_frame_policy="strict"`（显式 `default`/`lenient` 回退保留）；严格 `wss` 仍范围外。
 - **B22**：完成证据矩阵、B19a/B22 本地基准、固定环境 `-count=5` 基准/5 组 pprof/shadow 重复观测（`b22-final-2026-12-24-*`、`b19b-shadow-2026-12-24-*`、`profiles/MANIFEST.txt`）、回滚演练、`Map.Range` 默认路径内部有界缓冲复用优化（默认启用、可独立回滚；公开 `MapBuffer` 仍 opt-in）与逐项评审：V2-5/V2-6 默认已切换，其余 opt-in 保持关闭。
 - **B23**：完成 NOTICE 最终定稿（`internal/pkg/pool`/`internal/pkg/idgen` 无公开上游可追溯，按本地项目代码处理，不声称特定上游提交/tag/checksum，保留 MIT/版权文本与归档说明，非阻塞）、P8-1 错误常量治理、P8-2 非根包测试治理、CI `fetch-depth: 0`/提交范围 diff 检查、`scripts/releasecheck`、`release.yml`、`faultinject-stress`、`CHANGELOG.md`/v2 兼容矩阵/README 门禁与索引同步；`CHANGELOG.md`（v2.0.0，2026-12-24 定稿）与 `docs/design/v2_breaking_changes.md`（v2 迁移/回滚矩阵）已同步。
-- **真实残余/范围外（2026-12-27 后续快照，基于 `6fda81b` + 未闭环优化项实施改动）**：范围外四项（严格 `wss` 默认、AUTH ACK/会话恢复、每 IP 限流、Origin 白名单）未实现；2026-12-27 已完成独立进程 10k/20k/50k 复测（含性能配置 50k 上限评估 100→50,000 通过，见 `docs/performance/performance_config_50k_upper_bound_2026-12-27.md`）、P1-1 10k 自动验证与 `scripts/loadtest -dial-rate` + 服务端 `max_concurrent_upgrades` 升级准入（默认 0 不限）、P1-2 广播观测/opt-in 批处理与热路径优化（space/space_async/client 基准量化改善）、P1-3 connect 正常上下文（含可取消/超时/signal）每连接 goroutine 3→2（AfterFunc）、专项 profile 本地补证（FramePool GC/内存、阻塞 `OnClosed`/超时残留、SendQueue Wait/慢网络、认证槽饱和，`testdata/bench/profiles/MANIFEST.txt` 2026-12-27 段）、P2-1 nightly loadtest smoke 门禁与 P2-2 本地评估（`Server.Task`/`LegacySelfCallDetection` 已评估无需代码改动）。仍未实施/未闭环：P1-2 目标评审已完成（`docs/performance/p1_2_target_review_2026-12-27.md`）：原数值目标仍未通过，已拆分为 Server fanout SLO（架构待办）与端到端交付 SLO（独立 driver/目标硬件复核）、迁移说明/回滚演练复核与正式评审，以及生产长期 shadow、固定环境 `ubuntu-latest` 正式 benchstat 基线、mTLS/SNI 部署侧长稳观测、正式发布签核（缺 `docs/design/release_signoff_v2.0.0.md`；`CHANGELOG.md` 版本/日期已定稿 v2.0.0，发布标签 `v2.0.0` 已准备）；mTLS/SNI 扩展矩阵与 TLS 深拷贝修复已完成，部署侧长稳观测留发布流程；NOTICE 仅归档说明（非阻塞）。配置新字段（`space_manager_mode`、`unauth_control_frame_policy`、`tls_reload_interval_seconds`、`protocol_version`、`map_legacy_type7_to_sys`、`malformed_frame_policy`、`log_sample_*`、`callback_*`）均已列入上方配置表并通过 README 契约测试。
+- **真实残余/范围外（2027-01-01 工作树实施已随 v2.3.0 发布，基于 HEAD `e24faca`；lockgraph 当前基线 119 节点 / 103 边 / 200 未解析（历史顺序：80/42/143（tag 时点）→97/53/157→98/54/157→100/56/157→107/59/158→119/103/200））**：**2027-01-01 用户授权实施（已随 v2.3.0 发布，不构成外部签核/测量）**：PF-01 `internal/spacemanager` 32 分片（`Manager.mu` 协调跨空间/反向索引/父子关系，`spaceShard.mu` 读路径）+ `CheckMembers` 批量复核 + `space_adapter.go`/`space.go` 广播批量复核与版本回退精确路径（新增 pf01 测试）；PF-02 `heartbeat_scan_mode` 空值默认归一化为 `index`（显式 `legacy`/`shadow` 仍可用，回退配置显式设 `legacy`），心跳 compat add/remove 不可变快照 + token 耗尽重建 journal/锁外 build/写锁 swap（新增测试）；PF-02 完整 Option C 已实施：`heartbeat_index.go` 新增独立 `heartbeatCompatMu` + compat 不可变 COW 快照、`heartbeatPublished` 原子快照成对发布 idx/compat/generation/epoch，token 耗尽/rebuild/journal/rearm/drop/fallback 保留（新增 `heartbeat_index_split_publication_test.go`）；PF-03/11 connect opt-in `WriteEngineMode=single_writer` 单写引擎、`WritePool`/`NewSharedWritePool`、`TimerScheduler`/`NewTimerScheduler`、`ClientsRegistryMode=rcu` 16 分片 RCU 客户端集合（`AddClient`/`RemoveClient`/`SnapshotClients`/`ForEachClient`，公开 `Clients` 兼容投影）与 `ReconnectConfig.Outbox` 有界断线 outbox（默认 legacy/同步语义保持）；PF-03/11 后续新增 connect opt-in `AuthGateMode`（`legacy_compat`/`unified_gate`）、`WriteBatchMode`（仅 `single_frame`，`framed_batch` 拒绝）、`CloseOwnerIndexMode=owner_token`（token/epoch 索引与陈旧清理）、`ReconnectSupervisorMode=supervisor`（会话代际屏蔽迟到回调 + 集中定时器重连接入），修复 RCU `AddClient`/公开投影冲突（默认仍 legacy/同步/opt-in）；PF-04 全局预算计数 16 分片 + 64KiB 批量 credit（精确 limit/守恒/异常语义），`shared_payload_single_charge` 默认 true（JSON 显式 false 或 Go `SharedPayloadLegacyBilling=true` 回退旧计费）；PF-05 `server_clients_shards` 默认 16、`ws.NewMap` 默认 16 分片（显式 JSON 0 或 1 / `NewShardedMap(0/1)` 回退单分片），`internal/registry` `mu -> tokensMu -> resMu` 多锁域与 `TokenInUse` 读快路径；PF-07 auth 队列/结果收敛聚合/最小堆超时轮优化（默认 async 广播仍 false）；PF-08 `writer_pool` 启用时默认新快慢队列/优先级/老化/慢写驱逐策略（保留内部 `legacyPolicy` 旧路径回退），`writer_pool_enabled` 默认仍 false；PF-09/10 `internal/protocol` 新增 `DecodeFrameView`/`EncodeFramePooled`/`DecodeFramePooled`/`PooledBuffer`，FramePool 来源跟踪/防重复 Put，`internal/logsample` 16 分片锁，新增基准/测试（默认 API 自动接入未启用）；PF-12 移除/私有化 `Server.callbackCfgMu` 与公开 `OnBinaryMessage` 字段，`SetOnBinaryMessage`/`BinaryRouter` 为唯一路径（全仓 Go 引用已迁移），`on_connect_combined_quota` 默认开启（JSON false 或 Go `OnConnectCombinedQuotaLegacy=true` 回退旧分开检查），`client_error_report_mode` 默认 sync（显式 async 复用服务端有界错误队列）。根包新增 `write_engine.go`（P2 能力矩阵 + `writeDrainRequest`/`drainWriteQueue`/`writeQueuedItem`/`reportWriteFailure`/`discardQueuedMessage`/`convergeWriterExit`/`ensureWriterStarted` 统一 legacy/per-conn 与 writer_pool 排空/结算/关闭/lease/错误核心，`writer_pool_enabled` 默认仍 false；新增 `write_engine_p2_test.go`/`write_engine_p2_faultinject_test.go`）；Round6 A1–A7 收敛：A1 新增 `docs/design/architecture_single_track_decision_2027-01-01.md`；A2 协议协商状态机下沉 `internal/protocol/negotiation.go` 共享 + `internal/config.ValidateProtocolConfig` 校验收敛，修复 connect `protocolErr`/畸形帧阈值/错误码与根包不一致（`connect/client.go`/`connect/protocol.go` 等已接入）；A3 根包测试注入字段收敛为 `serverHooks`/`clientHooks`/`spaceHooks` 结构/访问器；A4 删除 `registrationTokenSeq`、`registryEpoch` 改 `registry.Epoch()`/`legacyRegistryEpoch`、`pendingConns` 改 `registry.Pending()`/`legacyPendingConns`、`stopRunning/stopDone/stopErr` 生产收敛到 `stopState`（测试兼容 `stopCompat` 保留）、`state/lifecycle` 共享原子存储、公开 Client 身份字段只读同步点；A5 `space_adapter.go` 删除 5 张重复表（仅保留 spaces/合并 index/memberClients 并写失效规则）、未注册空间不再走全局 `unreg.relMu`、`internal/spacemanager/shadow_diff.go` 等测试专用代码移至 `_test.go`；A6 lockgraph 扫描器增强（别名/闭包/helper 固定点摘要、Map/MapBuffer/原子摘要表、may-held 边与 unresolved、豁免 reason/owner/deadline、新增 unresolved 默认失败、趋势）且 releasecheck 校验权威文档 lockgraph 数字；A7 新增 `state_ownership_external_test.go` 公共契约测试；PRF-6c 模板补 §4.6 生产/预发长期 shadow 与灰度清单/指标/判定/回滚/归档（外部项仍 NOT EXECUTED）。**本地验证声明（原始日志未归档，不构成外部签核）**：gofmt/go build/go vet 通过；全量 `go test -count=1 ./...`、`go test -race -shuffle=on ./...`、`go test -tags ws_faultinject -race ./...` 全部通过；lockgraph `-check` 通过 119/103/200。**仍未实施/未启用/待评审**：PF-09/10 框架默认 API 自动接入 FramePool/默认 DecodeFrame view（保持显式 opt-in/安全拷贝边界）；connect 新能力默认仍 legacy/同步（默认不开启单写/共享写池/RCU/outbox/新增模式）；`writer_pool_enabled`/`space_broadcast_async_enabled`/`log_sample_enabled`/`callback_control_enabled`/`stop_notify_mode`/SendQueue/默认 Prometheus 扩展导出仍关闭/opt-in；P4 旧路径删除按提案判据未执行；外部独立 driver/真实网络/TLS/mTLS/SNI/Nginx/目标硬件/生产长期 shadow/灰度/正式独立评审签字仍 NOT EXECUTED（生产 shadow 模板已补但未执行，`docs/performance/prf6c_signoff_template_2026-12-31.md` 保持待签核）；NOTICE 仅归档说明（非阻塞）；范围外四项（严格 `wss` 默认、AUTH ACK/会话恢复、每 IP 限流、Origin 白名单）按业务/网关边界关闭。**历史注记**：原 P1-2 尾延迟目标（10k p99≤20ms、20k≤100ms）已于 2026-12-29 撤销并按 N100 4 核基线重设（Tier A/C，见 `docs/performance/slo_decision_2026-12-29.md`）；`ubuntu-latest` benchstat 基线已由 `.github/workflows/bench-baseline.yml` 生成（`testdata/bench/1.27.5-linux-amd64-wsx.txt`）；`release.yml` 远端实跑通过（run `52514471246` 5/5 success，仅覆盖历史提交 `8d12b24`，不代表当前工作树）；版本记录为 v2.1.0（2026-12-28，历史记录、无正式 tag，签核见 `docs/design/release_signoff_v2.1.0.md`）、正式 tag v2.2.0（`9f0767d`, 2026-12-30）与 v2.2.1（`f097286`, 2026-12-30），无 v2.0.0/v2.1.0 正式 tag（`release_signoff_v2.0.0.md` 缺口已由 v2.1.0 记录及后续版本取代）。本地验证与证据边界见 `docs/design/evidence_boundaries_2026-12-29.md`。配置新字段（`space_manager_mode`、`unauth_control_frame_policy`、`tls_reload_interval_seconds`、`protocol_version`、`map_legacy_type7_to_sys`、`malformed_frame_policy`、`log_sample_*`、`callback_*`、`shared_payload_single_charge`/`shared_payload_legacy_billing`、`on_connect_combined_quota`/`on_connect_combined_quota_legacy`、`server_clients_shards`、`client_error_report_mode`）均已列入上方配置表并通过 README 契约测试。
 
 2026-12-23 首批实施切片（P0–P8 重规划；详见 `docs/performance/remaining_plans_status.md` §1）：Pool 旧 API 自调用检测 opt-in（`Options.LegacySelfCallDetection` 默认 false，开启时 GID 检测；默认 `BenchmarkPoolSubmit` 保持 ~921ns）、`internal/clock` 新增 `Ticker`/`AfterFunc`（Real/Fake 确定性实现）、`internal/traceparent` W3C v00 解析/格式化、`internal/clientstate.PayloadLease` 所有权状态机基础、`connect.ClientConfig.HandshakeHeader`/`TLSClientConfig`（拨号克隆/优先级/Reconnect 深拷贝）、Map 分片矩阵/GC 回收断言/扩展基准测试；受影响包 100% 覆盖、全量 `go test ./...`/`go vet` 通过。
 
@@ -1205,7 +1284,7 @@ CI 定义见 [`.github/workflows/ci.yml`](.github/workflows/ci.yml)，当前包�
 
 使用建议：
 1. 合理设置 `send_queue_size` 与 `max_queued_bytes`，避免慢消费者占用过多内存。
-2. 根据实际连接数/容量调整已有 `max_connections`（默认 10000，含 pending 预留并升级前原子配额校验）、`max_message_size` 与 `idle_timeout`；默认 `legacy` 高连接数下 O(n) 心跳扫描 CPU 属预期/正常现象；O(1) 心跳索引与 Map/Pool 分片已作为 opt-in 能力实施，B22 评审结论为继续 opt-in（仅 `Map.Range` 默认路径内部有界缓冲复用已默认启用，可独立回滚），其余默认切换需补齐固定环境 benchstat、生产 shadow 与正式评审。
+2. 根据实际连接数/容量调整已有 `max_connections`（默认 10000，含 pending 预留并升级前原子配额校验）、`max_message_size` 与 `idle_timeout`；2027-01-01 工作树实施（未提交，用户授权默认化）后默认 `heartbeat_scan_mode=index`、`server_clients_shards=16`、`ws.NewMap` 默认 16 分片、`shared_payload_single_charge=true`、`on_connect_combined_quota=true`，旧行为可用显式配置回退（`heartbeat_scan_mode=legacy`、JSON `server_clients_shards=0`/Go 1、`NewShardedMap(0/1)`、JSON `shared_payload_single_charge=false`/Go `SharedPayloadLegacyBilling=true`、JSON `on_connect_combined_quota=false`/Go `OnConnectCombinedQuotaLegacy=true`）；writer 池/异步广播等仍默认关闭，默认切换需按固定环境 benchstat、生产 shadow 与正式评审补齐证据（外部签核仍待执行）。
 3. 所有用户回调必须非阻塞并快速返回（回调内阻塞/耗时/死锁由使用方负责，框架不承诺强制终止）；耗时消息处理建议在独立 goroutine/业务队列中执行，避免阻塞读协程。
 4. 生产环境可直接配置 `tls_cert_file`/`tls_key_file` 启用内置 TLS（`wss://`），或通过反向代理/负载均衡终止 TLS 并配置 `trust_proxy`/`trusted_proxies`。
 5. 大房间广播仍在调用方 goroutine 同步遍历成员；对延迟敏感场景请控制单次广播规模或在业务侧拆分广播/限流。

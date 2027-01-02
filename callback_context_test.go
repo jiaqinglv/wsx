@@ -38,7 +38,7 @@ func TestCallbackContextMessageCallbackChildStop(t *testing.T) {
 		client := covNewClient(7101, nil, srv)
 		client.SetAuth(true)
 		resultCh := make(chan error, 1)
-		srv.OnBinaryMessage = func(uint32, *Client, *[]byte) error {
+		srv.SetOnBinaryMessage(func(uint32, *Client, *[]byte) error {
 			ctx := srv.CallbackContext(context.Background())
 			if !srv.hasActiveCallbackContext(ctx) {
 				resultCh <- errors.New("callback context token not active")
@@ -46,7 +46,7 @@ func TestCallbackContextMessageCallbackChildStop(t *testing.T) {
 			}
 			resultCh <- stopFromChild(ctx, srv)
 			return nil
-		}
+		})
 		if !client.handleMessageWithScope(websocket.BinaryMessage, covFrame(ClientMessageType(120), []byte("bin")), nil, nil) {
 			t.Fatal("binary message should be handled")
 		}

@@ -42,3 +42,17 @@ func TestF2ClassifyBroadcastErrorSentinelPrecedence(t *testing.T) {
 		t.Fatal("sanity errors.Is failed")
 	}
 }
+
+func TestConfigErrorCodeClientErrorReportWaitContract(t *testing.T) {
+	if ConfigErrorCodeClientErrorReportWait != 1054 {
+		t.Fatalf("ConfigErrorCodeClientErrorReportWait = %d, want 1054", ConfigErrorCodeClientErrorReportWait)
+	}
+	e := NewError(ErrorCategoryConfig, ConfigErrorCodeClientErrorReportWait, "client_error_report_wait_timeout_ms must not be negative", ErrConfigInvalid)
+	if e.Code != 1054 || e.Category != ErrorCategoryConfig || !errors.Is(e, ErrConfigInvalid) {
+		t.Fatalf("error contract mismatch: %+v", e)
+	}
+	var got *Error
+	if !errors.As(fmt.Errorf("wrap: %w", e), &got) || got.Code != 1054 || got.Category != ErrorCategoryConfig {
+		t.Fatalf("errors.As mismatch: %+v", got)
+	}
+}

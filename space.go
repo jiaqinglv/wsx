@@ -38,6 +38,12 @@ func (s *Space) lockRelation() func() {
 	}
 }
 
+// spaceHooks 汇总 Space 的实例级编码钩子（测试注入/自定义 JSON 编码）。
+// 字段名保持兼容既有白盒测试赋值；生产经 jsonMarshaler 访问器加锁读取。
+type spaceHooks struct {
+	jsonMarshal func(any) ([]byte, error) // 可选实例级 JSON 编码入口，由 SpaceMutex 保护
+}
+
 // Space 表示一个逻辑分组/房间。
 // 空间成员/成员 token/成员版本/父子关系由所属命名空间 spaceManagerAdapter 的
 // spacemanager.Manager 权威持有；Space 自身仅保存名称、权限策略、生命周期与 owner 投影
@@ -55,7 +61,7 @@ type Space struct {
 	shadowMismatches  atomic.Uint64 // shadow 预检失配计数（观测用，不改变发送行为）
 	memberBufMu       sync.Mutex    // 广播快照复用缓冲（仅用于顺序/并发安全借还，不参与成员关系语义）。 每空间保留少量槽位以支持并发广播复用，限制保留数量避免长期占用大内存。
 	memberBufs        [][]spaceMember
-	jsonMarshal       func(any) ([]byte, error) // jsonMarshal 可选实例级 JSON 编码入口（测试注入/自定义编码），由 SpaceMutex 保护。
+	spaceHooks        // 实例级编码钩子（匿名嵌入分组；生产访问器读取）
 }
 
 // fallbackSpaceMutex 用于零值 Space（SpaceMutex == nil）的并发保护，
@@ -930,7 +936,7 @@ func (s *Space) jsonMarshaler() func(any) ([]byte, error) {
 	}
 	mu := s.spaceLock()
 	mu.RLock()
-	fn := s.jsonMarshal
+	fn := s.spaceHooks.jsonMarshal
 	mu.RUnlock()
 	return fn
 }
@@ -1153,6 +1159,64 @@ func (s *Space) returnMemberBuf(buf []spaceMember) {
 	s.memberBufMu.Unlock()
 }
 
+// memberStateBatch 保存一次批量成员复核结果及其空间键/观测版本；
+// 逐成员回调前以 Manager 会员版本复核批次是否失效，失效时回退精确 memberStateFor 路径。
+type memberStateBatch struct {
+	adapter  *spaceManagerAdapter
+	key      string
+	version  uint64
+	current  []bool
+	mismatch bool
+}
+
+// stale 判断批次观测后目标空间成员版本是否已变化（退出/加入/删除/迁移均推进版本）。
+func (b memberStateBatch) stale() bool {
+	return b.adapter != nil && b.adapter.manager.MemberVersion(b.key) != b.version
+}
+
+// batchMemberStates 批量复核回调广播快照成员的当前性：在单次 SpaceMutex 读锁内解析
+// 空间名称/删除标记，并通过适配器一次批量校验全部成员的版本 shadow、token 与客户端指针。
+// 结果仅作为逐成员回调前预检；最终入队仍在 Client.rwMutex -> SpaceMutex 锁域内精确复核，
+// 保持隔离快照与最终线性化点，避免已退出/重加入/删除成员被误发。
+func (s *Space) batchMemberStates(members []spaceMember) memberStateBatch {
+	if s == nil {
+		return memberStateBatch{}
+	}
+	mu := s.spaceLock()
+	mu.RLock()
+	if s.deleted || s.name == "" {
+		mu.RUnlock()
+		return memberStateBatch{current: make([]bool, len(members))}
+	}
+	adapter := adapterForOwner(s.owner)
+	current, mismatch, key, observed := adapter.memberStatesFor(s, s.name, members, false)
+	mu.RUnlock()
+	return memberStateBatch{adapter: adapter, key: key, version: observed, current: current, mismatch: mismatch}
+}
+
+// broadcastMemberStateWithBatch 读取关闭/认证状态并消费批量成员复核结果；
+// 锁域保持 Client.rwMutex 内读取关闭/认证状态，避免逐成员再进入 SpaceMutex/adapter/Manager 锁链。
+func (s *Space) broadcastMemberStateWithBatch(c *Client, idx int, batch memberStateBatch) (closing, auth, current bool) {
+	if c.asyncCloseStarted.Load() {
+		return true, false, false
+	}
+	if c.rwMutex == nil {
+		return true, false, false
+	}
+	c.rwMutex.RLock()
+	if c.isClosedStatus(clientStatusFromConn(c.connState.Status())) {
+		c.rwMutex.RUnlock()
+		return true, false, false
+	}
+	auth = c.connState.IsAuth()
+	if batch.mismatch {
+		s.shadowMismatches.Add(1)
+	}
+	current = batch.current[idx]
+	c.rwMutex.RUnlock()
+	return false, auth, current
+}
+
 // broadcastMemberState 读取关闭/认证状态，并对未关闭成员在同一客户端锁域内复核成员关系版本；
 // 关闭/异步关闭成员优先静默跳过，避免无意义的 SpaceMutex/Clients 锁开销；
 // 锁序保持 Client.rwMutex -> SpaceMutex -> Clients.mu。
@@ -1371,6 +1435,10 @@ func (s *Space) broadcastMembersInto(errs *broadcastErrors, members []spaceMembe
 		messageType = websocket.TextMessage
 	}
 	recheckAuth := policy.recheck && policy.auth != nil
+	var batch memberStateBatch
+	if recheckAuth {
+		batch = s.batchMemberStates(members)
+	}
 	sendTo := func(client *Client, token uint64) error {
 		if owner == nil {
 			if frame != nil {
@@ -1392,7 +1460,7 @@ func (s *Space) broadcastMembersInto(errs *broadcastErrors, members []spaceMembe
 	// 在最终锁域内同样会被静默跳过（errSpaceMemberNotCurrent），可省去逐收件人重复加锁
 	// 与 owned 路径的租约分配。活跃成员路径保持零额外检查，避免热路径回归。
 	skipClosedFast := false
-	for _, member := range members {
+	for idx, member := range members {
 		client := member.client
 		if client == nil {
 			continue
@@ -1412,7 +1480,12 @@ func (s *Space) broadcastMembersInto(errs *broadcastErrors, members []spaceMembe
 		if recheckAuth {
 			// 回调路径：锁外执行一次 SpaceAuth 后无条件进入最终精确复核入队。
 			// 快照后退出/被删除/重加入/关闭的成员在回调前即静默跳过。
-			closing, auth, current := s.broadcastMemberState(client, member.token, member.version)
+			var closing, auth, current bool
+			if batch.stale() {
+				closing, auth, current = s.broadcastMemberState(client, member.token, member.version)
+			} else {
+				closing, auth, current = s.broadcastMemberStateWithBatch(client, idx, batch)
+			}
 			if closing || !current {
 				continue
 			}

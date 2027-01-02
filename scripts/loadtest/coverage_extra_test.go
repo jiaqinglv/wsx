@@ -520,8 +520,9 @@ type coverageNestedWriterStats struct {
 }
 
 type coverageFlatWriterStats struct {
-	WriterPoolMode  string
-	WriterPoolWakes uint64
+	WriterPoolMode    string
+	WriterPoolEnabled bool
+	WriterPoolWakes   uint64
 }
 
 func TestCoverageWriterPoolReflectionHelpers(t *testing.T) {
@@ -539,9 +540,21 @@ func TestCoverageWriterPoolReflectionHelpers(t *testing.T) {
 	if v, ok := writerPoolStatField(nested, "Mode"); !ok || v.String() != "pool" {
 		t.Fatalf("nested field = %v,%v", v, ok)
 	}
-	flat := coverageFlatWriterStats{WriterPoolMode: "perconn", WriterPoolWakes: 5}
+	flat := coverageFlatWriterStats{WriterPoolMode: "perconn", WriterPoolEnabled: true, WriterPoolWakes: 5}
 	if v, ok := writerPoolStatField(flat, "Mode"); !ok || v.String() != "perconn" {
 		t.Fatalf("flat field = %v,%v", v, ok)
+	}
+	if got := writerPoolBoolStat(nested, "Flag"); !got {
+		t.Fatal("bool stat = false, want true")
+	}
+	if got := writerPoolBoolStat(flat, "Enabled"); !got {
+		t.Fatal("flat bool stat = false, want true")
+	}
+	if got := writerPoolBoolStat(nested, "Workers"); got {
+		t.Fatal("non-bool stat = true, want false")
+	}
+	if got := writerPoolBoolStat(struct{}{}, "Enabled"); got {
+		t.Fatal("missing bool stat = true, want false")
 	}
 	if got := writerPoolStringStat(nested, "Mode"); got != "pool" {
 		t.Fatalf("string stat = %q", got)

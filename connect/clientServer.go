@@ -3,6 +3,7 @@ package connect
 import (
 	"context"
 	"errors"
+	"hash/maphash"
 	"log/slog"
 	"net/url"
 	"runtime/debug"
@@ -35,29 +36,68 @@ type WebSocketClientServer struct {
 	CloseTimeout time.Duration
 	// CloseConcurrency Stop 关闭客户端的最大并发数，<=0 使用默认 16。
 	CloseConcurrency int
+	// WritePool 可选共享写池（opt-in）；新建客户端未显式配置时继承，默认 nil 保持每连接写语义。
+	WritePool *SharedWritePool
+	// TimerScheduler 可选集中定时调度器（opt-in）；新建客户端未显式配置时继承，默认 nil 保持每连接定时器。
+	TimerScheduler *TimerScheduler
+	// ClientsRegistryMode 客户端集合实现：""/"legacy" 保持公开 Clients 兼容路径；
+	// "rcu" 启用内部权威分片 RCU 集合（公开 Clients 变为仅由组件维护的只读兼容投影）。
+	ClientsRegistryMode string
+	// CloseOwnerIndexMode 活动关闭 owner 索引实现：""/"legacy_gid" 保持既有 closingGID 分片；
+	// "owner_token" opt-in 使用活动关闭 token/epoch 映射（Server.Stop 仍无 token 入参）。
+	CloseOwnerIndexMode string
 
-	mu             sync.Mutex                  // 生命周期与初始化锁，锁顺序：mu -> RWMutex
-	stopped        bool                        // Stop 是否已完成（无在途客户端）
-	stopping       bool                        // 是否有 Stop 正在执行
-	shutdown       bool                        // 是否处于未完成的停止流程（超时后保留以便重试）
-	stopDone       chan struct{}               // 当前停止流程完成通知
-	stopErr        error                       // 最终停止聚合错误（仅成功后固化）
-	stopErrs       error                       // 跨重试累计的单客户端关闭错误
-	pendingClients []*ClientConnect            // 已超时但尚未完成关闭的客户端（等待收集聚合错误）
-	ctx            context.Context             // 启动上下文
-	clientIdx      map[*ClientConnect]int      // Clients 指针索引（受 mu/RWMutex 保护，惰性重建兼容公开字段被直接修改）
-	pendingSet     map[*ClientConnect]struct{} // pendingClients 集合索引（受 mu 保护，去重 O(1)）
-	pendingSetLen  int                         // 构建 pendingSet 时的 pendingClients 长度（惰性校验/重建）
+	clientsRegistry     *clientRegistry
+	clientsRegistryOnce sync.Once
+	closeOwnerIndexOnce sync.Once
+	closeOwnerIndex     *closeOwnerTokenIndex
+	mu                  sync.Mutex                  // 生命周期与初始化锁，锁顺序：mu -> RWMutex
+	stopped             bool                        // Stop 是否已完成（无在途客户端）
+	stopping            bool                        // 是否有 Stop 正在执行
+	shutdown            bool                        // 是否处于未完成的停止流程（超时后保留以便重试）
+	stopDone            chan struct{}               // 当前停止流程完成通知
+	stopErr             error                       // 最终停止聚合错误（仅成功后固化）
+	stopErrs            error                       // 跨重试累计的单客户端关闭错误
+	pendingClients      []*ClientConnect            // 已超时但尚未完成关闭的客户端（等待收集聚合错误）
+	ctx                 context.Context             // 启动上下文
+	clientIdx           map[*ClientConnect]int      // Clients 指针索引（受 mu/RWMutex 保护，惰性重建兼容公开字段被直接修改）
+	pendingSet          map[*ClientConnect]struct{} // pendingClients 集合索引（受 mu 保护，去重 O(1)）
+	pendingSetLen       int                         // 构建 pendingSet 时的 pendingClients 长度（惰性校验/重建）
 	// closeWorkerMu 保护 closeWorkers 与关闭 GID 索引。
-	closeWorkerMu      sync.Mutex
-	closeWorkers       map[uint64]struct{}                    // 正在执行 Stop 客户端关闭回调的 goroutine ID 集合（防回调内 Stop 自等待）
-	closingGIDMu       sync.Mutex                             // 保护 closingGIDIndex/closingGIDByClient（独立于 mu，避免客户端关闭路径反向取锁）
-	closingGIDIndex    map[uint64]map[*ClientConnect]struct{} // GID -> 正在执行关闭清理的客户端集合
-	closingGIDByClient map[*ClientConnect]uint64              // 客户端 -> 已登记 GID（增量更新与清理 O(1)）
-	registryLen        int                                    // 最近一次索引构建/更新时 Clients 的长度（检测公开字段直接修改）
-	registryCap        int                                    // 最近一次索引构建/更新时 Clients 的容量
-	registryFirst      *ClientConnect                         // 最近一次索引更新时 Clients 首元素
-	registryLast       *ClientConnect                         // 最近一次索引更新时 Clients 尾元素
+	closeWorkerMu sync.Mutex
+	closeWorkers  map[uint64]struct{} // 正在执行 Stop 客户端关闭回调的 goroutine ID 集合（防回调内 Stop 自等待）
+	// closingGIDMu 是分片 GID 索引的全局重建屏障：并发增量/查询持有读锁，
+	// 重建持有写锁，避免公开 Clients 变更时与增量更新交错；独立于 mu。
+	closingGIDMu sync.RWMutex
+	// closingGIDShards 按客户端指针分片的关闭 GID 索引（每分片独立锁），
+	// 让不同客户端的关闭/清理与查询并发执行；外部直接修改 Clients 时回退单锁重建。
+	closingGIDShards [closingGIDShardCount]closingGIDShard
+	registryLen      int            // 最近一次索引构建/更新时 Clients 的长度（检测公开字段直接修改）
+	registryCap      int            // 最近一次索引构建/更新时 Clients 的容量
+	registryFirst    *ClientConnect // 最近一次索引更新时 Clients 首元素
+	registryLast     *ClientConnect // 最近一次索引更新时 Clients 尾元素
+}
+
+const closingGIDShardCount = 16
+
+// closingGIDShard 保存同一客户端分片内的 GID 集合与客户端映射。
+type closingGIDShard struct {
+	mu       sync.Mutex
+	byGID    map[uint64]map[*ClientConnect]struct{}
+	byClient map[*ClientConnect]uint64
+}
+
+// closingGIDShardSeed 为客户端指针分片哈希提供进程级随机种子。
+var closingGIDShardSeed = maphash.MakeSeed()
+
+// closingGIDShardFor 返回客户端所属分片下标（按指针哈希，支持 GID 复用与迁移）。
+func closingGIDShardFor(client *ClientConnect) uint64 {
+	return maphash.Comparable(closingGIDShardSeed, client) & (closingGIDShardCount - 1)
+}
+
+// closingGIDShardForClient 返回客户端所在分片。
+func (s *WebSocketClientServer) closingGIDShardForClient(client *ClientConnect) *closingGIDShard {
+	return &s.closingGIDShards[closingGIDShardFor(client)]
 }
 
 // closeTimeoutOrDefault 返回生效的关闭等待超时。
@@ -86,6 +126,12 @@ func (s *WebSocketClientServer) Kind() ws.Kind {
 func (s *WebSocketClientServer) Start(ctx context.Context) error {
 	if s == nil {
 		return nil
+	}
+	if err := validateClientsRegistryMode(s.ClientsRegistryMode); err != nil {
+		return err
+	}
+	if err := validateCloseOwnerIndexMode(s.CloseOwnerIndexMode); err != nil {
+		return err
 	}
 	if ctx == nil {
 		ctx = context.Background()
@@ -282,17 +328,25 @@ func (s *WebSocketClientServer) unmarkCloseWorker(gid uint64) {
 
 // storeClosingGID 更新关闭 GID 并同步所属客户端服务器的 GID 索引。
 func (c *ClientConnect) storeClosingGID(gid uint64) {
+	c.closeOwnerToken.Store(closeOwnerTokenSeq.Add(1))
 	c.closingGID.Store(gid)
 	if srv := c.ownerServer.Load(); srv != nil {
 		srv.syncClientClosingGID(c)
+		if srv.closeOwnerIndexEnabled() {
+			srv.ownerTokenIndex().sync(srv, c)
+		}
 	}
 }
 
 // clearClosingGID 在 GID 仍匹配时清除关闭 GID 并同步服务器 GID 索引，避免 GID 复用残留。
 func (c *ClientConnect) clearClosingGID(gid uint64) {
 	if c.closingGID.CompareAndSwap(gid, 0) {
+		c.closeOwnerToken.Store(0)
 		if srv := c.ownerServer.Load(); srv != nil {
 			srv.syncClientClosingGID(c)
+			if srv.closeOwnerIndexEnabled() {
+				srv.ownerTokenIndex().sync(srv, c)
+			}
 		}
 	}
 }
@@ -309,35 +363,87 @@ func (s *WebSocketClientServer) claimClientOwner(client *ClientConnect) bool {
 	return client.ownerServer.CompareAndSwap(nil, s)
 }
 
+// indexClosingGIDShardLocked 将客户端以 gid 登记到指定分片；调用方需持有 shard.mu。
+func (s *WebSocketClientServer) indexClosingGIDShardLocked(shard *closingGIDShard, client *ClientConnect, gid uint64) {
+	if client == nil || gid == 0 {
+		return
+	}
+	if shard.byGID == nil {
+		shard.byGID = make(map[uint64]map[*ClientConnect]struct{})
+	}
+	set := shard.byGID[gid]
+	if set == nil {
+		set = make(map[*ClientConnect]struct{})
+		shard.byGID[gid] = set
+	}
+	set[client] = struct{}{}
+	if shard.byClient == nil {
+		shard.byClient = make(map[*ClientConnect]uint64)
+	}
+	shard.byClient[client] = gid
+}
+
 // indexClosingGIDLocked 将客户端以 gid 登记到本 Server 的 GID 索引；调用方需持有 closingGIDMu。
 func (s *WebSocketClientServer) indexClosingGIDLocked(client *ClientConnect, gid uint64) {
 	if client == nil || gid == 0 {
 		return
 	}
-	if s.closingGIDIndex == nil {
-		s.closingGIDIndex = make(map[uint64]map[*ClientConnect]struct{})
-	}
-	set := s.closingGIDIndex[gid]
-	if set == nil {
-		set = make(map[*ClientConnect]struct{})
-		s.closingGIDIndex[gid] = set
-	}
-	set[client] = struct{}{}
-	if s.closingGIDByClient == nil {
-		s.closingGIDByClient = make(map[*ClientConnect]uint64)
-	}
-	s.closingGIDByClient[client] = gid
+	shard := s.closingGIDShardForClient(client)
+	shard.mu.Lock()
+	s.indexClosingGIDShardLocked(shard, client, gid)
+	shard.mu.Unlock()
 }
 
-// syncClientClosingGID 以客户端当前 closingGID 为准增量刷新服务器 GID 索引。
+// removeClosingGIDIndexShardLocked 从指定分片移除客户端；调用方需持有 shard.mu。
+func (s *WebSocketClientServer) removeClosingGIDIndexShardLocked(shard *closingGIDShard, client *ClientConnect) {
+	gid, ok := shard.byClient[client]
+	if !ok {
+		return
+	}
+	delete(shard.byClient, client)
+	set := shard.byGID[gid]
+	delete(set, client)
+	if len(set) == 0 {
+		delete(shard.byGID, gid)
+	}
+}
+
+// removeClosingGIDIndexLocked 从客户端所属分片移除客户端；调用方需持有 closingGIDMu。
+func (s *WebSocketClientServer) removeClosingGIDIndexLocked(client *ClientConnect) {
+	if client == nil {
+		return
+	}
+	shard := s.closingGIDShardForClient(client)
+	shard.mu.Lock()
+	s.removeClosingGIDIndexShardLocked(shard, client)
+	shard.mu.Unlock()
+}
+
+// removeClientClosingGIDIndex 在关闭 GID 索引中清理已移除客户端（不依赖 mu/RWMutex）。
+func (s *WebSocketClientServer) removeClientClosingGIDIndex(client *ClientConnect) {
+	if client == nil {
+		return
+	}
+	s.closingGIDMu.RLock()
+	shard := s.closingGIDShardForClient(client)
+	shard.mu.Lock()
+	s.removeClosingGIDIndexShardLocked(shard, client)
+	shard.mu.Unlock()
+	s.closingGIDMu.RUnlock()
+}
+
+// syncClientClosingGID 以客户端当前 closingGID 为准增量刷新所属分片索引。
 func (s *WebSocketClientServer) syncClientClosingGID(client *ClientConnect) {
 	if s == nil || client == nil {
 		return
 	}
-	s.closingGIDMu.Lock()
-	defer s.closingGIDMu.Unlock()
+	s.closingGIDMu.RLock()
+	defer s.closingGIDMu.RUnlock()
+	shard := s.closingGIDShardForClient(client)
+	shard.mu.Lock()
+	defer shard.mu.Unlock()
 	// 客户端可能已被移除/解绑：确保从索引删除且不再回加。
-	s.removeClosingGIDIndexLocked(client)
+	s.removeClosingGIDIndexShardLocked(shard, client)
 	if client.ownerServer.Load() != s {
 		return
 	}
@@ -345,28 +451,14 @@ func (s *WebSocketClientServer) syncClientClosingGID(client *ClientConnect) {
 	if gid == 0 {
 		return
 	}
-	s.indexClosingGIDLocked(client, gid)
+	s.indexClosingGIDShardLocked(shard, client, gid)
 }
 
-// removeClosingGIDIndexLocked 从 GID 索引移除客户端；调用方需持有 closingGIDMu。
-func (s *WebSocketClientServer) removeClosingGIDIndexLocked(client *ClientConnect) {
-	gid, ok := s.closingGIDByClient[client]
-	if !ok {
-		return
-	}
-	delete(s.closingGIDByClient, client)
-	set := s.closingGIDIndex[gid]
-	delete(set, client)
-	if len(set) == 0 {
-		delete(s.closingGIDIndex, gid)
-	}
-}
-
-// rebuildClosingGIDIndexLocked 依据当前 Clients 重建 GID 索引；调用方需持有 closingGIDMu。
+// rebuildClosingGIDIndexLocked 依据当前 Clients 重建全部分片 GID 索引；调用方需持有 closingGIDMu 写锁。
 // 同时校正空归属客户端的 owner（不抢占其他 Server 归属），保证后续增量更新命中本 Server。
 func (s *WebSocketClientServer) rebuildClosingGIDIndexLocked() {
-	idx := make(map[uint64]map[*ClientConnect]struct{})
-	byClient := make(map[*ClientConnect]uint64)
+	var byGID [closingGIDShardCount]map[uint64]map[*ClientConnect]struct{}
+	var byClient [closingGIDShardCount]map[*ClientConnect]uint64
 	for _, client := range s.Clients {
 		if client == nil {
 			continue
@@ -376,21 +468,28 @@ func (s *WebSocketClientServer) rebuildClosingGIDIndexLocked() {
 			continue
 		}
 		s.claimClientOwner(client)
-		set := idx[gid]
+		idx := closingGIDShardFor(client)
+		if byGID[idx] == nil {
+			byGID[idx] = make(map[uint64]map[*ClientConnect]struct{})
+		}
+		set := byGID[idx][gid]
 		if set == nil {
 			set = make(map[*ClientConnect]struct{})
-			idx[gid] = set
+			byGID[idx][gid] = set
 		}
 		set[client] = struct{}{}
-		byClient[client] = gid
+		if byClient[idx] == nil {
+			byClient[idx] = make(map[*ClientConnect]uint64)
+		}
+		byClient[idx][client] = gid
 	}
-	if len(idx) == 0 {
-		s.closingGIDIndex = nil
-		s.closingGIDByClient = nil
-		return
+	for i := range s.closingGIDShards {
+		shard := &s.closingGIDShards[i]
+		shard.mu.Lock()
+		shard.byGID = byGID[i]
+		shard.byClient = byClient[i]
+		shard.mu.Unlock()
 	}
-	s.closingGIDIndex = idx
-	s.closingGIDByClient = byClient
 }
 
 // noteClientRegistrySignatureLocked 记录当前 Clients 切片签名用于检测外部直接修改。
@@ -421,9 +520,17 @@ func (s *WebSocketClientServer) clientRegistryChangedLocked() bool {
 }
 
 // clientInRegistryLocked 返回客户端是否仍在当前公开 Clients 列表中；调用方需持有 RWMutex 读锁或写锁。
+// 优先使用 clientIdx O(1) 命中；公开 Clients 被外部原地替换/重排或索引缺失导致失配时
+// 回退线性扫描，保持与直接修改公开字段兼容的既有语义。
 func (s *WebSocketClientServer) clientInRegistryLocked(client *ClientConnect) bool {
 	if client == nil {
 		return false
+	}
+	if s.clientsRegistryEnabled() {
+		return s.rcuRegistry().contains(client)
+	}
+	if idx, ok := s.clientIdx[client]; ok && idx >= 0 && idx < len(s.Clients) && s.Clients[idx] == client {
+		return true
 	}
 	for _, cur := range s.Clients {
 		if cur == client {
@@ -433,22 +540,59 @@ func (s *WebSocketClientServer) clientInRegistryLocked(client *ClientConnect) bo
 	return false
 }
 
-// dropClosingGIDCandidateLocked 从指定 gid 索引移除失效候选，避免陈旧/错配条目残留。
-// 调用方需持有 closingGIDMu。
+// dropClosingGIDCandidateShardLocked 从指定分片移除失效候选，避免陈旧/错配条目残留。
+// 调用方需持有 shard.mu。
+func (s *WebSocketClientServer) dropClosingGIDCandidateShardLocked(shard *closingGIDShard, client *ClientConnect, gid uint64) {
+	if client == nil {
+		return
+	}
+	if indexed, ok := shard.byClient[client]; ok && indexed == gid {
+		s.removeClosingGIDIndexShardLocked(shard, client)
+		return
+	}
+	if set := shard.byGID[gid]; set != nil {
+		delete(set, client)
+		if len(set) == 0 {
+			delete(shard.byGID, gid)
+		}
+	}
+}
+
+// dropClosingGIDCandidateLocked 从客户端所属分片移除失效候选；调用方需持有 closingGIDMu。
 func (s *WebSocketClientServer) dropClosingGIDCandidateLocked(client *ClientConnect, gid uint64) {
 	if client == nil {
 		return
 	}
-	if indexed, ok := s.closingGIDByClient[client]; ok && indexed == gid {
-		s.removeClosingGIDIndexLocked(client)
-		return
-	}
-	if set := s.closingGIDIndex[gid]; set != nil {
-		delete(set, client)
-		if len(set) == 0 {
-			delete(s.closingGIDIndex, gid)
+	shard := s.closingGIDShardForClient(client)
+	shard.mu.Lock()
+	s.dropClosingGIDCandidateShardLocked(shard, client, gid)
+	shard.mu.Unlock()
+}
+
+// hasClientClosingInShardLocked 在单个分片内查询目标 GID 的有效关闭候选，
+// 同时清理该分片内全部陈旧/错配候选（避免 GID 复用残留）。
+func (s *WebSocketClientServer) hasClientClosingInShardLocked(shard *closingGIDShard, gid uint64) bool {
+	shard.mu.Lock()
+	defer shard.mu.Unlock()
+	found := false
+	for client := range shard.byGID[gid] {
+		if client != nil && client.closingGID.Load() == gid {
+			if s.clientInRegistryLocked(client) {
+				// 命中有效成员：校正空 owner（不抢占其他 Server），后续增量更新可继续生效。
+				s.claimClientOwner(client)
+				found = true
+				continue
+			}
+			// 外部已从 Clients 移除但 owner 仍指向本 Server：清理索引与归属，避免假阳性。
+			s.dropClosingGIDCandidateShardLocked(shard, client, gid)
+			if client.ownerServer.Load() == s {
+				client.ownerServer.CompareAndSwap(s, nil)
+			}
+			continue
 		}
+		s.dropClosingGIDCandidateShardLocked(shard, client, gid)
 	}
+	return found
 }
 
 // hasClientClosingByGIDLocked 返回当前 goroutine 是否正在执行某个已跟踪客户端的关闭回调。
@@ -462,28 +606,26 @@ func (s *WebSocketClientServer) hasClientClosingByGIDLocked(gid uint64) bool {
 		s.RWMutex.RLock()
 		defer s.RWMutex.RUnlock()
 	}
-	s.closingGIDMu.Lock()
-	defer s.closingGIDMu.Unlock()
+	if s.closeOwnerIndexEnabled() {
+		return s.hasClientClosingByOwnerTokenLocked(gid)
+	}
 	if s.clientRegistryChangedLocked() {
+		s.closingGIDMu.Lock()
 		s.rebuildClientIndexLocked()
 		s.rebuildClosingGIDIndexLocked()
 		s.noteClientRegistrySignatureLocked()
+		s.closingGIDMu.Unlock()
 	}
-	for client := range s.closingGIDIndex[gid] {
-		if client != nil && client.closingGID.Load() == gid && s.clientInRegistryLocked(client) {
-			// 命中有效成员：校正空 owner（不抢占其他 Server），后续增量更新可继续生效。
-			s.claimClientOwner(client)
-			return true
+	s.closingGIDMu.RLock()
+	defer s.closingGIDMu.RUnlock()
+	found := false
+	for i := range s.closingGIDShards {
+		if s.hasClientClosingInShardLocked(&s.closingGIDShards[i], gid) {
+			found = true
 		}
-		if client != nil && client.closingGID.Load() == gid {
-			// 外部已从 Clients 移除但 owner 仍指向本 Server：清理索引与归属，避免假阳性。
-			s.dropClosingGIDCandidateLocked(client, gid)
-			if client.ownerServer.Load() == s {
-				client.ownerServer.CompareAndSwap(s, nil)
-			}
-			continue
-		}
-		s.dropClosingGIDCandidateLocked(client, gid)
+	}
+	if found {
+		return true
 	}
 	// 索引未命中或候选全部失效：回退扫描当前 Clients 保证兼容语义。
 	for _, client := range s.Clients {
@@ -586,6 +728,9 @@ func (s *WebSocketClientServer) collectPendingLocked() error {
 
 // hasClientsLocked 在持有 s.mu 时检查是否仍有非 nil 客户端；内部按锁顺序获取 RWMutex。
 func (s *WebSocketClientServer) hasClientsLocked() bool {
+	if s.clientsRegistryEnabled() {
+		return s.rcuRegistry().len() > 0
+	}
 	rw := s.RWMutex
 	if rw != nil {
 		rw.RLock()
@@ -771,6 +916,9 @@ func (c *ClientConnect) closeComplete() bool {
 
 // snapshotClients 返回当前客户端快照，并清理 nil 占位项。
 func (s *WebSocketClientServer) snapshotClients() []*ClientConnect {
+	if s.clientsRegistryEnabled() {
+		return s.rcuRegistry().snapshot()
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	rw := s.RWMutex
@@ -855,12 +1003,16 @@ func (s *WebSocketClientServer) removeClient(client *ClientConnect) {
 	}
 	// 仅解绑归属于本 Server 的 owner，避免同一客户端被多个 Server 共享时破坏其他 Server 索引；
 	// 并清理本 Server 的 GID 索引，后续即使重建索引也不会回加已移除客户端。
+	if s.clientsRegistryEnabled() {
+		s.rcuRegistry().remove(client)
+	}
 	if client.ownerServer.Load() == s {
 		client.ownerServer.CompareAndSwap(s, nil)
 	}
-	s.closingGIDMu.Lock()
-	s.removeClosingGIDIndexLocked(client)
-	s.closingGIDMu.Unlock()
+	if s.closeOwnerIndexEnabled() {
+		s.ownerTokenIndex().removeClient(client)
+	}
+	s.removeClientClosingGIDIndex(client)
 	registryChanged := s.clientRegistryChangedLocked()
 	if registryChanged {
 		s.rebuildClientIndexLocked()
@@ -943,6 +1095,12 @@ func (s *WebSocketClientServer) NewClientConnect(
 	if conf == nil {
 		return nil, configError(ws.ConfigErrorCodeNil, "config is nil")
 	}
+	if err := validateClientsRegistryMode(s.ClientsRegistryMode); err != nil {
+		return nil, err
+	}
+	if err := validateCloseOwnerIndexMode(s.CloseOwnerIndexMode); err != nil {
+		return nil, err
+	}
 
 	s.mu.Lock()
 	if s.stopped || s.stopping || s.shutdown {
@@ -959,6 +1117,12 @@ func (s *WebSocketClientServer) NewClientConnect(
 	clientConf := *conf
 	if clientConf.Logger == nil && s.Logger != nil {
 		clientConf.Logger = s.Logger
+	}
+	if clientConf.WritePool == nil {
+		clientConf.WritePool = s.WritePool
+	}
+	if clientConf.TimerScheduler == nil {
+		clientConf.TimerScheduler = s.TimerScheduler
 	}
 	s.mu.Unlock()
 
@@ -1020,6 +1184,9 @@ func (s *WebSocketClientServer) NewClientConnect(
 	s.Clients = append(s.Clients, clientConnect)
 	s.clientIdx[clientConnect] = len(s.Clients) - 1
 	s.noteClientRegistrySignatureLocked()
+	if s.clientsRegistryEnabled() {
+		s.rcuRegistry().add(clientConnect)
+	}
 	s.RWMutex.Unlock()
 	s.mu.Unlock()
 

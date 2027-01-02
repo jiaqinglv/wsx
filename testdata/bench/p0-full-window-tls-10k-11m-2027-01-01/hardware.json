@@ -1,0 +1,22 @@
+{
+  "generated_at": "2027-01-01T14:29:03Z",
+  "platform": "Linux-6.6.165-1-MANJARO-x86_64-with-glibc2.44",
+  "system": "Linux",
+  "machine": "x86_64",
+  "cpu_model": "Intel(R) N100",
+  "cpu_count": 4,
+  "kernel_release": "6.6.165-1-MANJARO",
+  "kernel_version": "#1 SMP PREEMPT_DYNAMIC Mon Dec 14 17:38:09 UTC 2026",
+  "mem_total_kb": 16151808,
+  "go_version": "go1.27.5-X:nodwarf5",
+  "runner": {
+    "github_actions": "",
+    "runner_os": "",
+    "runner_arch": "",
+    "runner_environment": "",
+    "runner_name": "",
+    "image_os": "",
+    "image_version": "",
+    "ci": ""
+  }
+}

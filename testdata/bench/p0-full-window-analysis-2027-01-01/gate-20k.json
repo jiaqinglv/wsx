@@ -1,0 +1,205 @@
+{
+  "available_after_warmup_seconds": 628.004,
+  "checks": {
+    "rss_stable_5pct": true,
+    "rss_window2_median_delta_pct": 0.2505,
+    "snapshot_coverage_ok": true,
+    "thirty_minute_growth_check_covered": false,
+    "window1_full": true,
+    "window2_full": true
+  },
+  "disclaimer": "Local loopback steady-window analysis only; NOT external review, certification, sign-off or complete P0 baseline.",
+  "driver": {
+    "final": {
+      "auth_send_errors": 0,
+      "callback_errors": 0,
+      "connect_errors": 0,
+      "stop_reason": ""
+    },
+    "note": "driver stage latency/complete metrics cover the whole hold (including warmup); server snapshots provide the steady-window resource statistics",
+    "stage_metrics": {
+      "bcast_complete_pct": 100,
+      "bcast_errors": 0,
+      "bcast_p50_us": 113590,
+      "bcast_p95_us": 187030,
+      "bcast_p99_us": 258080,
+      "echo_complete_pct": 100,
+      "echo_errs": 0,
+      "echo_p50_us": 350,
+      "echo_p95_us": 35810,
+      "echo_p99_us": 64830,
+      "parse_errs": 0
+    },
+    "stages": [
+      {
+        "connected": 20000,
+        "hold_ms": 660002,
+        "reason": null,
+        "resources": {
+          "cpu_cores": 0.8742391545264651,
+          "fds": 20007,
+          "gc_delta": 67,
+          "goroutines_after": 40006,
+          "goroutines_peak": 60006,
+          "heap_after_kb": 372748,
+          "heap_peak_kb": 611812,
+          "rss_kb": 961268,
+          "rss_peak_kb": 961268
+        },
+        "status": "pass",
+        "target": 20000
+      }
+    ]
+  },
+  "notes": [
+    "30-minute monotonic-growth Soak window (>=1830s steady) is not covered by this run"
+  ],
+  "required_end_ms": 634002,
+  "run_dir": "<RUN_DIR>",
+  "snapshot_count": 334,
+  "steady_end_ms": 662006,
+  "steady_snapshot_count": 330,
+  "steady_span_seconds": 658.004,
+  "steady_start_ms": 4002,
+  "target": 20000,
+  "warmup_seconds": 30,
+  "window_seconds": 300,
+  "windows": {
+    "window1": {
+      "actual_seconds": 300.0,
+      "end_ms": 334002,
+      "metrics": {
+        "fds": {
+          "coverage_ratio": 1.0,
+          "delta": 0.0,
+          "delta_pct": 0.0,
+          "first": 20008.0,
+          "last": 20008.0,
+          "max": 20008.0,
+          "mean": 20008.0,
+          "median": 20008.0,
+          "min": 20008.0,
+          "monotonic_increase_ratio": 0.0,
+          "samples": 150,
+          "window_end_ms": 334002,
+          "window_start_ms": 34002
+        },
+        "goroutines": {
+          "coverage_ratio": 1.0,
+          "delta": 0.0,
+          "delta_pct": 0.0,
+          "first": 40009.0,
+          "last": 40009.0,
+          "max": 40009.0,
+          "mean": 40009.0,
+          "median": 40009.0,
+          "min": 40009.0,
+          "monotonic_increase_ratio": 0.0,
+          "samples": 150,
+          "window_end_ms": 334002,
+          "window_start_ms": 34002
+        },
+        "heap_kb": {
+          "coverage_ratio": 1.0,
+          "delta": -126540.0,
+          "delta_pct": -28.3779,
+          "first": 445911.0,
+          "last": 319371.0,
+          "max": 528518.0,
+          "mean": 384130.567,
+          "median": 385647.0,
+          "min": 250019.0,
+          "monotonic_increase_ratio": 0.8523,
+          "samples": 150,
+          "window_end_ms": 334002,
+          "window_start_ms": 34002
+        },
+        "rss_kb": {
+          "coverage_ratio": 1.0,
+          "delta": 79540.0,
+          "delta_pct": 9.461,
+          "first": 840716.0,
+          "last": 920256.0,
+          "max": 920256.0,
+          "mean": 908684.453,
+          "median": 917992.0,
+          "min": 840716.0,
+          "monotonic_increase_ratio": 0.1946,
+          "samples": 150,
+          "window_end_ms": 334002,
+          "window_start_ms": 34002
+        }
+      },
+      "required_seconds": 300,
+      "start_ms": 34002
+    },
+    "window2": {
+      "actual_seconds": 300.0,
+      "end_ms": 634002,
+      "metrics": {
+        "fds": {
+          "coverage_ratio": 1.0,
+          "delta": 0.0,
+          "delta_pct": 0.0,
+          "first": 20008.0,
+          "last": 20008.0,
+          "max": 20008.0,
+          "mean": 20008.0,
+          "median": 20008.0,
+          "min": 20008.0,
+          "monotonic_increase_ratio": 0.0,
+          "samples": 150,
+          "window_end_ms": 634002,
+          "window_start_ms": 334002
+        },
+        "goroutines": {
+          "coverage_ratio": 1.0,
+          "delta": 0.0,
+          "delta_pct": 0.0,
+          "first": 40009.0,
+          "last": 40009.0,
+          "max": 40009.0,
+          "mean": 40009.0,
+          "median": 40009.0,
+          "min": 40009.0,
+          "monotonic_increase_ratio": 0.0,
+          "samples": 150,
+          "window_end_ms": 634002,
+          "window_start_ms": 334002
+        },
+        "heap_kb": {
+          "coverage_ratio": 1.0,
+          "delta": -98285.0,
+          "delta_pct": -27.7646,
+          "first": 353994.0,
+          "last": 255709.0,
+          "max": 514336.0,
+          "mean": 383678.24,
+          "median": 387205.5,
+          "min": 248517.0,
+          "monotonic_increase_ratio": 0.8591,
+          "samples": 150,
+          "window_end_ms": 634002,
+          "window_start_ms": 334002
+        },
+        "rss_kb": {
+          "coverage_ratio": 1.0,
+          "delta": 36.0,
+          "delta_pct": 0.0039,
+          "first": 920256.0,
+          "last": 920292.0,
+          "max": 920292.0,
+          "mean": 920290.853,
+          "median": 920292.0,
+          "min": 920256.0,
+          "monotonic_increase_ratio": 0.0134,
+          "samples": 150,
+          "window_end_ms": 634002,
+          "window_start_ms": 334002
+        }
+      },
+      "required_seconds": 300,
+      "start_ms": 334002
+    }
+  }
+}

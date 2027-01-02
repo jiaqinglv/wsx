@@ -21,6 +21,7 @@ import (
 	"github.com/jiaqinglv/wsx/internal/faultpoint"
 	"github.com/jiaqinglv/wsx/internal/logsample"
 	"github.com/jiaqinglv/wsx/internal/pkg/pool"
+	"github.com/jiaqinglv/wsx/internal/protocol"
 )
 
 // ClientConnect 客户端连接。
@@ -56,7 +57,11 @@ type ClientConnect struct {
 	event              *ws.ClientEvents // 事件监听
 	conn               *websocket.Conn  // 连接（异步发送队列模式下外部不得直接写 Conn）
 	rwMutex            *sync.RWMutex    // 客户端读写锁-指针以便零值/手工构造兼容
-	sendMutex          *sync.Mutex      // 客户端发送锁（仅串行化网络写；异步模式下仅单写 worker 短暂持有）
+	sendMutex          *sync.Mutex      // 客户端发送锁（legacy 直接写路径串行化；统一引擎改用 engineWrite 归属标记）
+	engineWriteMu      sync.Mutex       // 统一写引擎写归属状态锁（仅保护忙标记/等待队列，不跨网络 I/O 持有）
+	engineWriteCond    *sync.Cond       // 统一写引擎写归属等待条件变量
+	engineWriteBusy    bool             // 统一写引擎是否有写者正在执行网络 I/O（不持锁 I/O）
+	engineWriteWaiters int              // 等待写归属的调用方数量（仅状态锁内读写）
 	callbackMu         sync.RWMutex     // 保护导出回调字段的并发读写（SetOn* 与内部 getter）
 
 	eventMu              sync.RWMutex                    // 事件表读写锁
@@ -85,6 +90,7 @@ type ClientConnect struct {
 	eventResolver        func(string) *ws.ClientEvent    // 动态事件解析（重连代理使用，优先于本地事件表）
 	eventNameWhitelist   []string                        // 可选事件名白名单
 	malformedFramePolicy string                          // 畸形帧策略（v2 默认 ""/"strict" 立即关闭；"default"/"lenient" 兼容继续）
+	malformedFrames      atomic.Uint64                   // 畸形帧累计计数（default 达到共享阈值断开连接）
 	proto                atomic.Pointer[connectProtocol] // 连接级协议版本锁定/心跳帧缓存
 	reportMu             sync.Mutex                      // 串行化跨 goroutine 的 OnError 回调
 	reportGID            atomic.Uint64                   // 正在执行 OnError 的 goroutine ID（按 goroutine 防重入）
@@ -92,8 +98,13 @@ type ClientConnect struct {
 	pingOwnerGID         atomic.Uint64                   // 正在执行控制帧 Ping 回调的 goroutine ID
 	pingReplied          atomic.Bool                     // OnPing 回调内是否已主动回复 Pong
 	closingGID           atomic.Uint64                   // 正在执行关闭清理的 goroutine ID（防回调内自等待）
+	closeOwnerToken      atomic.Uint64                   // 活动关闭 owner token/epoch（opt-in 索引校验）
+	sessionGeneration    atomic.Uint64                   // 重连会话代际（supervisor 模式 epoch fencing）
 	workerGID            atomic.Uint64                   // 异步单写 worker goroutine ID（防 worker/回调内重入 Close 自等待）
 	sendQueue            *sendQueue                      // 异步有界发送队列；nil 表示默认同步模式
+	authGateMode         string                          // AUTH 门闸兼容模式（构造期快照）
+	timerScheduler       *TimerScheduler                 // 可选集中定时调度器（opt-in）
+	writePool            *SharedWritePool                // 可选共享写池（opt-in）
 	onAsyncSendError     func(SendFailure)               // 异步发送失败聚合回调（仅异步队列启用）
 	errorNotifyQueueSize int                             // 异步错误通知有界队列容量（0 默认 16）
 	asyncConnCloseOnce   sync.Once                       // 异步模式连接只关闭一次（排空/强制关闭/收尾共享）
@@ -186,6 +197,20 @@ type ClientConfig struct {
 	EventNameWhitelist []string `json:"event_name_whitelist,omitempty"`
 	// SendQueue 可选有界异步发送队列配置；零值保持同步写行为。
 	SendQueue SendQueueConfig `json:"send_queue,omitempty"`
+	// WriteEngineMode 写引擎模式：""/"legacy" 保持默认路径；"single_writer" 启用每连接
+	// 统一单写引擎（所有网络写经唯一 writer owner，同步 Send 等待真实写结果，opt-in）。
+	WriteEngineMode string `json:"write_engine_mode,omitempty"`
+	// AuthGateMode AUTH 门闸兼容模式：""/"legacy_compat" 保持既有同步/异步行为差异；
+	// "unified_gate" opt-in 在 legacy 同步写路径也强制认证前置门闸。
+	// NoAuth=true 或 SendAuthData(nil/空) 本地直接就绪例外恒成立，控制帧不受门闸约束。
+	AuthGateMode string `json:"auth_gate_mode,omitempty"`
+	// WriteBatchMode 写批处理模式：""/"single_frame" 保持单帧串行写；
+	// "framed_batch" 依 D2 未启用，配置会返回配置错误。
+	WriteBatchMode string `json:"write_batch_mode,omitempty"`
+	// TimerScheduler 可选集中定时调度器（opt-in）；为 nil 时保持每连接独立定时器语义。
+	TimerScheduler *TimerScheduler `json:"-"`
+	// WritePool 可选共享写池（opt-in，仅写入队列/单写 worker 路径）；为 nil 保持每连接写语义。
+	WritePool *SharedWritePool `json:"-"`
 	// LogSampleEnabled 是否为该客户端日志启用采样包装；默认 false（关闭时原样使用 Logger，零额外包装）。
 	LogSampleEnabled bool `json:"log_sample_enabled"`
 	// LogSampleFirst 为每个采样窗口内每个键首次放行条数；0 默认 1，负数校验失败。
@@ -795,8 +820,8 @@ func (c *ClientConnect) writeMessage(messageType int, data []byte) error {
 	if c == nil || c.sendMutex == nil {
 		return errors.New("client is nil")
 	}
-	c.sendMutex.Lock()
-	defer c.sendMutex.Unlock()
+	unlock := c.lockWritePath()
+	defer unlock()
 
 	conn, status := c.getConn()
 	if conn == nil || c.isClosedStatus(status) {
@@ -810,6 +835,9 @@ func (c *ClientConnect) writeMessage(messageType int, data []byte) error {
 
 // Ping Ping客户端-查看是否在线（控制帧不取 SendMutex）。
 func (c *ClientConnect) Ping(appData string) error {
+	if c.unifiedWriterEnabled() {
+		return c.submitEngineControl(websocket.PingMessage, []byte(appData))
+	}
 	conn, status := c.getConn()
 	if conn == nil || c.isClosedStatus(status) {
 		return errConnectionClosed
@@ -819,11 +847,18 @@ func (c *ClientConnect) Ping(appData string) error {
 
 // Pong 对客户端的ping命令进行返回（控制帧不取 SendMutex）。
 func (c *ClientConnect) Pong(appData string) error {
-	conn, status := c.getConn()
-	if conn == nil || c.isClosedStatus(status) {
-		return errConnectionClosed
+	var err error
+	if c.unifiedWriterEnabled() {
+		err = c.submitEngineControl(websocket.PongMessage, []byte(appData))
+	} else {
+		var conn *websocket.Conn
+		var status ws.ClientStatus
+		conn, status = c.getConn()
+		if conn == nil || c.isClosedStatus(status) {
+			return errConnectionClosed
+		}
+		err = conn.WriteControl(websocket.PongMessage, []byte(appData), time.Now().Add(c.controlTimeout()))
 	}
-	err := conn.WriteControl(websocket.PongMessage, []byte(appData), time.Now().Add(c.controlTimeout()))
 	if err == nil {
 		if gid := c.pingOwnerGID.Load(); gid != 0 && gid == currentGoroutineID() {
 			c.pingReplied.Store(true)
@@ -1027,7 +1062,13 @@ func (c *ClientConnect) Send(m ws.ClientMessage) error {
 		return err
 	}
 	if c != nil && c.sendQueue != nil {
+		if c.sendQueue.syncWait {
+			return c.submitSingleWriterSync(context.Background(), websocket.BinaryMessage, *m.Message, nil)
+		}
 		return c.enqueueAsyncDataCopyContext(context.Background(), websocket.BinaryMessage, *m.Message)
+	}
+	if err := c.checkDataAuthGate(); err != nil {
+		return err
 	}
 	return c.writeMessage(websocket.BinaryMessage, *(m.Message))
 }
@@ -1043,7 +1084,13 @@ func (c *ClientConnect) SendBytes(m *[]byte) error {
 		return err
 	}
 	if c != nil && c.sendQueue != nil {
+		if c.sendQueue.syncWait {
+			return c.submitSingleWriterSync(context.Background(), websocket.BinaryMessage, *m, nil)
+		}
 		return c.enqueueAsyncDataCopyContext(context.Background(), websocket.BinaryMessage, *m)
+	}
+	if err := c.checkDataAuthGate(); err != nil {
+		return err
 	}
 	return c.writeMessage(websocket.BinaryMessage, *m)
 }
@@ -1055,7 +1102,13 @@ func (c *ClientConnect) SendText(m *[]byte) error {
 		return ws.NewError(ws.ErrorCategoryMessage, ws.ErrorCodeInvalidArgument, "message is nil", ws.ErrInvalidMessage)
 	}
 	if c != nil && c.sendQueue != nil {
+		if c.sendQueue.syncWait {
+			return c.submitSingleWriterSync(context.Background(), websocket.TextMessage, *m, nil)
+		}
 		return c.enqueueAsyncDataCopyContext(context.Background(), websocket.TextMessage, *m)
+	}
+	if err := c.checkDataAuthGate(); err != nil {
+		return err
 	}
 	return c.writeMessage(websocket.TextMessage, *m)
 }
@@ -1072,7 +1125,13 @@ func (c *ClientConnect) SendData(Type ws.ClientMessageType, data any) error {
 		return err
 	}
 	if c != nil && c.sendQueue != nil {
+		if c.sendQueue.syncWait {
+			return c.submitSingleWriterSync(context.Background(), websocket.BinaryMessage, frame, nil)
+		}
 		return c.enqueueAsyncData(websocket.BinaryMessage, frame)
+	}
+	if err := c.checkDataAuthGate(); err != nil {
+		return err
 	}
 	return c.writeMessage(websocket.BinaryMessage, frame)
 }
@@ -1087,7 +1146,13 @@ func (c *ClientConnect) writeOrEnqueueContext(ctx context.Context, messageType i
 		return err
 	}
 	if c != nil && c.sendQueue != nil {
+		if c.sendQueue.syncWait {
+			return c.submitSingleWriterSync(ctx, messageType, data, nil)
+		}
 		return c.enqueueAsyncDataCopyContext(ctx, messageType, data)
+	}
+	if err := c.checkDataAuthGate(); err != nil {
+		return err
 	}
 	return c.writeMessage(messageType, data)
 }
@@ -1138,14 +1203,20 @@ func (c *ClientConnect) SendDataContext(ctx context.Context, Type ws.ClientMessa
 		return err
 	}
 	if c != nil && c.sendQueue != nil {
+		if c.sendQueue.syncWait {
+			return c.submitSingleWriterSync(ctx, websocket.BinaryMessage, frame, nil)
+		}
 		return c.enqueueAsyncDataContext(ctx, websocket.BinaryMessage, frame)
+	}
+	if err := c.checkDataAuthGate(); err != nil {
+		return err
 	}
 	return c.writeMessage(websocket.BinaryMessage, frame)
 }
 
 // SendQueueStats 返回异步发送队列只读快照；未启用 SendQueue 时返回零值。
 func (c *ClientConnect) SendQueueStats() SendQueueStats {
-	if c == nil || c.sendQueue == nil {
+	if c == nil || c.sendQueue == nil || !c.sendQueue.asyncEnabled {
 		return SendQueueStats{}
 	}
 	q := c.sendQueue
@@ -1689,6 +1760,9 @@ func (c *ClientConnect) writeControlPong(data []byte) error {
 	if conn == nil || c.isClosedStatus(status) {
 		return nil
 	}
+	if c.unifiedWriterEnabled() {
+		return c.submitEngineControl(websocket.PongMessage, data)
+	}
 	return conn.WriteControl(websocket.PongMessage, data, time.Now().Add(c.controlTimeout()))
 }
 
@@ -1714,17 +1788,25 @@ func (c *ClientConnect) closeReasonValue() error {
 	return c.closeReason
 }
 
-// reportMalformed 上报畸形帧并按 MalformedFramePolicy 决定是否继续读循环：
-// v2 默认严格（""/"strict" 关闭连接并结束读循环），"default"/"lenient" 兼容继续。
+// reportMalformed 上报畸形帧并按共享策略决定是否继续读循环：
+// v2 默认严格（""/"strict" 关闭连接并结束读循环），"default" 达到连接级阈值后关闭，
+// "lenient" 仅上报不因阈值关闭。
 func (c *ClientConnect) reportMalformed(et ws.EventError, err error) bool {
+	c.malformedFrames.Add(1)
 	c.reportErrorAsync(et, err)
-	switch c.malformedFramePolicy {
-	case "default", "lenient":
+	if protocol.DecideMalformedFrame(c.malformedFramePolicy, int64(c.malformedFrames.Load())) {
 		return true
-	default:
-		_ = c.Close()
-		return false
 	}
+	_ = c.Close()
+	return false
+}
+
+// decodeErrorEvent 将解码错误按共享分类映射为公开事件错误码。
+func (c *ClientConnect) decodeErrorEvent(err error) ws.EventError {
+	if protocol.DecodeErrorClass(err, c.protocolState().options()) == protocol.ErrorClassTooLarge {
+		return ws.MESSAGE_TOO_LARGE
+	}
+	return ws.DATA_SCHEMA_ERROR
 }
 
 // handleMessage 处理单条已读取的消息，返回 false 表示应结束读循环。
@@ -1740,15 +1822,16 @@ func (c *ClientConnect) handleMessage(messageType int, data []byte) bool {
 	}
 	switch messageType {
 	case websocket.BinaryMessage:
-		limit := c.messageLimit()
-		if int64(len(data)) > limit {
-			err := fmt.Errorf("%w: frame size %d exceeds limit %d", ws.ErrMessageTooLarge, len(data), limit)
-			return c.reportMalformed(ws.MESSAGE_TOO_LARGE, err)
-		}
-		msgType, payload, _, err := c.protocolState().decodeInbound(data, limit)
+		msgType, payload, protocolErr, err := c.protocolState().decodeInbound(data, c.messageLimit())
 		if err != nil {
 			safeLogError(c.logger(), "parse message failed", "error", err)
-			return c.reportMalformed(ws.DATA_SCHEMA_ERROR, err)
+			if protocolErr {
+				return c.reportMalformed(c.decodeErrorEvent(err), err)
+			}
+			// 显式 v1 解码错误保持立即关闭语义且不计入畸形帧阈值。
+			c.reportErrorAsync(c.decodeErrorEvent(err), err)
+			_ = c.Close()
+			return false
 		}
 		messageData := &ws.ClientMessage{Type: msgType, Data: &payload, Message: &data}
 
@@ -1971,6 +2054,19 @@ func (c *ClientConnect) Heartbeat() error {
 		interval := c.heartbeatTimeStamp
 		if interval <= 0 {
 			interval = time.Second
+		}
+		if sched := c.timerScheduler; sched != nil {
+			wait := sched.Schedule(interval, nil)
+			select {
+			case <-wait.Done():
+			case <-done:
+				wait.Stop()
+				return nil
+			case <-closed:
+				wait.Stop()
+				return nil
+			}
+			continue
 		}
 		if timer == nil {
 			timer = time.NewTimer(interval)

@@ -138,11 +138,7 @@ func (f *frameBudget) reserveGlobal(size int64) (err error) {
 		}
 	}()
 	var charged, ok bool
-	if hook := f.owner.frameBudgetReserveHook; hook != nil {
-		charged, ok = hook(size)
-	} else {
-		charged, ok = f.owner.reserveGlobalQueuedBytesCharged(size)
-	}
+	charged, ok = f.owner.reserveSharedFrameBudget(size)
 	if !ok {
 		f.finishFailed(ErrQueuedBytesExceeded)
 		finished = true
@@ -463,17 +459,27 @@ func (c *Client) identityFields() clientstate.IdentityFields {
 	}
 }
 
+// clientHooks 汇总 Client 的测试可注入钩子；生产代码通过访问器读取，
+// 零值表示使用正常发送队列/真实时钟。字段名保持兼容既有白盒测试赋值。
+type clientHooks struct {
+	sendEnqueueHook func(outboundMessage) bool // 仅测试故障注入；nil 使用发送队列正常入队
+	logNow          func() time.Time           // 限频日志时间注入（nil 回退真实时间）
+}
+
 // Client 表示单个 WebSocket 连接。
 // 公开字段用于兼容旧调用（Name/Status/IsAuth/Conn 等需遵循既有 RWMutex 约定）；
 // 私有状态按职责分为发送队列/预算、关闭 outcome、错误上报队列与连接/认证/心跳投影，
 // 锁与原子字段说明见各字段注释。并发与生命周期规则参见 state_ownership_refactor_plan。
 type Client struct {
-	ID                        int64                  // 客户端连接ID 不可变（兼容投影；权威在 identity）
-	RemoteAddr                string                 // 客户端ip（兼容投影；权威在 identity）
-	RealRemoteAddr            string                 // 真实对端地址（兼容投影；权威在 identity）
-	Type                      ClientType             // 客户端类型（兼容投影；权威在 identity）
-	Path                      string                 // 路由路径（兼容投影；权威在 identity）
-	ConnectTime               time.Time              // 连接时间（兼容投影；权威在 identity）
+	// 公开身份字段为只读兼容投影（权威在 identity）；同步点仅限构造期
+	// （NewWebSocketClient）与升级期 setIdentityLocation/setInboundTraceparent，
+	// 运行期不得直接写入，避免与 Identity owner 漂移。
+	ID                        int64                  // 客户端连接ID 不可变（只读投影；权威在 identity）
+	RemoteAddr                string                 // 客户端ip（只读投影；权威在 identity）
+	RealRemoteAddr            string                 // 真实对端地址（只读投影；权威在 identity）
+	Type                      ClientType             // 客户端类型（只读投影；权威在 identity）
+	Path                      string                 // 路由路径（只读投影；权威在 identity）
+	ConnectTime               time.Time              // 连接时间（只读投影；权威在 identity）
 	WSServer                  *Server                // WS服务器
 	conn                      *websocket.Conn        // 连接句柄（rwMutex 保护；存在标志同步到 connState）
 	connState                 *clientstate.ConnState // 连接/认证/心跳/名称/投影单一 owner（原公开字段私有化；惰性兼容零值）
@@ -499,7 +505,7 @@ type Client struct {
 	rwMutex                   *sync.RWMutex                             // 客户端读写锁（私有化：保护连接句柄/空间索引/配置等）
 	sendMutex                 *sync.Mutex                               // 客户端写串行锁（私有化）
 	sendCh                    *clientstate.OutboxQueue[outboundMessage] // 发送队列单一 owner（nil = 同步直写）
-	sendEnqueueHook           func(outboundMessage) bool                // 仅测试故障注入；nil 使用发送队列正常入队
+	clientHooks                                                         // 测试可注入钩子（匿名嵌入分组；生产经访问器读取）
 	closedCh                  chan struct{}                             // 关闭信号
 	closeDone                 chan struct{}                             // 关闭完成通知（含 OnClosed 回调完成）
 	sendOnce                  sync.Once                                 // 启动写协程
@@ -551,7 +557,7 @@ type Client struct {
 	reportTimeouts            atomic.Uint64                             // 错误上报/并发关闭等待超时计数
 	reportQueueDropped        atomic.Uint64                             // 有界错误上报队列满时丢弃的新错误数
 	reportQueueDropLogAt      atomic.Int64                              // 错误上报队列满日志上次输出时间（UnixNano）
-	logNow                    func() time.Time                          // 限频日志时间注入（nil 回退真实时间）
+	reportErrorWaitTimeout    time.Duration                             // 同步错误上报等待上限（创建时快照，<=0 回退默认 500ms）
 	config                    *WSConfig                                 // 客户端创建时的配置快照
 	proto                     atomic.Pointer[connProtocol]              // 连接级协议版本锁定状态
 	outcomeMu                 sync.Mutex                                // 保护 closeOutcome 惰性初始化
@@ -615,6 +621,7 @@ func NewWebSocketClient(
 	writerPoolWorkers := writerPoolDefaultWorkers
 	writerPoolBatchSize := writerPoolDefaultBatchSize
 	writerPoolOverflowWorkers := writerPoolDefaultOverflowWorkers
+	reportErrorWaitTimeout := clientErrorReportWaitTimeout
 	if cfg != nil {
 		if cfg.SendQueueSize > 0 {
 			queueSize = cfg.SendQueueSize
@@ -624,6 +631,9 @@ func NewWebSocketClient(
 		}
 		if cfg.MaxQueuedBytes > 0 {
 			maxQueuedBytes = cfg.MaxQueuedBytes
+		}
+		if cfg.ClientErrorReportWaitTimeoutMs > 0 {
+			reportErrorWaitTimeout = time.Duration(cfg.ClientErrorReportWaitTimeoutMs) * time.Millisecond
 		}
 		writerPoolMode = cfg.WriterPoolEnabled
 		writerPoolWorkers = normalizeWriterPoolWorkers(cfg.WriterPoolWorkers)
@@ -657,6 +667,7 @@ func NewWebSocketClient(
 		writerPoolWorkers:         writerPoolWorkers,
 		writerPoolBatchSize:       writerPoolBatchSize,
 		writerPoolOverflowWorkers: writerPoolOverflowWorkers,
+		reportErrorWaitTimeout:    reportErrorWaitTimeout,
 		config:                    cfg,
 	}
 	client.connState = clientstate.NewConnState(clientstate.ConnNoConn, Name, false)
@@ -978,7 +989,10 @@ func (c *Client) enqueueErrorTask(handler func(EventError, error), t EventError,
 
 // reportError 安全地触发客户端错误事件；同 goroutine 重入会抑制并计数，
 // 不同 goroutine 的并发错误通过单 worker 串行通知而不丢失（关键关闭错误优先保留）。
-// 调用方最多等待 clientErrorReportWaitTimeout，避免阻塞中的 OnError 永久拖住上层路径。
+// 默认 sync 模式最多等待配置的错误上报等待超时（默认 500ms）；
+// client_error_report_mode=async 时复用服务端有界异步错误队列（与
+// stop_notify_mode=async 同一错误队列/关闭排空协调），server 不可用时回退客户端
+// 有界队列不等待，上层路径不阻塞 OnError。
 func (c *Client) reportError(t EventError, err error) {
 	if c == nil || err == nil {
 		return
@@ -995,10 +1009,24 @@ func (c *Client) reportError(t EventError, err error) {
 		safeLogError(c.logger(), "event error suppressed (reentrant)", appendClientTraceLogArgs(args, c)...)
 		return
 	}
+	asyncMode := c.errorReportAsyncEnabled()
 	if server := c.WSServer; server != nil {
-		if cfg, ok := c.asyncCloseConfig(); ok && server.enqueueStopNotifyError(c, handler, t, err, cfg) {
+		cfg, asyncStop := c.asyncCloseConfig()
+		if asyncStop || asyncMode {
+			if !asyncStop {
+				cfg = normalizeStopNotifyConfig(c.effectiveConfig())
+			}
+			if server.enqueueStopNotifyError(c, handler, t, err, cfg) {
+				return
+			}
+			// 通知器已停止/不可用时不得阻塞：回退客户端有界队列不等待。
+			c.reportErrorClientQueueNoWait(handler, t, err)
 			return
 		}
+	}
+	if asyncMode {
+		c.reportErrorClientQueueNoWait(handler, t, err)
+		return
 	}
 	c.reportErrorClientQueue(handler, t, err)
 }
@@ -1011,6 +1039,20 @@ func (c *Client) reportErrorClientQueue(handler func(EventError, error), t Event
 // reportErrorClientQueueNoWait 将错误投递到客户端有界上报队列，不等待回调完成。
 func (c *Client) reportErrorClientQueueNoWait(handler func(EventError, error), t EventError, err error) {
 	c.reportErrorClientQueueWait(handler, t, err, false)
+}
+
+// errorReportAsyncEnabled 返回客户端错误上报是否为 async 模式（默认 sync）。
+func (c *Client) errorReportAsyncEnabled() bool {
+	cfg := c.effectiveConfig()
+	return cfg != nil && cfg.ClientErrorReportMode == "async"
+}
+
+// errorReportWaitTimeout 返回同步错误上报等待上限；未配置或手工构造客户端回退默认 500ms。
+func (c *Client) errorReportWaitTimeout() time.Duration {
+	if c != nil && c.reportErrorWaitTimeout > 0 {
+		return c.reportErrorWaitTimeout
+	}
+	return clientErrorReportWaitTimeout
 }
 
 // reportErrorClientQueueWait 将错误投递到有界上报队列，并最多等待指定时间确认回调执行。
@@ -1030,7 +1072,7 @@ func (c *Client) reportErrorClientQueueWait(handler func(EventError, error), t E
 	if !wait || c.isCurrentWriterGoroutine() {
 		return
 	}
-	timer := time.NewTimer(clientErrorReportWaitTimeout)
+	timer := time.NewTimer(c.errorReportWaitTimeout())
 	defer timer.Stop()
 	select {
 	case <-task.Done:
@@ -1041,7 +1083,7 @@ func (c *Client) reportErrorClientQueueWait(handler func(EventError, error), t E
 
 // logReportQueueDrop 限频记录错误上报队列满丢弃日志，避免热路径日志风暴。
 func (c *Client) logReportQueueDrop(t EventError) {
-	if !rateLimitAllowWindow(&c.reportQueueDropLogAt, c.logNow, dropReportInterval) {
+	if !rateLimitAllowWindow(&c.reportQueueDropLogAt, c.logTimeFn(), dropReportInterval) {
 		return
 	}
 	args := []any{"event", t}
@@ -1470,8 +1512,7 @@ func (c *Client) claimInFlight(msg outboundMessage) bool {
 		if busy {
 			c.localBudget.RecordAnomaly()
 		}
-		c.releaseMessageBudget(msg)
-		abortMessageLease(msg.lease)
+		c.discardQueuedMessage(msg)
 		return false
 	}
 	if !msg.budgeted {
@@ -1498,8 +1539,7 @@ func (c *Client) finishAndClaimInFlight(next outboundMessage) bool {
 	c.inFlightMu.Lock()
 	if c.inFlightFinalized {
 		c.inFlightMu.Unlock()
-		c.releaseMessageBudget(next)
-		abortMessageLease(next.lease)
+		c.discardQueuedMessage(next)
 		return false
 	}
 	if c.inFlightBusy {
@@ -1619,8 +1659,8 @@ func (c *Client) reportDropError(err error, force bool) {
 	}
 	if force {
 		// 强制上报（阈值/终态）不受窗口抑制，但仍刷新时间戳避免后续窗口误判。
-		rateLimitAllowWindow(&c.dropReportLast, c.logNow, 0)
-	} else if !rateLimitAllowWindow(&c.dropReportLast, c.logNow, dropReportInterval) {
+		rateLimitAllowWindow(&c.dropReportLast, c.logTimeFn(), 0)
+	} else if !rateLimitAllowWindow(&c.dropReportLast, c.logTimeFn(), dropReportInterval) {
 		c.dropReportSuppressed.Add(1)
 		return
 	}
@@ -1641,12 +1681,7 @@ func (c *Client) enqueue(messageType int, data []byte, copyData bool) error {
 func (c *Client) writeRawSync(conn *websocket.Conn, messageType int, data []byte) error {
 	err := c.writeRaw(conn, messageType, data, time.Time{})
 	if err != nil {
-		shouldReport := !c.isClosedStatus(c.getStatus()) && !errors.Is(err, errWriteDeadlineExceeded)
-		// 先上报写错误再触发异步关闭，避免关闭流程的 CLOSE_ERROR 抢先在错误队列中乱序到达。
-		if shouldReport {
-			c.reportError(WRITE_MESSAGE_ERROR, err)
-		}
-		c.triggerAsyncClose()
+		c.reportWriteFailure(err)
 		return err
 	}
 	c.resetDropState()
@@ -1681,15 +1716,7 @@ func (c *Client) enqueueQueuedLocked(messageType int, data []byte, lease *client
 	if globalCharged {
 		globalBytes = size
 	}
-	c.sendOnce.Do(func() {
-		if c.writerPoolMode {
-			c.startPoolWriter()
-			c.writerStarted.Store(true)
-			return
-		}
-		c.writerStarted.Store(true)
-		go c.writeLoop()
-	})
+	c.ensureWriterStarted()
 	msg := outboundMessage{
 		messageType:   messageType,
 		data:          data,
@@ -1711,9 +1738,14 @@ func (c *Client) enqueueQueuedLocked(messageType int, data []byte, lease *client
 	return msg, true, ErrSendQueueFull
 }
 
+// logTimeFn 返回限频日志时间注入函数（nil 表示由限频 helper 回退真实时间）。
+func (c *Client) logTimeFn() func() time.Time {
+	return c.clientHooks.logNow
+}
+
 // tryEnqueueSend 通过发送队列单一 owner 非阻塞入队；仅测试故障注入 hook 非 nil 时替代队列调用。
 func (c *Client) tryEnqueueSend(msg outboundMessage) bool {
-	if hook := c.sendEnqueueHook; hook != nil {
+	if hook := c.clientHooks.sendEnqueueHook; hook != nil {
 		return hook(msg)
 	}
 	return c.sendCh.TryEnqueue(msg)
@@ -2178,7 +2210,7 @@ func (c *Client) writeLoop() {
 		c.finishInFlight()
 		c.recoverWriteLoop(recover())
 		c.writerGoroutine.Store(0)
-		c.signalWriterDone()
+		c.convergeWriterExit(false)
 	}()
 
 	target := c.snapshotWriterWriteTarget()
@@ -2217,20 +2249,12 @@ func (c *Client) writeLoop() {
 
 // writeQueuedMessage 写入队列消息并在正常/失败/panic 路径都归还该条目的预留预算。
 func (c *Client) writeQueuedMessage(msg outboundMessage) bool {
-	if !c.claimInFlight(msg) {
-		return false
-	}
-	defer c.finishInFlight()
-	return c.writeMessage(msg)
+	return c.writeQueuedItem(msg, nil, time.Time{})
 }
 
 // writeQueuedMessageTarget 与 writeQueuedMessage 相同，但复用 writeLoop 的连接/超时快照。
 func (c *Client) writeQueuedMessageTarget(msg outboundMessage, target *writerWriteTarget) bool {
-	if !c.claimInFlight(msg) {
-		return false
-	}
-	defer c.finishInFlight()
-	return c.writeMessageTarget(msg, target)
+	return c.writeQueuedItem(msg, target, time.Time{})
 }
 
 // recoverWriteLoop 处理写协程 panic，隔离错误上报并触发异步关闭。
@@ -2244,30 +2268,14 @@ func (c *Client) recoverWriteLoop(r any) {
 	c.triggerAsyncClose()
 }
 
-// drainSendQueue 尽量发送队列中剩余消息。
+// drainSendQueue 通过与 writer_pool 共用的排空核心尽量发送队列中剩余消息。
 func (c *Client) drainSendQueue() {
-	deadline := time.Now().Add(clientDrainTimeout)
-	if nano := c.drainDeadline.Load(); nano > 0 {
-		deadline = time.Unix(0, nano)
-	}
-	for {
-		msg, ok := c.sendCh.TryDequeue()
-		if !ok {
-			return
-		}
-		if !c.drainQueuedMessage(msg, deadline) {
-			return
-		}
-	}
+	_, _ = c.drainWriteQueue(writeDrainRequest{closing: true})
 }
 
 // drainQueuedMessage 在排空阶段写入消息并在正常/失败/panic 路径都归还该条目的预留预算。
 func (c *Client) drainQueuedMessage(msg outboundMessage, deadline time.Time) bool {
-	if !c.claimInFlight(msg) {
-		return false
-	}
-	defer c.finishInFlight()
-	return c.writeMessageWithDeadline(msg, deadline)
+	return c.writeQueuedItem(msg, nil, deadline)
 }
 
 // writeMessage 实际写入一条消息；若已开始关闭则自动应用 drainDeadline。
@@ -2374,12 +2382,7 @@ func (c *Client) writeMessageWithDeadlineOn(msg outboundMessage, deadline time.T
 		}
 	}
 	if err != nil {
-		shouldReport := !errors.Is(err, errWriteDeadlineExceeded) && !c.isClosedStatus(c.getStatus())
-		// 先上报写错误再触发异步关闭，避免关闭流程的 CLOSE_ERROR 抢先在错误队列中乱序到达。
-		if shouldReport {
-			c.reportError(WRITE_MESSAGE_ERROR, err)
-		}
-		c.triggerAsyncClose()
+		c.reportWriteFailure(err)
 		return false
 	}
 	return true
@@ -2690,8 +2693,7 @@ func (c *Client) releaseRemainingQueuedMessages() {
 		return
 	}
 	for _, msg := range c.sendCh.CloseAndDrain() {
-		c.releaseMessageBudget(msg)
-		abortMessageLease(msg.lease)
+		c.discardQueuedMessage(msg)
 	}
 }
 
@@ -4000,6 +4002,7 @@ func (c *Client) invokeAuth(s *Server, data *[]byte) (error, error) {
 	if !ok {
 		return fmt.Errorf("auth callback concurrency limit reached"), nil
 	}
+	combined := s.onConnectCombinedQuotaEnabled()
 	deadline := c.ensureAuthDeadline()
 	timer := c.clientHeartbeatClock().NewTimer(deadline.Sub(c.clientHeartbeatNow()))
 	defer timer.Stop()
@@ -4018,8 +4021,11 @@ func (c *Client) invokeAuth(s *Server, data *[]byte) (error, error) {
 		finished = true
 		wasAbandoned := abandoned
 		if wasAbandoned {
-			// 超时分支已裁决并记入残留；回调退出时回收残留。
+			// 超时分支已裁决并记入残留；回调退出时回收残留与合并配额。
 			s.authResidual.Add(-1)
+			if combined {
+				s.authCombined.Add(-1)
+			}
 		}
 		mu.Unlock()
 		if wasAbandoned {
@@ -4027,6 +4033,9 @@ func (c *Client) invokeAuth(s *Server, data *[]byte) (error, error) {
 		}
 		// 先释放槽位再投递完成结果，保证调用方返回时容量已归还。
 		releaseAuthSlot(sem, &slotReleased)
+		if combined {
+			s.authCombined.Add(-1)
+		}
 		done <- res
 	}()
 	select {
@@ -4261,12 +4270,7 @@ func (c *Client) handleMessageWithScope(messageType int, data []byte, conn *webs
 			}
 			return true
 		default:
-			var handler func(messageType uint32, client *Client, message *[]byte) error
-			if s != nil {
-				s.callbackCfgMu.RLock()
-				handler = s.OnBinaryMessage
-				s.callbackCfgMu.RUnlock()
-			}
+			handler := s.currentBinaryHandler()
 			if handler != nil {
 				c.runInboundCallback("Server.OnBinaryMessage", scope.goroutineID(), func() error {
 					return handler(uint32(messageData.Type), c, messageData.Data)

@@ -1,0 +1,10 @@
+$ ['go', 'test', '-count=1', '-v', '-run', '^TestDefaultizationCompatDefaultsAndExplicitFallbacks$', './internal/config']
+status=passed rc=0 duration=0.309s
+--- stdout ---
+=== RUN   TestDefaultizationCompatDefaultsAndExplicitFallbacks
+--- PASS: TestDefaultizationCompatDefaultsAndExplicitFallbacks (0.00s)
+PASS
+ok  	github.com/jiaqinglv/wsx/internal/config	0.004s
+
+--- stderr ---
+

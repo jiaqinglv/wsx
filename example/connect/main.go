@@ -141,7 +141,7 @@ func runWithDeps(ctx context.Context, args []string, deps connectDeps) int {
 		return 1
 	}
 
-	// 发送二进制业务消息；服务端通过 OnBinaryMessage 接收原始 payload
+	// 发送二进制业务消息；服务端通过 SetOnBinaryMessage 处理器接收原始 payload
 	if err := deps.sendData(client, customBinaryType, map[string]any{
 		"hello": "world",
 		"time":  time.Now().Unix(),

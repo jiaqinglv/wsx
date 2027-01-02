@@ -1,5 +1,3 @@
-//go:build ignore
-
 // Command releasecheck 运行 v2 发布前的文档/契约/静态门禁自检。
 //
 // 只读检查，不访问网络、不修改仓库文件：子进程统一设置 GOPROXY=off、
@@ -27,11 +25,13 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 )
 
 var goOfflineEnv = []string{
@@ -44,28 +44,38 @@ var goOfflineEnv = []string{
 // zeroSHA 是 GitHub Actions 在新建分支/标签等场景下 before 字段可能出现的全零 SHA。
 const zeroSHA = "0000000000000000000000000000000000000000"
 
+// exitFunc 允许测试替换退出行为；生产环境即 os.Exit。
+var exitFunc = os.Exit
+
+// absPath 是 filepath.Abs 的可替换包装。
+var absPath = filepath.Abs
+
 // main 是发布检查命令行入口。
 func main() {
-	root := flag.String("root", ".", "仓库根目录")
-	base := flag.String("base", os.Getenv("RELEASECHECK_BASE"), "可选的 git 比较基线（PR base SHA / push before SHA）")
-	flag.Parse()
-
-	absRoot, err := filepath.Abs(*root)
-	if err != nil {
-		fatalf("resolve root: %v", err)
-	}
-	if err := runChecks(absRoot, strings.TrimSpace(*base)); err != nil {
-		fmt.Fprintln(os.Stderr, "releasecheck: FAIL")
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
-	}
-	fmt.Println("releasecheck: OK")
+	exitFunc(run(os.Args[1:], os.Stdout, os.Stderr))
 }
 
-// fatalf 输出错误并退出。
-func fatalf(format string, args ...any) {
-	fmt.Fprintf(os.Stderr, format+"\n", args...)
-	os.Exit(1)
+// run 解析参数并执行发布检查，返回进程退出码（0 成功/1 检查失败/2 参数错误）。
+func run(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("releasecheck", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	root := fs.String("root", ".", "仓库根目录")
+	base := fs.String("base", os.Getenv("RELEASECHECK_BASE"), "可选的 git 比较基线（PR base SHA / push before SHA）")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	absRoot, err := absPath(*root)
+	if err != nil {
+		fmt.Fprintf(stderr, "resolve root: %v\n", err)
+		return 1
+	}
+	if err := runChecks(absRoot, strings.TrimSpace(*base)); err != nil {
+		fmt.Fprintln(stderr, "releasecheck: FAIL")
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	fmt.Fprintln(stdout, "releasecheck: OK")
+	return 0
 }
 
 // runChecks 执行全部发布检查项。
@@ -90,8 +100,11 @@ func runChecks(root, base string) error {
 	return nil
 }
 
-// runCmd 执行外部命令并返回输出。
-func runCmd(root string, name string, args ...string) (string, error) {
+// runCmd 执行外部命令并返回输出；测试可替换该变量。
+var runCmd = execRun
+
+// execRun 实际执行外部命令并返回合并输出。
+func execRun(root string, name string, args ...string) (string, error) {
 	cmd := exec.Command(name, args...)
 	cmd.Dir = root
 	cmd.Env = append(os.Environ(), goOfflineEnv...)
@@ -221,11 +234,15 @@ func checkDocs(root string) error {
 		}
 	}
 
-	var lockGraph any
 	if data, err := os.ReadFile(filepath.Join(root, "docs/design/lock_graph.json")); err == nil {
-		if err := json.Unmarshal(data, &lockGraph); err != nil {
+		counts, err := parseLockGraphCounts(data)
+		if err != nil {
 			issues = append(issues, fmt.Sprintf("docs/design/lock_graph.json invalid JSON: %v", err))
+		} else {
+			issues = append(issues, checkLockGraphDocs(root, counts)...)
 		}
+	} else {
+		issues = append(issues, fmt.Sprintf("read docs/design/lock_graph.json: %v", err))
 	}
 
 	ci := readFile(root, ".github/workflows/ci.yml", &issues)
@@ -241,6 +258,166 @@ func checkDocs(root string) error {
 		return fmt.Errorf("documentation baseline violations:\n  - %s", strings.Join(issues, "\n  - "))
 	}
 	return nil
+}
+
+// lockGraphCounts 是从 docs/design/lock_graph.json 读取的当前锁图规模。
+type lockGraphCounts struct {
+	nodes      int
+	edges      int
+	unresolved int
+}
+
+// lockGraphDocFiles 是必须与当前基线数字一致的权威文档；历史报告/审计快照不在此列。
+var lockGraphDocFiles = []string{
+	"README.md",
+	"docs/README.md",
+	"internal/lockgraph/README.md",
+	"docs/design/state_ownership_refactor_plan.md",
+	"docs/design/v2_breaking_changes.md",
+}
+
+// parseLockGraphCounts 解析基线 JSON 并统计节点/边/未解析数量。
+func parseLockGraphCounts(data []byte) (lockGraphCounts, error) {
+	var raw struct {
+		Nodes      []json.RawMessage `json:"nodes"`
+		Edges      []json.RawMessage `json:"edges"`
+		Unresolved []json.RawMessage `json:"unresolved"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return lockGraphCounts{}, err
+	}
+	return lockGraphCounts{nodes: len(raw.Nodes), edges: len(raw.Edges), unresolved: len(raw.Unresolved)}, nil
+}
+
+// lockGraphTripleRe 匹配“N 节点 / M 边 / K 未解析”形式的状态三元组。
+var lockGraphTripleRe = regexp.MustCompile(`(\d+)\s*节点\s*[/、]\s*(\d+)\s*边\s*[/、]\s*(\d+)\s*未解析`)
+
+var historicalMarkers = []string{"历史", "上一轮", "此前", "当时", "审查时点", "旧基线", "原基线"}
+
+// containsHistorical 判断文本是否带有历史快照标记。
+func containsHistorical(s string) bool {
+	for _, marker := range historicalMarkers {
+		if strings.Contains(s, marker) {
+			return true
+		}
+	}
+	return false
+}
+
+// enclosingParen 返回包含 [start,end) 的最内层括号边界，未包围返回 -1。
+func enclosingParen(runes []rune, start, end int) (int, int) {
+	open, depth := -1, 0
+	for i := start - 1; i >= 0; i-- {
+		switch runes[i] {
+		case ')', '）':
+			depth++
+		case '(', '（':
+			if depth == 0 {
+				open = i
+				break
+			}
+			depth--
+		}
+		if open >= 0 {
+			break
+		}
+	}
+	if open < 0 {
+		return -1, -1
+	}
+	closeIdx, depth := -1, 0
+	for i := end; i < len(runes); i++ {
+		switch runes[i] {
+		case '(', '（':
+			depth++
+		case ')', '）':
+			if depth == 0 {
+				closeIdx = i
+				break
+			}
+			depth--
+		}
+		if closeIdx >= 0 {
+			break
+		}
+	}
+	return open, closeIdx
+}
+
+// isHistoricalMatch 判断某个状态三元组是否明确标注为历史/上一轮/当时快照。
+func isHistoricalMatch(line string, startByte, endByte int) bool {
+	runes := []rune(line)
+	start := utf8.RuneCountInString(line[:startByte])
+	end := utf8.RuneCountInString(line[:endByte])
+	if open, closeIdx := enclosingParen(runes, start, end); open >= 0 && closeIdx >= 0 {
+		inner := string(runes[open+1 : closeIdx])
+		if !strings.Contains(inner, "当前") && containsHistorical(inner) {
+			return true
+		}
+	}
+	prefix := string(runes[:start])
+	if idx := strings.LastIndexAny(prefix, "；。，、\n()（）"); idx >= 0 {
+		prefix = prefix[idx+1:]
+	}
+	if containsHistorical(prefix) {
+		return true
+	}
+	hasCurrent := strings.Contains(prefix, "当前") || strings.Contains(prefix, "最新")
+	rest := string(runes[end:])
+	suffix := rest
+	if idx := strings.IndexAny(suffix, "；。\n()（）"); idx >= 0 {
+		suffix = suffix[:idx]
+	}
+	if !hasCurrent && containsHistorical(suffix) {
+		return true
+	}
+	// “N 节点/M 边/K 未解析（历史）”直接后缀标注。
+	trimmed := strings.TrimLeft(rest, " ")
+	if strings.HasPrefix(trimmed, "（历史") || strings.HasPrefix(trimmed, "(历史") {
+		return true
+	}
+	return false
+}
+
+// checkDocLockGraphCounts 校验单份文档中所有非历史 lockgraph 三元组与当前基线一致。
+func checkDocLockGraphCounts(rel, doc string, want lockGraphCounts) []string {
+	var issues []string
+	found := false
+	for lineNo, line := range strings.Split(doc, "\n") {
+		for _, loc := range lockGraphTripleRe.FindAllStringSubmatchIndex(line, -1) {
+			if isHistoricalMatch(line, loc[0], loc[1]) {
+				continue
+			}
+			found = true
+			nodes := line[loc[2]:loc[3]]
+			edges := line[loc[4]:loc[5]]
+			unresolved := line[loc[6]:loc[7]]
+			got := nodes + "/" + edges + "/" + unresolved
+			wantStr := fmt.Sprintf("%d/%d/%d", want.nodes, want.edges, want.unresolved)
+			if got != wantStr {
+				issues = append(issues, fmt.Sprintf("%s:%d lockgraph counts %s do not match baseline %s", rel, lineNo+1, got, wantStr))
+			}
+		}
+	}
+	if !found {
+		issues = append(issues, fmt.Sprintf("%s missing non-historical lockgraph node/edge/unresolved counts", rel))
+	}
+	return issues
+}
+
+// checkLockGraphDocs 校验权威文档中的 lockgraph 状态数字一致性。
+func checkLockGraphDocs(root string, want lockGraphCounts) []string {
+	var issues []string
+	for _, rel := range lockGraphDocFiles {
+		var fileIssues []string
+		doc := readFile(root, rel, &fileIssues)
+		if len(fileIssues) > 0 {
+			issues = append(issues, fileIssues...)
+			continue
+		}
+		issues = append(issues, checkDocLockGraphCounts(rel, doc, want)...)
+	}
+	return issues
 }
 
 // extractBaseline 从文档提取基线信息。

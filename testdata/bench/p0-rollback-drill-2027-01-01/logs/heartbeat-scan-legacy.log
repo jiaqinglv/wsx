@@ -1,0 +1,14 @@
+$ ['go', 'test', '-count=1', '-v', '-run', '^(TestHeartbeatScanConfigValidateAndDefaults|TestHeartbeatShadowMismatchFallbackAndReload|TestHeartbeatIndexCompatAndHelperBranches)$', '.']
+status=passed rc=0 duration=0.613s
+--- stdout ---
+=== RUN   TestHeartbeatIndexCompatAndHelperBranches
+--- PASS: TestHeartbeatIndexCompatAndHelperBranches (0.00s)
+=== RUN   TestHeartbeatScanConfigValidateAndDefaults
+--- PASS: TestHeartbeatScanConfigValidateAndDefaults (0.00s)
+=== RUN   TestHeartbeatShadowMismatchFallbackAndReload
+--- PASS: TestHeartbeatShadowMismatchFallbackAndReload (0.00s)
+PASS
+ok  	github.com/jiaqinglv/wsx	0.005s
+
+--- stderr ---
+

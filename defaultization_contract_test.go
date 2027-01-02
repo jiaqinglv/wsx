@@ -18,8 +18,8 @@ func TestDefaultizationContractDefaultsOff(t *testing.T) {
 	if err := cfg.Validate(); err != nil {
 		t.Fatalf("default config invalid: %v", err)
 	}
-	if cfg.HeartbeatScanMode != "" && cfg.HeartbeatScanMode != "legacy" {
-		t.Fatalf("heartbeat_scan_mode default = %q, want empty/legacy", cfg.HeartbeatScanMode)
+	if cfg.HeartbeatScanMode != "index" {
+		t.Fatalf("heartbeat_scan_mode default = %q, want index", cfg.HeartbeatScanMode)
 	}
 	if cfg.HeartbeatScanShards != 64 {
 		t.Fatalf("heartbeat_scan_shards default = %d, want 64", cfg.HeartbeatScanShards)
@@ -39,12 +39,24 @@ func TestDefaultizationContractDefaultsOff(t *testing.T) {
 	if cfg.StopNotifyTimeoutSeconds != 5 {
 		t.Fatalf("stop_notify_timeout_seconds default = %d, want 5", cfg.StopNotifyTimeoutSeconds)
 	}
+	if cfg.ClientErrorReportWaitTimeoutMs != 500 {
+		t.Fatalf("client_error_report_wait_timeout_ms default = %d, want 500", cfg.ClientErrorReportWaitTimeoutMs)
+	}
+	if cfg.ClientErrorReportMode != "sync" {
+		t.Fatalf("client_error_report_mode default = %q, want sync", cfg.ClientErrorReportMode)
+	}
+	if !cfg.OnConnectCombinedQuota || cfg.OnConnectCombinedQuotaLegacy {
+		t.Fatalf("on_connect_combined_quota default = %v/%v, want true/false", cfg.OnConnectCombinedQuota, cfg.OnConnectCombinedQuotaLegacy)
+	}
 	var defaultSrv ws.Server
 	if defaultSrv.StopAdaptiveConcurrency {
 		t.Fatal("Server.StopAdaptiveConcurrency must default false")
 	}
-	if cfg.SharedPayloadSingleCharge {
-		t.Fatal("shared_payload_single_charge must default false")
+	if !cfg.SharedPayloadSingleCharge {
+		t.Fatal("shared_payload_single_charge must default true")
+	}
+	if cfg.SharedPayloadLegacyBilling {
+		t.Fatal("shared_payload_legacy_billing must default false")
 	}
 	if cfg.SpaceBroadcastAsyncEnabled {
 		t.Fatal("space_broadcast_async_enabled must default false")
@@ -85,8 +97,8 @@ func TestDefaultizationContractDefaultsOff(t *testing.T) {
 		t.Fatalf("connect default protocol/malformed = %q/%v/%q, want auto/false/strict",
 			connectDefaults.ProtocolVersion, connectDefaults.MapLegacyType7ToSYS, connectDefaults.MalformedFramePolicy)
 	}
-	if cfg.ServerClientsShards != 0 {
-		t.Fatalf("server_clients_shards default = %d, want 0", cfg.ServerClientsShards)
+	if cfg.ServerClientsShards != 16 {
+		t.Fatalf("server_clients_shards default = %d, want 16", cfg.ServerClientsShards)
 	}
 	if cfg.MaxTotalQueuedBytes != 0 {
 		t.Fatalf("max_total_queued_bytes default = %d, want 0", cfg.MaxTotalQueuedBytes)
@@ -117,9 +129,9 @@ func TestDefaultizationContractDefaultsOff(t *testing.T) {
 	}
 	assertConnectSendQueueNonZeroDefaults(t)
 
-	// Map 默认单分片；显式分片 API 仅在调用方传参时生效。
-	if got := ws.NewMap[int, int]().ShardCount(); got != 1 {
-		t.Fatalf("NewMap ShardCount = %d, want 1", got)
+	// Map 默认分片（16）；显式 NewShardedMap(0/1) 回退单分片。
+	if got := ws.NewMap[int, int]().ShardCount(); got != 16 {
+		t.Fatalf("NewMap ShardCount = %d, want 16", got)
 	}
 	if got := ws.NewShardedMap[int, int](0).ShardCount(); got != 1 {
 		t.Fatalf("NewShardedMap(0) ShardCount = %d, want 1", got)
@@ -131,8 +143,8 @@ func TestDefaultizationContractDefaultsOff(t *testing.T) {
 // MapBuffer/ShardedMap 边界，且保持快照、提前结束与锁外可重入修改语义。
 func TestDefaultizationContractMapRangeOptimizationKeepsOptInDefaults(t *testing.T) {
 	m := ws.NewMap[int, int]()
-	if got := m.ShardCount(); got != 1 {
-		t.Fatalf("NewMap ShardCount = %d, want 1", got)
+	if got := m.ShardCount(); got != 16 {
+		t.Fatalf("NewMap ShardCount = %d, want 16", got)
 	}
 	var zero ws.Map[int, int]
 	if got := zero.ShardCount(); got != 1 {

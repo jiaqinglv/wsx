@@ -124,13 +124,12 @@ func TestStopStateIntegrationConcurrentOwnerJoinCancel(t *testing.T) {
 	if st := srv.Stats(); st.StopAttempts != 1 || st.State != serverStateStopping || !st.Stopping {
 		t.Fatalf("stopping stats = %+v", st)
 	}
-	srv.startMu.Lock()
-	projectedRunning := srv.stopRunning
-	projectedDone := srv.stopDone
-	srv.startMu.Unlock()
-	if !projectedRunning || projectedDone == nil {
-		t.Fatalf("stop projections running=%v done=%v", projectedRunning, projectedDone)
+	projectedRunning := srv.stopState.Running()
+	activeAttempt, _ := srv.stopState.Begin()
+	if !projectedRunning || activeAttempt == nil || activeAttempt.Done() == nil {
+		t.Fatalf("stop state running=%v attempt=%v", projectedRunning, activeAttempt)
 	}
+	projectedDone := activeAttempt.Done()
 
 	// ctx 取消的并发 Stop 加入同一 attempt 并立即返回 ctx 错误，不改变计数/状态。
 	cancelCtx, cancel := context.WithCancel(context.Background())

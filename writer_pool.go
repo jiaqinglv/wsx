@@ -8,6 +8,10 @@ package ws
 //     则重新入 ready 队尾，避免热点 client 独占 worker；同 client 仍严格 FIFO/单写；
 //   - 慢消费者：所有基础 worker 忙且存在 pending client、且某次任务超过软时间片时，
 //     由 scheduler watchdog 按 writer_pool_overflow_workers 上限补临时 worker，空闲回收；
+//   - PF-08 快慢隔离（启用池时默认，保留 legacyPolicy 旧 FIFO 路径回退）：写耗时达到
+//     软时间片的客户端标记为 slow，后续 token 进入分片慢队列；调度优先快队列，但通过
+//     老化阈值/连续快配额保证慢队列有界等待；慢队列容量满或排队老化超限时仅驱逐排队
+//     token（不抢占正在阻塞的写），由既有 Close/writeTimeout/drainDeadline 有界收敛；
 //   - 队列/预算/租约/关闭排空路径完全复用 Client 既有方法（claimInFlight ->
 //     writeMessageTarget/WithDeadlineOn -> finishInFlight），池只负责调度唤醒。
 
@@ -40,6 +44,17 @@ const (
 	writerPoolWatchdogPeriod    = 50 * time.Millisecond
 	writerPoolOverflowIdleGrace = 50 * time.Millisecond
 	writerPoolMaxShards         = 64
+
+	// PF-08 快慢调度参数（仅池启用路径内部策略，不改变公开配置/默认关闭语义）：
+	//   - 慢队列非空时优先快队列，但连续派发 writerPoolFastPriorityQuota 个快 token
+	//     或慢队首等待达到 writerPoolSlowAgingLimit 后强制服务一个慢 token；
+	//   - 慢队首排队等待达到 writerPoolSlowEvictAfter 且池未停止/客户端未关闭时驱逐
+	//     该排队 token；每分片慢队列容量上限 writerPoolSlowQueueCapacity，满时驱逐新
+	//     提交的慢客户端（不阻塞 submit、不影响快客户端）。
+	writerPoolFastPriorityQuota = 8
+	writerPoolSlowAgingLimit    = 2 * writerPoolSoftSlice
+	writerPoolSlowEvictAfter    = 4 * writerPoolSoftSlice
+	writerPoolSlowQueueCapacity = 64
 )
 
 // writerPoolState 是 per-client 写调度状态机的原子状态。
@@ -56,9 +71,13 @@ const (
 )
 
 // writerPoolToken 是 ready 队列中的 client 调度 token；epoch 防止陈旧 token 生效。
+// enqueued 为入队时间（纳秒，用于慢队列老化/驱逐判定），evicted 表示该 token 已被
+// 调度器选中驱逐而非交给 worker 写入。
 type writerPoolToken struct {
-	client *Client
-	epoch  uint64
+	client   *Client
+	epoch    uint64
+	enqueued int64
+	evicted  bool
 }
 
 const (
@@ -76,23 +95,44 @@ const (
 // state 将低位 ready 内 token 数（含待清理陈旧 token，用于无锁空分片提示）与
 // 高位 pending client 数打包为一个原子计数，减少热路径原子操作。
 type writerPoolShard struct {
-	mu     sync.Mutex
-	ready  []writerPoolToken
-	head   int
-	queued map[*Client]uint64 // client -> 当前有效 token epoch（分片内去重）
-	state  atomic.Uint64
+	mu        sync.Mutex
+	ready     []writerPoolToken
+	head      int
+	slow      []writerPoolToken // PF-08 慢客户端队列（与 fast 共享 queued/state）
+	slowHead  int
+	slowCount int // 慢队列中未弹出 token 数（含暂未清理的陈旧 token）
+	// slowClients 记录本分片被观测为慢写的客户端；仅在客户端终态/停止时清理，
+	// 避免长期保留已关闭客户端指针。fastStreak 为慢队列非空时连续派发快 token 数。
+	slowClients map[*Client]struct{}
+	fastStreak  int
+	queued      map[*Client]uint64 // client -> 当前有效 token epoch（分片内去重）
+	state       atomic.Uint64
+	// wake 是该分片独立的容量 1 唤醒通道：仅对应分片的 worker 监听，
+	// 避免多分片提交共享同一唤醒队列产生惊群与共享通道竞争。
+	wake chan struct{}
+	// waiters 统计当前阻塞在该分片 wake 上的基础 worker 数；为 0 时新 token
+	// 需补发全局唤醒让其他空闲 worker 协助，避免分片 home worker 被慢写占用时丢失并发。
+	waiters atomic.Int64
 }
 
 // writerPoolScheduler 是 Server 生命周期的 opt-in writer 调度器：
 // 固定 W 个 worker + 有界临时溢出 worker、按 client 分片去重的 ready 队列、
 // 每个 client 同时最多一个有效 token。热路径计数均为原子操作，Stats 不获取调度锁。
 type writerPoolScheduler struct {
-	workers     int
-	batchSize   int
-	maxOverflow int
+	workers      int
+	batchSize    int
+	maxOverflow  int
+	legacyPolicy bool // 回退开关：true 时恢复旧 FIFO 调度（不使用快慢队列/驱逐）
 
 	shards    []writerPoolShard
 	shardMask uint64
+
+	// 当前 worker goroutine 正在执行的 client（仅在慢写观测时查询，用于把慢写归因
+	// 到具体客户端；无 gid 的直调路径不参与分类）。
+	activeMu      sync.Mutex
+	activeClients map[uint64]*Client
+	// nowFunc 仅供测试注入时钟（nil 使用 time.Now）。
+	nowFunc func() time.Time
 
 	// mu 仅保护生命周期状态（start/stop/stopped 与 overflow wg 预留）；热路径不触及。
 	mu       sync.Mutex
@@ -100,7 +140,7 @@ type writerPoolScheduler struct {
 	stopping atomic.Bool
 	stopped  bool
 
-	wake       chan struct{}
+	globalWake chan struct{}
 	overflowCh chan struct{}
 	stopCh     chan struct{}
 	stopDone   chan struct{}
@@ -133,6 +173,13 @@ type writerPoolScheduler struct {
 	forceClosed      atomic.Uint64
 	batchRequeues    atomic.Uint64
 	slowWriters      atomic.Uint64
+	fastWriters      atomic.Uint64
+	fastWriteNanos   atomic.Uint64
+	slowWriteNanos   atomic.Uint64
+	slowQueued       atomic.Int64
+	slowMarked       atomic.Uint64
+	slowAgingServes  atomic.Uint64
+	slowEvictions    atomic.Uint64
 }
 
 // normalizeWriterPoolWorkers 归一化 writer 池 worker 数。
@@ -190,8 +237,13 @@ func writerPoolClientShard(client *Client, mask uint64) int {
 	return int(x & mask)
 }
 
-// newWriterPoolScheduler 创建 writer 池调度器并初始化分片队列。
+// newWriterPoolScheduler 创建 writer 池调度器（启用 PF-08 快慢策略）。
 func newWriterPoolScheduler(workers int, opts ...int) *writerPoolScheduler {
+	return newWriterPoolSchedulerMode(workers, false, opts...)
+}
+
+// newWriterPoolSchedulerMode 创建 writer 池调度器；legacy=true 保留旧 FIFO 行为作为回退。
+func newWriterPoolSchedulerMode(workers int, legacy bool, opts ...int) *writerPoolScheduler {
 	batchSize := writerPoolDefaultBatchSize
 	overflowWorkers := writerPoolDefaultOverflowWorkers
 	if len(opts) > 0 {
@@ -209,19 +261,24 @@ func newWriterPoolScheduler(workers int, opts ...int) *writerPoolScheduler {
 	perShard := (capHint + shardCount - 1) / shardCount
 	for i := range shards {
 		shards[i].ready = make([]writerPoolToken, 0, perShard)
+		shards[i].slow = make([]writerPoolToken, 0, perShard)
 		shards[i].queued = make(map[*Client]uint64, perShard)
+		shards[i].slowClients = make(map[*Client]struct{})
+		shards[i].wake = make(chan struct{}, 1)
 	}
 	return &writerPoolScheduler{
-		workers:     workers,
-		batchSize:   batchSize,
-		maxOverflow: overflowWorkers,
-		shards:      shards,
-		shardMask:   uint64(shardCount - 1),
-		wake:        make(chan struct{}, capHint),
-		overflowCh:  make(chan struct{}, 1),
-		stopCh:      make(chan struct{}),
-		stopDone:    make(chan struct{}),
-		taskStart:   make([]atomic.Int64, workers),
+		workers:       workers,
+		batchSize:     batchSize,
+		maxOverflow:   overflowWorkers,
+		legacyPolicy:  legacy,
+		shards:        shards,
+		activeClients: make(map[uint64]*Client),
+		shardMask:     uint64(shardCount - 1),
+		globalWake:    make(chan struct{}, 1),
+		overflowCh:    make(chan struct{}, 1),
+		stopCh:        make(chan struct{}),
+		stopDone:      make(chan struct{}),
+		taskStart:     make([]atomic.Int64, workers),
 	}
 }
 
@@ -249,11 +306,23 @@ func (s *writerPoolScheduler) start() {
 	}
 }
 
+// nowNano 返回调度时钟纳秒值（默认 time.Now，测试可注入 nowFunc）。
+func (s *writerPoolScheduler) nowNano() int64 {
+	if s != nil && s.nowFunc != nil {
+		return s.nowFunc().UnixNano()
+	}
+	return time.Now().UnixNano()
+}
+
 // submit 非阻塞提交单个 client token；同 client 映射同一分片并按 client 去重，
-// 仅在对应分片锁内追加，不因队列长度阻塞。
+// 仅在对应分片锁内追加，不因队列长度阻塞。慢客户端 token 进入分片慢队列；慢队列满
+// 时直接驱逐新慢客户端（关闭异步触发，不阻塞当前 submit），保持快队列隔离有界。
 func (s *writerPoolScheduler) submit(token writerPoolToken) bool {
 	if s == nil || token.client == nil {
 		return false
+	}
+	if token.enqueued <= 0 {
+		token.enqueued = s.nowNano()
 	}
 	sh := &s.shards[writerPoolClientShard(token.client, s.shardMask)]
 	sh.mu.Lock()
@@ -270,29 +339,64 @@ func (s *writerPoolScheduler) submit(token writerPoolToken) bool {
 		sh.mu.Unlock()
 		return true
 	}
+	slow := !s.legacyPolicy && s.isSlowClientLocked(sh, token.client)
+	if slow && !ok && writerPoolSlowQueueCapacity > 0 && sh.slowCount >= writerPoolSlowQueueCapacity {
+		sh.mu.Unlock()
+		s.slowEvictions.Add(1)
+		faultpoint.Trigger(faultpoint.PointQueueFull)
+		s.finishEvictedClient(token.client)
+		return true
+	}
 	if ok {
 		// 更新为更新 epoch 的 token；旧 token 在弹出时按分片 queued map 判为陈旧跳过。
 		sh.queued[token.client] = token.epoch
 		s.coalesced.Add(1)
-		sh.ready = append(sh.ready, token)
+		if slow {
+			sh.slow = append(sh.slow, token)
+			sh.slowCount++
+			s.slowQueued.Add(1)
+		} else {
+			sh.ready = append(sh.ready, token)
+		}
 		sh.state.Add(writerPoolShardReadyInc)
 	} else {
 		sh.queued[token.client] = token.epoch
-		sh.ready = append(sh.ready, token)
+		if slow {
+			sh.slow = append(sh.slow, token)
+			sh.slowCount++
+			s.slowQueued.Add(1)
+		} else {
+			sh.ready = append(sh.ready, token)
+		}
 		sh.state.Add(writerPoolShardReadyInc | writerPoolShardPendingInc)
 	}
 	sh.mu.Unlock()
 	if needWake {
-		s.signalWake()
+		s.signalShardWake(sh)
+		if sh.waiters.Load() == 0 {
+			s.signalGlobalWake()
+		}
 	}
 	s.signalOverflowCheck()
 	return true
 }
 
-// signalWake 非阻塞唤醒调度协程。
-func (s *writerPoolScheduler) signalWake() {
+// signalShardWake 非阻塞唤醒指定分片的 worker；无溢出 worker 时不产生额外开销。
+// 溢出 worker 需要服务所有分片，存在活跃溢出 worker 时同步发送全局唤醒。
+func (s *writerPoolScheduler) signalShardWake(sh *writerPoolShard) {
 	select {
-	case s.wake <- struct{}{}:
+	case sh.wake <- struct{}{}:
+	default:
+	}
+	if s.overflowWorkers.Load() > 0 {
+		s.signalGlobalWake()
+	}
+}
+
+// signalGlobalWake 非阻塞发送全局唤醒，供空闲 worker 窃取剩余 token 或溢出 worker 响应。
+func (s *writerPoolScheduler) signalGlobalWake() {
+	select {
+	case s.globalWake <- struct{}{}:
 	default:
 	}
 }
@@ -317,69 +421,240 @@ func (s *writerPoolScheduler) pendingCount() int64 {
 	return total
 }
 
-// popShardLocked 在持有分片锁时弹出一个有效 token；陈旧 token 会被跳过并清理。
-func (s *writerPoolScheduler) popShardLocked(sh *writerPoolShard) (writerPoolToken, bool) {
-	for len(sh.ready) > sh.head {
-		token := sh.ready[sh.head]
-		sh.ready[sh.head] = writerPoolToken{}
-		sh.head++
-		if sh.head >= 64 && sh.head*2 >= len(sh.ready) {
-			n := copy(sh.ready, sh.ready[sh.head:])
-			clear(sh.ready[n:])
-			sh.ready = sh.ready[:n]
-			sh.head = 0
+// isSlowClientLocked 在持有分片锁时判断客户端是否已被归类为慢客户端。
+func (s *writerPoolScheduler) isSlowClientLocked(sh *writerPoolShard, c *Client) bool {
+	if sh == nil || sh.slowClients == nil || c == nil {
+		return false
+	}
+	_, ok := sh.slowClients[c]
+	return ok
+}
+
+// compactQueueLocked 在 head 推进后按既有阈值压缩并清理已消费前缀。
+func (s *writerPoolScheduler) compactQueueLocked(q *[]writerPoolToken, head *int) {
+	if *head >= 64 && *head*2 >= len(*q) {
+		n := copy(*q, (*q)[*head:])
+		clear((*q)[n:])
+		*q = (*q)[:n]
+		*head = 0
+	}
+	if *head == len(*q) {
+		*q = (*q)[:0]
+		*head = 0
+	}
+}
+
+// removeSlowQueuedLocked 维护慢队列计数与全局 slowQueued 原子数（防御性不低于 0）。
+func (s *writerPoolScheduler) removeSlowQueuedLocked(sh *writerPoolShard) {
+	if sh.slowCount > 0 {
+		sh.slowCount--
+	}
+	for {
+		cur := s.slowQueued.Load()
+		if cur <= 0 || s.slowQueued.CompareAndSwap(cur, cur-1) {
+			return
 		}
+	}
+}
+
+// popQueueLocked 从指定队列（fast/slow）弹出一个有效 token；陈旧 token 跳过并清理。
+func (s *writerPoolScheduler) popQueueLocked(sh *writerPoolShard, slow bool) (writerPoolToken, bool) {
+	q := &sh.ready
+	head := &sh.head
+	if slow {
+		q = &sh.slow
+		head = &sh.slowHead
+	}
+	for len(*q) > *head {
+		token := (*q)[*head]
+		(*q)[*head] = writerPoolToken{}
+		*head++
+		s.compactQueueLocked(q, head)
 		if current, ok := sh.queued[token.client]; !ok || current != token.epoch {
 			sh.state.Add(writerPoolShardReadySub)
+			if slow {
+				s.removeSlowQueuedLocked(sh)
+			}
 			s.staleTokens.Add(1)
 			continue
 		}
 		delete(sh.queued, token.client)
 		sh.state.Add(writerPoolShardBothSub)
-		if sh.head == len(sh.ready) {
-			sh.ready = sh.ready[:0]
-			sh.head = 0
+		if slow {
+			s.removeSlowQueuedLocked(sh)
+		}
+		if *head == len(*q) {
+			*q = (*q)[:0]
+			*head = 0
 		}
 		return token, true
 	}
-	if sh.head > 0 {
-		sh.ready = sh.ready[:0]
-		sh.head = 0
+	if *head > 0 {
+		*q = (*q)[:0]
+		*head = 0
 	}
 	return writerPoolToken{}, false
 }
 
+// peekQueueHeadLocked 清理指定队列头部陈旧 token 并返回队首有效 token（不移除）。
+// 快队列中若发现客户端已归类为慢，则把该有效 token 降级迁移到慢队列尾部（保持同一
+// epoch 去重与 state 计数不变），确保降级后不会被优先派发。
+func (s *writerPoolScheduler) peekQueueHeadLocked(sh *writerPoolShard, slow bool) (writerPoolToken, bool) {
+	q := &sh.ready
+	head := &sh.head
+	if slow {
+		q = &sh.slow
+		head = &sh.slowHead
+	}
+	for len(*q) > *head {
+		token := (*q)[*head]
+		current, ok := sh.queued[token.client]
+		if !ok || current != token.epoch {
+			(*q)[*head] = writerPoolToken{}
+			*head++
+			s.compactQueueLocked(q, head)
+			sh.state.Add(writerPoolShardReadySub)
+			if slow {
+				s.removeSlowQueuedLocked(sh)
+			}
+			s.staleTokens.Add(1)
+			continue
+		}
+		if !slow && !s.legacyPolicy && s.isSlowClientLocked(sh, token.client) {
+			(*q)[*head] = writerPoolToken{}
+			*head++
+			s.compactQueueLocked(q, head)
+			if token.enqueued <= 0 {
+				token.enqueued = s.nowNano()
+			}
+			sh.slow = append(sh.slow, token)
+			sh.slowCount++
+			s.slowQueued.Add(1)
+			continue
+		}
+		return token, true
+	}
+	if *head > 0 {
+		*q = (*q)[:0]
+		*head = 0
+	}
+	return writerPoolToken{}, false
+}
+
+// shouldEvictSlowLocked 判断慢队首是否超过驱逐老化阈值；池停止/客户端已进入关闭窗口时
+// 不驱逐，保证关闭排空仍按既有 drainDeadline/强关语义收敛。
+func (s *writerPoolScheduler) shouldEvictSlowLocked(token writerPoolToken) bool {
+	if s.legacyPolicy || s.stopping.Load() || token.enqueued <= 0 || token.client == nil {
+		return false
+	}
+	c := token.client
+	if c.poolClosed() || c.asyncCloseStarted.Load() || c.connForceClosed.Load() {
+		return false
+	}
+	age := s.nowNano() - token.enqueued
+	return age >= int64(writerPoolSlowEvictAfter)
+}
+
+// popShardLocked 在持有分片锁时按快慢策略弹出一个 token：优先快队列，慢队列在连续快
+// 配额耗尽或等待达到老化阈值时获得服务；慢队首老化超限时返回 evicted token 由调用方
+// 在锁外完成驱逐收敛。陈旧 token 会被跳过并清理。
+func (s *writerPoolScheduler) popShardLocked(sh *writerPoolShard) (writerPoolToken, bool) {
+	_, hasFast := s.peekQueueHeadLocked(sh, false)
+	if s.legacyPolicy {
+		if hasFast {
+			tok, _ := s.popQueueLocked(sh, false)
+			return tok, true
+		}
+		return s.popQueueLocked(sh, true)
+	}
+	slowTok, hasSlow := s.peekQueueHeadLocked(sh, true)
+	if !hasFast && !hasSlow {
+		return writerPoolToken{}, false
+	}
+	if hasSlow && s.shouldEvictSlowLocked(slowTok) {
+		tok, _ := s.popQueueLocked(sh, true)
+		tok.evicted = true
+		sh.fastStreak = 0
+		s.slowEvictions.Add(1)
+		return tok, true
+	}
+	chooseSlow := false
+	if hasSlow && !hasFast {
+		chooseSlow = true
+	} else if hasSlow && hasFast {
+		age := int64(0)
+		if slowTok.enqueued > 0 {
+			age = s.nowNano() - slowTok.enqueued
+		}
+		forced := age >= int64(writerPoolSlowAgingLimit) || sh.fastStreak >= writerPoolFastPriorityQuota
+		if forced {
+			chooseSlow = true
+			s.slowAgingServes.Add(1)
+		}
+	}
+	if chooseSlow {
+		tok, _ := s.popQueueLocked(sh, true)
+		sh.fastStreak = 0
+		return tok, true
+	}
+	tok, _ := s.popQueueLocked(sh, false)
+	if hasSlow {
+		sh.fastStreak++
+	} else {
+		sh.fastStreak = 0
+	}
+	return tok, true
+}
+
 // tryPopShards 从 start 分片开始轮转扫描所有分片；空分片通过 state 低位 ready 计数跳过加锁。
+// 弹出驱逐标记 token 时在锁外收敛客户端终态/异步关闭，并继续寻找下一个可服务 token。
 func (s *writerPoolScheduler) tryPopShards(start int) (writerPoolToken, bool) {
 	shards := s.shards
 	n := len(shards)
 	if n == 0 {
 		return writerPoolToken{}, false
 	}
-	idx := start % n
-	if idx < 0 {
-		idx += n
-	}
-	for i := 0; i < n; i++ {
-		sh := &shards[idx]
-		if sh.state.Load()&writerPoolShardReadyMask > 0 {
-			sh.mu.Lock()
-			token, ok := s.popShardLocked(sh)
-			remaining := sh.state.Load() & writerPoolShardReadyMask
-			sh.mu.Unlock()
-			if ok {
-				if remaining > 0 {
-					s.signalWake()
+	for {
+		idx := start % n
+		if idx < 0 {
+			idx += n
+		}
+		evicted := false
+		for i := 0; i < n; i++ {
+			sh := &shards[idx]
+			if sh.state.Load()&writerPoolShardReadyMask > 0 {
+				sh.mu.Lock()
+				token, ok := s.popShardLocked(sh)
+				remaining := sh.state.Load() & writerPoolShardReadyMask
+				sh.mu.Unlock()
+				if ok {
+					if token.evicted {
+						s.finishEvictedClient(token.client)
+						if remaining > 0 {
+							s.signalShardWake(sh)
+							s.signalGlobalWake()
+						}
+						evicted = true
+						break
+					}
+					if remaining > 0 {
+						// 先定向补唤醒该分片，再发全局唤醒让其他空闲分片 worker 协助窃取，
+						// 避免同一分片多 client 时仅由单个 worker 串行处理。
+						s.signalShardWake(sh)
+						s.signalGlobalWake()
+					}
+					return token, true
 				}
-				return token, true
+			}
+			idx++
+			if idx == n {
+				idx = 0
 			}
 		}
-		idx++
-		if idx == n {
-			idx = 0
+		if !evicted {
+			return writerPoolToken{}, false
 		}
 	}
-	return writerPoolToken{}, false
 }
 
 // stopChClosed 报告调度器停止 channel 是否已关闭。
@@ -410,7 +685,7 @@ func (s *writerPoolScheduler) nextTokenFor(start int, overflow bool) (writerPool
 			// 溢出 worker 空闲后短暂保留以平滑突发 pending，超时无工作即退出回收。
 			timer := time.NewTimer(writerPoolOverflowIdleGrace)
 			select {
-			case <-s.wake:
+			case <-s.globalWake:
 				timer.Stop()
 				continue
 			case <-s.stopCh:
@@ -420,10 +695,21 @@ func (s *writerPoolScheduler) nextTokenFor(start int, overflow bool) (writerPool
 				return writerPoolToken{}, false
 			}
 		}
+		// 基础 worker 监听自身分片的 wake + 全局信号 + 停止信号；分片空→非空只定向
+		// 唤醒对应分片，弹出后剩余 token 才通过全局信号让其他空闲 worker 协助窃取。
+		n := len(s.shards)
+		home := start % n
+		if home < 0 {
+			home += n
+		}
+		sh := &s.shards[home]
+		sh.waiters.Add(1)
 		select {
-		case <-s.wake:
+		case <-sh.wake:
+		case <-s.globalWake:
 		case <-s.stopCh:
 		}
+		sh.waiters.Add(-1)
 	}
 }
 
@@ -457,10 +743,12 @@ func (s *writerPoolScheduler) runToken(index int, overflow bool, token writerPoo
 	}
 	if c.writerPoolEpoch.Load() != token.epoch {
 		s.staleTokens.Add(1)
+		s.forgetSlowClientIfTerminal(c)
 		return
 	}
 	if !c.writerPoolState.CompareAndSwap(int32(writerPoolScheduled), int32(writerPoolRunning)) {
 		s.staleTokens.Add(1)
+		s.forgetSlowClientIfTerminal(c)
 		return
 	}
 	if queuedAt := c.writerPoolQueuedAt.Swap(0); queuedAt > 0 {
@@ -483,7 +771,10 @@ func (s *writerPoolScheduler) runToken(index int, overflow bool, token writerPoo
 	}
 	s.busyWorkers.Add(1)
 	defer s.busyWorkers.Add(-1)
+	s.trackActiveWriter(gid, c)
+	defer s.clearActiveWriter(gid)
 	c.runPoolWriter(gid)
+	s.forgetSlowClientIfTerminal(c)
 }
 
 // watchdog 事件驱动地检查慢写溢出条件，仅在启用溢出上限时随池启动：
@@ -577,6 +868,97 @@ func (s *writerPoolScheduler) spawnOverflowWorker() {
 	go s.workerLoop(s.workers+int(s.overflowWorkers.Load()), true)
 }
 
+// trackActiveWriter 把当前 worker goroutine 与正在执行的 client 关联，供慢写观测归因。
+func (s *writerPoolScheduler) trackActiveWriter(gid uint64, c *Client) {
+	if s == nil || s.legacyPolicy || gid == 0 || c == nil {
+		return
+	}
+	s.activeMu.Lock()
+	if s.activeClients == nil {
+		s.activeClients = make(map[uint64]*Client)
+	}
+	s.activeClients[gid] = c
+	s.activeMu.Unlock()
+}
+
+// clearActiveWriter 清理 worker goroutine 的当前 client 关联。
+func (s *writerPoolScheduler) clearActiveWriter(gid uint64) {
+	if s == nil || s.legacyPolicy || gid == 0 {
+		return
+	}
+	s.activeMu.Lock()
+	delete(s.activeClients, gid)
+	s.activeMu.Unlock()
+}
+
+// markClientSlow 将 client 加入其所属分片的慢客户端集合（幂等）。
+func (s *writerPoolScheduler) markClientSlow(c *Client) {
+	if s == nil || s.legacyPolicy || c == nil {
+		return
+	}
+	sh := &s.shards[writerPoolClientShard(c, s.shardMask)]
+	sh.mu.Lock()
+	if sh.slowClients == nil {
+		sh.slowClients = make(map[*Client]struct{})
+	}
+	if _, ok := sh.slowClients[c]; !ok {
+		sh.slowClients[c] = struct{}{}
+		s.slowMarked.Add(1)
+	}
+	sh.mu.Unlock()
+}
+
+// markActiveWriterSlow 在检测到慢写时把当前 goroutine 正在执行的 client 标为慢客户端。
+func (s *writerPoolScheduler) markActiveWriterSlow() {
+	if s == nil || s.legacyPolicy {
+		return
+	}
+	gid := currentGoroutineID()
+	s.activeMu.Lock()
+	c := s.activeClients[gid]
+	s.activeMu.Unlock()
+	if c != nil {
+		s.markClientSlow(c)
+	}
+}
+
+// forgetSlowClient 从分片慢客户端集合中移除 client（终态/停止清理，避免指针残留）。
+func (s *writerPoolScheduler) forgetSlowClient(c *Client) {
+	if s == nil || c == nil || len(s.shards) == 0 {
+		return
+	}
+	sh := &s.shards[writerPoolClientShard(c, s.shardMask)]
+	sh.mu.Lock()
+	if sh.slowClients != nil {
+		delete(sh.slowClients, c)
+	}
+	sh.mu.Unlock()
+}
+
+// forgetSlowClientIfTerminal 在 client 已终态时清理慢集合条目。
+func (s *writerPoolScheduler) forgetSlowClientIfTerminal(c *Client) {
+	if s == nil || c == nil {
+		return
+	}
+	if writerPoolState(c.writerPoolState.Load()) == writerPoolTerminal {
+		s.forgetSlowClient(c)
+	}
+}
+
+// finishEvictedClient 在锁外收敛被驱逐 token 的客户端：CAS scheduled->terminal、
+// 唤醒 writerDone 并异步触发既有 Close（关闭排空预算释放/强关边界由 Close 统一保证）。
+func (s *writerPoolScheduler) finishEvictedClient(c *Client) {
+	if c == nil {
+		return
+	}
+	if c.writerPoolState.CompareAndSwap(int32(writerPoolScheduled), int32(writerPoolTerminal)) {
+		c.writerPoolQueuedAt.Store(0)
+		c.signalWriterDone()
+		c.triggerAsyncClose()
+	}
+	s.forgetSlowClient(c)
+}
+
 // recordWait 记录一次调度等待耗时到直方图与统计。
 func (s *writerPoolScheduler) recordWait(waitNanos int64) {
 	if waitNanos <= 0 {
@@ -599,6 +981,11 @@ func (s *writerPoolScheduler) recordWrite(d time.Duration) {
 	s.writeHist.record(uint64(nanos))
 	if d >= writerPoolSoftSlice {
 		s.slowWriters.Add(1)
+		s.slowWriteNanos.Add(uint64(nanos))
+		s.markActiveWriterSlow()
+	} else {
+		s.fastWriters.Add(1)
+		s.fastWriteNanos.Add(uint64(nanos))
 	}
 }
 
@@ -821,6 +1208,17 @@ func (s *writerPoolScheduler) stop(ctx context.Context) error {
 	s.stopWait.Do(func() {
 		go func() {
 			s.wg.Wait()
+			for i := range s.shards {
+				sh := &s.shards[i]
+				sh.mu.Lock()
+				if sh.slowClients != nil {
+					clear(sh.slowClients)
+				}
+				sh.mu.Unlock()
+			}
+			s.activeMu.Lock()
+			clear(s.activeClients)
+			s.activeMu.Unlock()
 			s.mu.Lock()
 			s.stopped = true
 			s.mu.Unlock()
@@ -893,6 +1291,13 @@ type writerPoolStatsSnapshot struct {
 	forceClosed      uint64
 	batchRequeues    uint64
 	slowWriters      uint64
+	fastWriters      uint64
+	fastWriteNanos   uint64
+	slowWriteNanos   uint64
+	slowQueued       int
+	slowMarked       uint64
+	slowAgingServes  uint64
+	slowEvictions    uint64
 }
 
 // snapshot 生成 writer 池调度器指标快照。
@@ -940,6 +1345,13 @@ func (s *writerPoolScheduler) snapshot() writerPoolStatsSnapshot {
 		forceClosed:      s.forceClosed.Load(),
 		batchRequeues:    s.batchRequeues.Load(),
 		slowWriters:      s.slowWriters.Load(),
+		fastWriters:      s.fastWriters.Load(),
+		fastWriteNanos:   s.fastWriteNanos.Load(),
+		slowWriteNanos:   s.slowWriteNanos.Load(),
+		slowQueued:       int(s.slowQueued.Load()),
+		slowMarked:       s.slowMarked.Load(),
+		slowAgingServes:  s.slowAgingServes.Load(),
+		slowEvictions:    s.slowEvictions.Load(),
 	}
 }
 
@@ -1061,6 +1473,9 @@ func (c *Client) schedulePoolWrite() {
 			}
 			return
 		case writerPoolTerminal:
+			if pool != nil {
+				pool.forgetSlowClient(c)
+			}
 			return
 		default:
 			return
@@ -1113,10 +1528,7 @@ func (c *Client) writerPoolClosingForError() bool {
 
 // poolDrainDeadline 返回池关闭排空使用的总截止时间，语义与 drainSendQueue 一致。
 func (c *Client) poolDrainDeadline() time.Time {
-	if nano := c.drainDeadline.Load(); nano > 0 {
-		return time.Unix(0, nano)
-	}
-	return time.Now().Add(clientDrainTimeout)
+	return c.resolveWriteDrainDeadline(nil)
 }
 
 // runPoolWriter 在 worker 已取得 client 单写所有权（state=running）后按批消费队列。
@@ -1151,58 +1563,45 @@ func (c *Client) runPoolWriter(gid uint64) {
 			c.writerGoroutine.Store(0)
 		}
 		if terminal {
-			c.writerPoolState.Store(int32(writerPoolTerminal))
-			c.signalWriterDone()
+			c.convergeWriterExit(true)
 		}
 	}()
 	target := c.snapshotWriterWriteTarget()
 	taskStart := time.Now()
-	processed := 0
 	var drainDeadline time.Time
-
-	for {
-		// 达到批量上限或软时间片后主动让出 worker：若队列仍非空/有 dirty 标记/池已关闭则重新排队。
-		if processed >= batchSize || (processed > 0 && time.Since(taskStart) >= writerPoolSoftSlice) {
-			if c.poolClosed() && c.sendCh.Len() == 0 {
-				terminal = true
-				return
-			}
-			if c.writerPoolState.CompareAndSwap(int32(writerPoolRunning), int32(writerPoolIdle)) {
-				hasMore := c.sendCh.Len() > 0
-				dirty := c.writerPoolDirty.Load()
-				closed := c.poolClosed()
-				if hasMore || dirty || closed {
-					if sched != nil && (hasMore || dirty) {
-						sched.batchRequeues.Add(1)
-					}
-					c.schedulePoolWrite()
-				}
-				return
-			}
-			terminal = writerPoolState(c.writerPoolState.Load()) == writerPoolTerminal
+	_, outcome := c.drainWriteQueue(writeDrainRequest{
+		target:          &target,
+		followPoolClose: true,
+		maxItems:        batchSize,
+		sliceDeadline:   taskStart.Add(writerPoolSoftSlice),
+		drainDeadline:   &drainDeadline,
+	})
+	// 达到批量上限或软时间片后主动让出 worker：若队列仍非空/有 dirty 标记/池已关闭则重新排队。
+	// 写失败（含 claim 被拒绝/连接错误）直接收敛终态，与 legacy 排空失败停止语义一致。
+	switch outcome {
+	case writeDrainFailed:
+		terminal = true
+		return
+	case writeDrainYielded:
+		if c.poolClosed() && c.sendCh.Len() == 0 {
+			terminal = true
 			return
 		}
-		msg, ok := c.sendCh.TryDequeue()
-		if ok {
-			// 池关闭后转入受 drainDeadline 约束的分块排空；写失败或排空截止才收敛为终态。
-			faultpoint.Trigger(faultpoint.PointWorkerWake)
-			processed++
-			if c.poolClosed() {
-				if drainDeadline.IsZero() {
-					drainDeadline = c.poolDrainDeadline()
+		if c.writerPoolState.CompareAndSwap(int32(writerPoolRunning), int32(writerPoolIdle)) {
+			hasMore := c.sendCh.Len() > 0
+			dirty := c.writerPoolDirty.Load()
+			closed := c.poolClosed()
+			if hasMore || dirty || closed {
+				if sched != nil && (hasMore || dirty) {
+					sched.batchRequeues.Add(1)
 				}
-				if !c.drainQueuedMessage(msg, drainDeadline) {
-					terminal = true
-					return
-				}
-				continue
+				c.schedulePoolWrite()
 			}
-			if !c.writeQueuedMessageTarget(msg, &target) {
-				terminal = true
-				return
-			}
-			continue
+			return
 		}
+		terminal = writerPoolState(c.writerPoolState.Load()) == writerPoolTerminal
+		return
+	default:
 		if c.poolClosed() {
 			terminal = true
 			return

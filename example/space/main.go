@@ -155,7 +155,7 @@ func runWithDeps(ctx context.Context, args []string, deps spaceDeps) int {
 	srv, err := deps.newServer(ctx, conf, logger, func(s *ws.Server) {
 		s.OnAuth = h.onAuth
 		// 二进制消息：将自定义类型 100 的消息原样广播给房间内其他客户端
-		s.OnBinaryMessage = h.onBinary
+		s.SetOnBinaryMessage(h.onBinary)
 		s.OnTextMessage = h.onText
 		s.OnClosed = h.onClosed
 	}, h.onConnect)

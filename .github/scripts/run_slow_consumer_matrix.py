@@ -2,9 +2,12 @@
 """Run the writer-pool slow-consumer matrix with independent server/client processes.
 
 Default matrix: slow-consumer ratio 0/1/5/10% x writer_pool workers 1/4/8/16
-(16 sequential cases). For every case the script:
+(16 sequential cases, pool track by default). Use `--write-model perconn` to run
+the default/per-connection track, or `--write-model both` for an aligned
+perconn-vs-pool comparison (32 cases, distinguishable case ids). For every case:
 
-  1. starts `scripts/loadtest -role server ... -write-model pool -write-workers N`
+  1. starts `scripts/loadtest -role server ... -write-model <pool|perconn>`
+     with `-write-workers N` for the pool track
      on its own loopback port with an independent JSON/TXT output path;
   2. waits until the server emits SERVER_CONFIG (startup marker);
   3. runs `scripts/loadtest -role client ... -mode ramp ...` with the slow
@@ -192,9 +195,25 @@ def ratio_str(ratio_pct: int) -> str:
     return format(ratio_pct / 100.0, ".10g")
 
 
+def resolve_write_models(value: str) -> List[str]:
+    if value == "both":
+        return ["pool", "perconn"]
+    if value in ("pool", "perconn"):
+        return [value]
+    raise SystemExit(f"--write-model: unsupported value {value!r}")
+
+
+def case_id_for(model: str, ratio_pct: int, workers: int) -> str:
+    base = f"r{ratio_pct:02d}-w{workers}"
+    if model == "pool":
+        return base
+    return f"{model}-{base}"
+
+
 def build_cases(args: argparse.Namespace) -> List[Dict[str, Any]]:
     ratios = parse_int_list(args.ratios, "--ratios")
     workers = parse_int_list(args.workers, "--workers")
+    models = resolve_write_models(getattr(args, "write_model", "pool"))
     for r in ratios:
         if r < 0 or r >= 100:
             raise SystemExit(f"--ratios: values must be in [0,100), got {r}")
@@ -206,24 +225,25 @@ def build_cases(args: argparse.Namespace) -> List[Dict[str, Any]]:
     idx = 0
     for r in ratios:
         for w in workers:
-            port = args.base_port + idx * args.port_stride
-            if port <= 0 or port > 65535:
-                raise SystemExit(f"port out of range for case index {idx}: {port}")
-            case_id = f"r{r:02d}-w{w}"
-            cases.append(
-                {
-                    "index": idx,
-                    "id": case_id,
-                    "ratio_pct": r,
-                    "ratio": r / 100.0,
-                    "workers": w,
-                    "port": port,
-                    "stages": list(stages),
-                    "slow_mode": "none" if r == 0 else args.slow_consumer_mode,
-                    "dir": None,
-                }
-            )
-            idx += 1
+            for model in models:
+                port = args.base_port + idx * args.port_stride
+                if port <= 0 or port > 65535:
+                    raise SystemExit(f"port out of range for case index {idx}: {port}")
+                cases.append(
+                    {
+                        "index": idx,
+                        "id": case_id_for(model, r, w),
+                        "write_model": model,
+                        "ratio_pct": r,
+                        "ratio": r / 100.0,
+                        "workers": w,
+                        "port": port,
+                        "stages": list(stages),
+                        "slow_mode": "none" if r == 0 else args.slow_consumer_mode,
+                        "dir": None,
+                    }
+                )
+                idx += 1
     return cases
 
 
@@ -264,6 +284,7 @@ def build_server_command(
     ]
     if args.config:
         cmd += ["-config", args.config]
+    write_model = case.get("write_model", "pool")
     cmd += [
         "-listen",
         f"127.0.0.1:{case['port']}",
@@ -272,12 +293,11 @@ def build_server_command(
         "-broadcast-interval",
         args.broadcast_interval,
         "-write-model",
-        "pool",
-        "-write-workers",
-        str(case["workers"]),
-        "-out",
-        str(server_json),
+        write_model,
     ]
+    if write_model == "pool":
+        cmd += ["-write-workers", str(case["workers"])]
+    cmd += ["-out", str(server_json)]
     if args.server_duration:
         cmd += ["-server-duration", args.server_duration]
     return cmd
@@ -541,14 +561,16 @@ def validate_reports(
         )
         srv = c.get(server_report, "server")
         if srv is not None:
+            expected_model = case.get("write_model", "pool")
             c.require(
-                srv.get("write_model") == "pool",
-                f"server write_model {srv.get('write_model')!r} != 'pool'",
+                srv.get("write_model") == expected_model,
+                f"server write_model {srv.get('write_model')!r} != {expected_model!r}",
             )
-            c.require(
-                srv.get("write_pool_workers") == case["workers"],
-                f"server write_pool_workers {srv.get('write_pool_workers')!r} != {case['workers']}",
-            )
+            if expected_model == "pool":
+                c.require(
+                    srv.get("write_pool_workers") == case["workers"],
+                    f"server write_pool_workers {srv.get('write_pool_workers')!r} != {case['workers']}",
+                )
             expected_stop = "duration" if args.server_stop_mode == "duration" else "signal"
             c.require(
                 srv.get("stop_reason") == expected_stop,
@@ -598,9 +620,11 @@ def validate_reports(
                     "SpaceManagerShadowMismatches",
                     "space manager shadow mismatches",
                 )
+                expected_pool_mode = "pool" if expected_model == "pool" else ""
                 c.require(
-                    stats.get("WriterPoolMode") == "pool",
-                    f"server_stats WriterPoolMode {stats.get('WriterPoolMode')!r} != 'pool'",
+                    stats.get("WriterPoolMode") == expected_pool_mode,
+                    f"server_stats WriterPoolMode {stats.get('WriterPoolMode')!r} "
+                    f"!= {expected_pool_mode!r}",
                 )
                 c.require_le(
                     stats,
@@ -668,6 +692,7 @@ def extract_metrics(
     server_report: Optional[Dict[str, Any]],
 ) -> Dict[str, Any]:
     metrics: Dict[str, Any] = {
+        "write_model": case.get("write_model", "pool"),
         "ratio_pct": case["ratio_pct"],
         "workers": case["workers"],
         "slow_mode": case["slow_mode"],
@@ -732,6 +757,7 @@ def extract_metrics(
         metrics["server"] = {
             "write_model": srv.get("write_model"),
             "write_pool_workers": srv.get("write_pool_workers"),
+            "writer_pool_mode": stats.get("WriterPoolMode"),
             "stop_reason": srv.get("stop_reason"),
             "stop_err": srv.get("stop_err"),
             "duration_ms": srv.get("duration_ms"),
@@ -987,6 +1013,7 @@ def run_case(
     metrics = extract_metrics(case, driver_report, server_report)
     result = {
         "id": case["id"],
+        "write_model": case.get("write_model", "pool"),
         "ratio_pct": case["ratio_pct"],
         "ratio": case["ratio"],
         "workers": case["workers"],
@@ -1003,6 +1030,46 @@ def run_case(
         "metrics": metrics,
     }
     return result
+
+
+def _comparison_entry(result: Dict[str, Any]) -> Dict[str, Any]:
+    cl = (result.get("metrics") or {}).get("client") or {}
+    sv = (result.get("metrics") or {}).get("server") or {}
+    return {
+        "id": result.get("id"),
+        "status": result.get("status"),
+        "errors": len(result.get("errors") or []),
+        "fast_echo_complete_pct": cl.get("fast_echo_complete_pct"),
+        "fast_bcast_complete_pct": cl.get("bcast_complete_pct"),
+        "echo_p99_ms": cl.get("echo_p99_ms"),
+        "bcast_p99_ms": cl.get("bcast_p99_ms"),
+        "server_goroutines_peak": sv.get("goroutines_peak"),
+        "server_rss_peak_kb": sv.get("rss_peak_kb"),
+        "server_writer_write_errors": sv.get("writer_pool_write_errors"),
+    }
+
+
+def build_comparisons(results: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    by_key: Dict[Tuple[int, int], Dict[str, Dict[str, Any]]] = {}
+    for r in results:
+        model = r.get("write_model") or (r.get("metrics") or {}).get("write_model")
+        if model not in ("pool", "perconn"):
+            continue
+        key = (r["ratio_pct"], r["workers"])
+        by_key.setdefault(key, {})[model] = r
+    comparisons: List[Dict[str, Any]] = []
+    for (ratio_pct, workers) in sorted(by_key):
+        pair = by_key[(ratio_pct, workers)]
+        if "perconn" in pair and "pool" in pair:
+            comparisons.append(
+                {
+                    "ratio_pct": ratio_pct,
+                    "workers": workers,
+                    "perconn": _comparison_entry(pair["perconn"]),
+                    "pool": _comparison_entry(pair["pool"]),
+                }
+            )
+    return comparisons
 
 
 def render_report(
@@ -1028,7 +1095,8 @@ def render_report(
         f"slow-echo-payload={args.slow_echo_payload_size}"
     )
     lines.append(
-        f"- slow-consumer-mode={args.slow_consumer_mode} "
+        f"- write-model={getattr(args, 'write_model', 'pool')} "
+        f"slow-consumer-mode={args.slow_consumer_mode} "
         f"slow-consumer-delay={args.slow_consumer_delay} "
         f"server-stop-mode={args.server_stop_mode} "
         f"server-duration={args.server_duration or '<signal>'}"
@@ -1050,12 +1118,12 @@ def render_report(
     )
     lines.append("")
     header = (
-        "| Case | ratio | workers | status | fast echo % | fast bcast % | "
+        "| Case | write model | ratio | workers | status | fast echo % | fast bcast % | "
         "echo p99 ms | bcast p99 ms | srv gor peak/after | drv gor peak | "
         "srv RSS GiB | drv RSS GiB | write err/close/timeout | drain/force | "
         "queue full/failed | clients after | errors |"
     )
-    sep = "|" + "---|" * 17
+    sep = "|" + "---|" * 18
     lines.append(header)
     lines.append(sep)
     for r in results:
@@ -1064,11 +1132,12 @@ def render_report(
         errors = r["errors"]
         err_text = "0" if not errors else f"{len(errors)} (see summary.json)"
         lines.append(
-            "| {id} | {ratio}% | {workers} | {status} | {fast_echo} | {fast_bcast} | "
+            "| {id} | {model} | {ratio}% | {workers} | {status} | {fast_echo} | {fast_bcast} | "
             "{echo_p99} | {bcast_p99} | {srv_gor}/{srv_gor_after} | {drv_gor} | "
             "{srv_rss} | {drv_rss} | {we}/{wce}/{wto} | {dto}/{fc} | {qf}/{bf} | "
             "{clients_after} | {err} |".format(
                 id=r["id"],
+                model=r.get("write_model", "pool"),
                 ratio=r["ratio_pct"],
                 workers=r["workers"],
                 status=r["status"],
@@ -1092,6 +1161,36 @@ def render_report(
                 err=err_text,
             )
         )
+    comparisons = build_comparisons(results)
+    if comparisons:
+        lines.append("")
+        lines.append("## Default (perconn) vs pool comparison")
+        lines.append("")
+        lines.append(
+            "| ratio | workers | perconn status | pool status | "
+            "perconn fast echo % | pool fast echo % | "
+            "perconn echo p99 ms | pool echo p99 ms | "
+            "perconn srv gor peak | pool srv gor peak |"
+        )
+        lines.append("|" + "---|" * 10)
+        for cmp in comparisons:
+            pc = cmp["perconn"]
+            pl = cmp["pool"]
+            lines.append(
+                "| {ratio}% | {workers} | {pcs} | {pls} | {pce} | {ple} | "
+                "{pcp} | {plp} | {pcg} | {plg} |".format(
+                    ratio=cmp["ratio_pct"],
+                    workers=cmp["workers"],
+                    pcs=pc.get("status"),
+                    pls=pl.get("status"),
+                    pce=_fmt_num(pc.get("fast_echo_complete_pct"), 2),
+                    ple=_fmt_num(pl.get("fast_echo_complete_pct"), 2),
+                    pcp=_fmt_num(pc.get("echo_p99_ms"), 1),
+                    plp=_fmt_num(pl.get("echo_p99_ms"), 1),
+                    pcg=cl_num(pc.get("server_goroutines_peak")),
+                    plg=cl_num(pl.get("server_goroutines_peak")),
+                )
+            )
     lines.append("")
     passed = sum(1 for r in results if r["status"] == "PASS")
     lines.append(f"Summary: {passed}/{len(results)} cases passed.")
@@ -1209,6 +1308,7 @@ def make_synthetic_driver(case: Dict[str, Any], target: int = 100) -> Dict[str, 
 
 
 def make_synthetic_server(case: Dict[str, Any], stop_reason: str = "signal") -> Dict[str, Any]:
+    write_model = case.get("write_model", "pool")
     return {
         "mode": "load",
         "role": "server",
@@ -1222,8 +1322,8 @@ def make_synthetic_server(case: Dict[str, Any], stop_reason: str = "signal") -> 
             "config": "example/config.performance.json",
             "addr": f"127.0.0.1:{case['port']}",
             "auth_mode": "ws",
-            "write_model": "pool",
-            "write_pool_workers": case["workers"],
+            "write_model": write_model,
+            "write_pool_workers": case["workers"] if write_model == "pool" else 0,
             "broadcast_interval": "1s",
             "stats_interval": "2s",
             "duration_ms": 5000,
@@ -1270,7 +1370,7 @@ def make_synthetic_server(case: Dict[str, Any], stop_reason: str = "signal") -> 
                 "SpaceBroadcastQueueFull": 0,
                 "SpaceBroadcastFailed": 0,
                 "SpaceManagerShadowMismatches": 0,
-                "WriterPoolMode": "pool",
+                "WriterPoolMode": "pool" if write_model == "pool" else "",
                 "WriterPoolWorkers": case["workers"],
                 "WriterPoolWriteErrors": 0,
                 "WriterPoolWriteCloseErrors": 0,
@@ -1293,6 +1393,7 @@ def run_self_test(args: argparse.Namespace) -> None:
     print("SELF-TEST: validating matrix generator, command builder and gates")
     # 1) Default matrix has exactly 16 unique ratio x worker cases.
     test_args = argparse.Namespace(**vars(args))
+    test_args.write_model = "pool"
     test_args.ratios = DEFAULT_RATIOS
     test_args.workers = DEFAULT_WORKERS
     test_args.stages = ""
@@ -1326,6 +1427,7 @@ def run_self_test(args: argparse.Namespace) -> None:
         )
         joined = " ".join(srv_cmd + drv_cmd)
         assert srv_cmd[srv_cmd.index("-role") + 1] == "server"
+        assert case["write_model"] == "pool"
         assert srv_cmd[srv_cmd.index("-write-model") + 1] == "pool"
         assert srv_cmd[srv_cmd.index("-write-workers") + 1] == str(case["workers"])
         assert drv_cmd[drv_cmd.index("-role") + 1] == "client"
@@ -1336,12 +1438,39 @@ def run_self_test(args: argparse.Namespace) -> None:
         )
         for forbidden in ("-tls", "-mtls", "-sni", "-tls-cert", "-tls-key"):
             assert forbidden not in joined, f"unexpected new flag {forbidden} in plan"
+    # 2b) perconn and both tracks: distinguishable ids, commands and aligned pairing.
+    perconn_args = argparse.Namespace(**vars(test_args))
+    perconn_args.write_model = "perconn"
+    pc_cases = build_cases(perconn_args)
+    assert len(pc_cases) == 16, f"expected 16 perconn cases, got {len(pc_cases)}"
+    assert len({c["id"] for c in pc_cases}) == 16
+    assert all(c["id"].startswith("perconn-") for c in pc_cases)
+    assert all(c["write_model"] == "perconn" for c in pc_cases)
+    assert len({c["port"] for c in pc_cases}) == 16
+    for case in pc_cases:
+        srv_cmd = build_server_command(
+            "loadtest-bin", perconn_args, case, out_dir / case["id"] / "server.json"
+        )
+        assert srv_cmd[srv_cmd.index("-write-model") + 1] == "perconn"
+        assert "-write-workers" not in srv_cmd, "perconn track must not pass -write-workers"
+        assert case["id"] not in {c["id"] for c in cases}
+
+    both_args = argparse.Namespace(**vars(test_args))
+    both_args.write_model = "both"
+    both_cases = build_cases(both_args)
+    assert len(both_cases) == 32, f"expected 32 both-track cases, got {len(both_cases)}"
+    assert len({c["id"] for c in both_cases}) == 32, "both-track case ids are not unique"
+    assert len({c["port"] for c in both_cases}) == 32, "both-track case ports are not unique"
+    assert sum(1 for c in both_cases if c["write_model"] == "pool") == 16
+    assert sum(1 for c in both_cases if c["write_model"] == "perconn") == 16
+    assert {c["id"] for c in cases}.issubset({c["id"] for c in both_cases})
     print("SELF-TEST: matrix generation and command builder OK")
 
     # 3) Validation accepts synthetic valid reports (slow case and ratio=0 case).
     base_case = {
         "index": 0,
         "id": "selftest-r05-w4",
+        "write_model": "pool",
         "ratio_pct": 5,
         "ratio": 0.05,
         "workers": 4,
@@ -1376,6 +1505,56 @@ def run_self_test(args: argparse.Namespace) -> None:
         test_args,
     )
     assert not errors, f"synthetic ratio=0 report failed: {errors}"
+
+    perconn_case = dict(base_case)
+    perconn_case.update({"id": "selftest-perconn-r05-w4", "write_model": "perconn"})
+    errors = validate_reports(
+        perconn_case,
+        make_synthetic_driver(perconn_case, 100),
+        0,
+        make_synthetic_server(perconn_case, "signal"),
+        0,
+        test_args,
+    )
+    assert not errors, f"synthetic perconn report failed: {errors}"
+
+    bad_model = copy.deepcopy(make_synthetic_server(perconn_case, "signal"))
+    bad_model["server"]["write_model"] = "pool"
+    errors = validate_reports(
+        perconn_case,
+        make_synthetic_driver(perconn_case, 100),
+        0,
+        bad_model,
+        0,
+        test_args,
+    )
+    assert any("write_model" in e for e in errors), f"perconn write_model mismatch not caught: {errors}"
+
+    # Two-track comparison summary pairs perconn and pool by ratio/workers.
+    comp_results = [
+        {
+            "id": "r05-w4",
+            "write_model": "pool",
+            "ratio_pct": 5,
+            "workers": 4,
+            "status": "PASS",
+            "errors": [],
+            "metrics": {"client": {}, "server": {}},
+        },
+        {
+            "id": "perconn-r05-w4",
+            "write_model": "perconn",
+            "ratio_pct": 5,
+            "workers": 4,
+            "status": "PASS",
+            "errors": [],
+            "metrics": {"client": {}, "server": {}},
+        },
+    ]
+    comps = build_comparisons(comp_results)
+    assert len(comps) == 1 and comps[0]["perconn"]["id"] == "perconn-r05-w4"
+    assert comps[0]["pool"]["id"] == "r05-w4"
+    assert build_comparisons(comp_results[:1]) == []
 
     def expect_fail(mutator, needle: str) -> None:
         d = copy.deepcopy(driver)
@@ -1460,6 +1639,16 @@ def build_parser() -> argparse.ArgumentParser:
         "--config",
         default=DEFAULT_CONFIG,
         help="loadtest -config path (relative to repo root); empty uses profile default",
+    )
+    parser.add_argument(
+        "--write-model",
+        default="pool",
+        choices=("pool", "perconn", "both"),
+        help=(
+            "server writer model track: pool (default, existing 16-case matrix), "
+            "perconn (default/per-connection path), or both (32 aligned cases with "
+            "perconn-vs-pool comparison)"
+        ),
     )
     parser.add_argument("--clients", type=int, default=10000, help="default ramp target when --stages is empty")
     parser.add_argument(
@@ -1701,7 +1890,8 @@ def main(argv: Optional[List[str]] = None) -> int:
             limits = gate_limits(args, case)
             print("")
             print(
-                f"[{case['id']}] ratio={case['ratio_pct']}% workers={case['workers']} "
+                f"[{case['id']}] write_model={case['write_model']} "
+                f"ratio={case['ratio_pct']}% workers={case['workers']} "
                 f"port={case['port']} slow_mode={case['slow_mode']} "
                 f"gor_limits=server:{limits['max_server_goroutines_peak']}/"
                 f"driver:{limits['max_driver_goroutines_peak']}"
@@ -1741,7 +1931,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     failed_any = False
     for case in cases:
         print(
-            f"=== case {case['id']} ratio={case['ratio_pct']}% workers={case['workers']} "
+            f"=== case {case['id']} write_model={case['write_model']} "
+            f"ratio={case['ratio_pct']}% workers={case['workers']} "
             f"port={case['port']} ===",
             flush=True,
         )
@@ -1784,6 +1975,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         "params": {
             "profile": args.profile,
             "config": args.config,
+            "write_model": args.write_model,
             "clients": args.clients,
             "stages": args.stages or str(args.clients),
             "hold": args.hold,
@@ -1827,7 +2019,9 @@ def main(argv: Optional[List[str]] = None) -> int:
             "total": len(results),
             "passed": sum(1 for r in results if r["status"] == "PASS"),
             "failed": sum(1 for r in results if r["status"] != "PASS"),
+            "write_model": args.write_model,
         },
+        "comparisons": build_comparisons(results),
         "cases": results,
     }
     summary_path.write_text(

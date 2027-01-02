@@ -1,7 +1,7 @@
 # Writer 池 50k（pool4）10 分钟长稳 soak r3（2026-12-27）
 
 > 状态：**硬门禁通过（PASS）**。在 `019f8e5`（关闭类写错误分类修复：`syscall.EPIPE/ECONNRESET/ECONNABORTED/websocket.ErrCloseSent/io.ErrClosedPipe` 归入 peer-close 关闭类）上完成全新构建的 50,000 连接 / 10 分钟 hold / pool4 独立进程 soak：driver 单档 `status=pass`，echo **100%（15,001,292/15,001,292）**、广播 **100%（30,000,000/30,000,000）**，driver 全部错误 0；server 50k 稳定段 RSS **1.07–1.327GiB**（整轮峰值 **1.327GiB**）、heap 峰值 **1.01GiB**，与 r2（1.10–1.32GiB、峰值 1.32GiB）基本持平且 10 分钟内无持续增长；`WriterPoolWriteErrors=0`、`WriterPoolWriteCloseErrors=0`，**活跃感知写错误=0**（r2 为 11），关闭窗口也不再出现写错误。非门禁观测：`WriterPoolSlowWriters=13`、关闭窗口 `StopNotifyDropped=4,804`、50k 稳定段 `WriterPoolOverflowWorkers` 快照 gauge 曾持续为 1（末值 0）、稳定段 `pending` 峰值 627、driver RSS 峰值 4.12GiB。**本轮为 10 分钟 soak，不是 30 分钟长稳**。
-> 决策记录：用户决策（2026-12-27）**不做 30 分钟长稳测试**；以 10 分钟 soak r3 作为当前本地长稳证据，30 分钟/1 小时长稳不再列为当前待办（若外部正式签核明确要求再另行安排）。
+> 决策记录（历史时点 2026-12-27）：用户决策当时**不做 30 分钟长稳测试**；以 10 分钟 soak r3 作为当时本地长稳证据。**2026-12-29 后续**：本地 30 分钟与 1 小时 50k/pool4 loopback soak 已分别完成并 PASS（见 `writer_pool_soak_50k_30m_2026-12-29.md` / `writer_pool_soak_50k_1h_2026-12-29.md`）；本文件 10 分钟证据数值保留，生产网络/独立 driver/目标硬件长稳仍未完成。
 
 ## 1. 环境、命令与证据
 
@@ -130,4 +130,4 @@
 | 非门禁观测 | 异常记录 | `WriterPoolSlowWriters=13`、`StopNotifyDropped=4,804`（关闭窗口）、稳定段 `pending` 峰值 627、稳定段 overflow gauge 快照 1、driver RSS 峰值 4.12GiB |
 
 - **判定**：**硬门禁通过（PASS）**。`WriteErrors - WriteCloseErrors = 0`，关闭窗口 0 写错误；echo/广播 100%、无连接/认证/回调/解析/广播错误、无写超时/强关/panic、队列满/失败 0、budget/shadow 0、关闭清理通过。
-- 需保留的口径：上述为 **10 分钟 soak**；用户决策（2026-12-27）**不做 30 分钟长稳测试**；以 10 分钟 soak r3 作为当前本地长稳证据，30 分钟/1 小时长稳不再列为当前待办（若外部正式签核明确要求再另行安排）。 本轮未覆盖真实网络 RTT/TLS、慢消费者强关或 pool8/pool16 长稳。同机 4 核 loopback 双进程场景下的吞吐/延迟仅作容量与回归证据，**不是 SLA**。
+- 需保留的口径：上述为 **10 分钟 soak**；用户决策（历史时点 2026-12-27）**不做 30 分钟长稳测试**；以 10 分钟 soak r3 作为当时本地长稳证据（**2026-12-29 后续：本地 30m/1h 50k loopback soak 已 PASS，生产网络/独立 driver 长稳仍未完成**）。本轮未覆盖真实网络 RTT/TLS、慢消费者强关或 pool8/pool16 长稳。同机 4 核 loopback 双进程场景下的吞吐/延迟仅作容量与回归证据，**不是 SLA**。

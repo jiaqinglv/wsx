@@ -26,6 +26,14 @@ const ConfigErrorCodeProtocolVersion = apierror.ConfigErrorCodeProtocolVersion
 // ConfigErrorCodeUnauthControlFramePolicy 为 unauth_control_frame_policy 非法取值对应的稳定错误码。
 const ConfigErrorCodeUnauthControlFramePolicy = apierror.ConfigErrorCodeUnauthControlFramePolicy
 
+// ConfigErrorCodeClientErrorReportWait 为 client_error_report_wait_timeout_ms 非法取值的稳定错误码，
+// 由 internal/apierror 统一维护并在此保留兼容别名。
+const ConfigErrorCodeClientErrorReportWait = apierror.ConfigErrorCodeClientErrorReportWait
+
+// ConfigErrorCodeClientErrorReportMode 为 client_error_report_mode 非法取值错误码
+// （复用模式校验稳定码 apierror.ConfigErrorCodeStopNotifyMode）。
+const ConfigErrorCodeClientErrorReportMode = apierror.ConfigErrorCodeStopNotifyMode
+
 // 配置错误码稳定别名（space_manager_mode / log_sample_* / writer_pool_*）。
 const (
 	ConfigErrorCodeSpaceManagerMode          = apierror.ConfigErrorCodeSpaceManagerMode
@@ -37,6 +45,56 @@ const (
 	ConfigErrorCodeWriterPoolBatchSize       = apierror.ConfigErrorCodeWriterPoolBatchSize
 	ConfigErrorCodeWriterPoolOverflowWorkers = apierror.ConfigErrorCodeWriterPoolOverflowWorkers
 )
+
+// 协议/帧大小配置共享边界（根包 WSConfig 与 connect ClientConfig 共用）。
+const (
+	// DefaultMaxMessageSize 是 max_message_size 为 0/未配置时的默认 4MB 整帧上限。
+	DefaultMaxMessageSize = 4 * 1024 * 1024
+	// MinMessageFrameSize 是最小合法整帧长度（v1 4 字节类型头）。
+	MinMessageFrameSize = 4
+	// MinV2MessageFrameSize 是 auto/v2 最小合法整帧长度（8 字节帧头）。
+	MinV2MessageFrameSize = 8
+)
+
+// ProtocolConfigOptions 控制根包与 connect 共享协议配置校验的兼容边界。
+type ProtocolConfigOptions struct {
+	// AllowNonPositiveMaxMessageSize 为 true 时 <=0 按默认 4MB 处理（connect 客户端契约）；
+	// false 时负数非法、0 表示后续 ApplyDefaults 填充默认值（根包服务端契约）。
+	AllowNonPositiveMaxMessageSize bool
+}
+
+// ValidateProtocolConfig 校验协议版本与 max_message_size 边界，供根包与 connect 复用：
+// 错误码稳定为 ConfigErrorCodeProtocolVersion / ConfigErrorCodeMaxMessageSize，
+// 且均包装 ErrConfigInvalid；两端文案统一。
+func ValidateProtocolConfig(protocolVersion string, maxMessageSize int64, opts ProtocolConfigOptions) error {
+	if maxMessageSize < 0 {
+		if !opts.AllowNonPositiveMaxMessageSize {
+			return apierror.NewError(apierror.ErrorCategoryConfig, apierror.ConfigErrorCodeMaxMessageSize,
+				"max_message_size (max message size) must not be negative", apierror.ErrConfigInvalid)
+		}
+		maxMessageSize = DefaultMaxMessageSize
+	} else if opts.AllowNonPositiveMaxMessageSize && maxMessageSize == 0 {
+		maxMessageSize = DefaultMaxMessageSize
+	}
+	if maxMessageSize > 0 && maxMessageSize < MinMessageFrameSize {
+		return apierror.NewError(apierror.ErrorCategoryConfig, apierror.ConfigErrorCodeMaxMessageSize,
+			"max_message_size (max message size) must be at least 4 bytes (frame header)", apierror.ErrConfigInvalid)
+	}
+	if maxMessageSize > int64(protocol.MaxFrameSize) {
+		return apierror.NewError(apierror.ErrorCategoryConfig, apierror.ConfigErrorCodeMaxMessageSize,
+			fmt.Sprintf("max_message_size (max message size) must not exceed %d bytes (codec frame limit)", protocol.MaxFrameSize), apierror.ErrConfigInvalid)
+	}
+	if protocolVersion != "" && protocolVersion != "v1" && protocolVersion != "v2" && protocolVersion != "auto" {
+		// 空值在 ApplyDefaults 后归一化为 "auto"；仍接受未调用 ApplyDefaults 的空值以保持手动构造兼容。
+		return apierror.NewError(apierror.ErrorCategoryConfig, ConfigErrorCodeProtocolVersion,
+			`protocol_version must be one of "", "v1", "v2", "auto"`, apierror.ErrConfigInvalid)
+	}
+	if protocolVersion != "v1" && maxMessageSize > 0 && maxMessageSize < MinV2MessageFrameSize {
+		return apierror.NewError(apierror.ErrorCategoryConfig, apierror.ConfigErrorCodeMaxMessageSize,
+			"max_message_size (max message size) must be at least 8 bytes for protocol_version auto/v2 (frame header)", apierror.ErrConfigInvalid)
+	}
+	return nil
+}
 
 // 秒/毫秒配置转换为 time.Duration 前的上界，防止乘法溢出为负。
 const (
@@ -67,7 +125,8 @@ type WSConfig struct {
 	HeartbeatSleepTime   int    `json:"heartbeat_sleep_time"`   // 心跳检测时间间隔
 	HeartbeatTimeSeconds int    `json:"heartbeat_time_seconds"` // 心跳时间
 	EnableHeartbeat      bool   `json:"enable_heartbeat"`       // 是否启用心跳
-	// HeartbeatScanMode 心跳扫描模式：""/"legacy" 默认、shadow（影子比对）、index（分桶时间轮索引）。
+	// HeartbeatScanMode 心跳扫描模式："" 经 ApplyDefaults 归一化为默认 "index"
+	// （分桶时间轮索引）；显式 "legacy"（O(n) 单飞全表扫描）与 "shadow"（影子比对）仍可用。
 	HeartbeatScanMode string `json:"heartbeat_scan_mode"`
 	// HeartbeatScanShards 心跳索引分片数：0 默认 64，合法值仅为 2 的幂 1..256。
 	HeartbeatScanShards int      `json:"heartbeat_scan_shards"`
@@ -77,6 +136,15 @@ type WSConfig struct {
 	TrustedProxies      []string `json:"trusted_proxies"`       // 可信反向代理 IP/CIDR 列表；TrustProxy 开启且为空时仅信任回环代理
 	SendQueueSize       int      `json:"send_queue_size"`       // 每连接发送队列长度，默认 256
 	WriteTimeoutSeconds int      `json:"write_timeout_seconds"` // 写超时秒数，默认 10
+	// ClientErrorReportWaitTimeoutMs 为同步错误上报等待 OnError 回调完成的超时（毫秒）；
+	// 0 默认 500，合法范围 0 或 1..60000，负数/过大校验失败。
+	ClientErrorReportWaitTimeoutMs int `json:"client_error_report_wait_timeout_ms"`
+	// ClientErrorReportMode 为客户端错误上报模式：""/"sync"（默认）在客户端有界
+	// 队列等待 OnError 完成（受 ClientErrorReportWaitTimeoutMs 限制）；"async" 复用
+	// 服务端有界异步错误队列（stop_notify_mode=async 时同一队列；否则按需懒创建
+	// 通知器并在 Server.Stop 成功时排空），server 不可用时回退客户端有界队列不等待。
+	// 显式回退/关闭异步模式设为 "sync" 或省略。
+	ClientErrorReportMode string `json:"client_error_report_mode"`
 	// DefaultAcceptAuth 为 true 时允许未配置 OnAuth 的连接通过认证；默认 false（拒绝）。
 	DefaultAcceptAuth     bool  `json:"default_accept_auth"`     // 默认是否接受认证
 	AuthTimeoutSeconds    int   `json:"auth_timeout_seconds"`    // 认证超时秒数，默认 10
@@ -87,8 +155,14 @@ type WSConfig struct {
 	MaxTotalQueuedBytes int64 `json:"max_total_queued_bytes"`
 	// SharedPayloadSingleCharge 为 true 时，空间共享广播帧对全局排队预算仅计一次
 	// 物理帧字节（len(frame)）；每连接本地 MaxQueuedBytes 仍按逻辑收件字节计费。
-	// 默认 false 保持既有逻辑收件字节计费；构造快照不可热切换。
+	// v2 默认开启（ApplyDefaults 将未显式配置归一化为 true）；构造快照不可热切换。
+	// 兼容回退：JSON 显式 shared_payload_single_charge=false 保留旧逻辑计费；
+	// Go 构造可使用 SharedPayloadLegacyBilling=true。共享单次计费仅在
+	// MaxTotalQueuedBytes>0 且存在多收件人共享帧时改变实际预算口径。
 	SharedPayloadSingleCharge bool `json:"shared_payload_single_charge"`
+	// SharedPayloadLegacyBilling 为 true 时显式回退旧逻辑收件字节计费
+	// （关闭共享帧单次计费）；优先于 SharedPayloadSingleCharge。默认 false。
+	SharedPayloadLegacyBilling bool `json:"shared_payload_legacy_billing"`
 	// TLS 配置（可选）；同时提供 cert/key 时启用 wss，默认保持明文 ws。
 	TLSCertFile string `json:"tls_cert_file"`
 	// TLSKeyFile TLS 私钥文件路径；与 TLSCertFile 同时配置时启用 wss。
@@ -116,13 +190,22 @@ type WSConfig struct {
 	// MapLegacyType7ToSYS 为 true 时仅在 v1 解码将旧类型 7 映射为 SYS_MESSAGE；
 	// 默认 false，v2 默认协商/固定 v2 下不生效（不改变旧类型 7 迁移语义）。
 	MapLegacyType7ToSYS bool `json:"map_legacy_type7_to_sys"`
-	// ServerClientsShards 为 Server.clients 内部分片数 opt-in 试点：0/1 默认单分片，
-	// 其余必须为 1..64 的 2 的幂（等价于向上取 2 的幂）。
+	// ServerClientsShards 为 Server.clients 内部分片数：未配置时经 ApplyDefaults
+	// 默认 16（2 的幂 1..64）。显式 1 或 JSON 显式 0 可回退单分片；显式 0 与
+	// 未配置在 Go 零值中不可区分，Go 侧回退请用 1。
 	ServerClientsShards int `json:"server_clients_shards"`
 	// EventNameWhitelist 非空时，SYS_MESSAGE/Text 事件名必须在白名单中。
 	EventNameWhitelist []string `json:"event_name_whitelist"`
 	// MaxConcurrentOnConnect 为 OnConnect 回调最大并发数；0 使用服务端默认值（64）。
 	MaxConcurrentOnConnect int `json:"max_concurrent_on_connect"`
+	// OnConnectCombinedQuota 为 true 时将 OnConnect/OnAuth 回调的 active 与 residual
+	// 合并为同一配额（总上限 MaxConcurrentOnConnect），超时残留回调退出前继续占用配额；
+	// 默认开启（ApplyDefaults/未显式配置归一化为 true）。显式关闭：JSON 设
+	// on_connect_combined_quota=false，或 Go 构造设置 OnConnectCombinedQuotaLegacy=true。
+	OnConnectCombinedQuota bool `json:"on_connect_combined_quota"`
+	// OnConnectCombinedQuotaLegacy 为 true 时显式回退旧策略：OnConnect/OnAuth 的
+	// active 与 residual 分别检查（有效准入上限约 2*limit）；优先于 OnConnectCombinedQuota。
+	OnConnectCombinedQuotaLegacy bool `json:"on_connect_combined_quota_legacy"`
 	// MaxConcurrentUpgrades 为同时进入升级/未注册流程（握手预校验通过后到注册完成前）
 	// 的最大请求数；0（默认）表示不限制，opt-in 正数合法范围 1..4096。
 	MaxConcurrentUpgrades int `json:"max_concurrent_upgrades"`
@@ -190,6 +273,11 @@ type WSConfig struct {
 	// configGeneration 标识构造快照所属配置代次（仅包内使用，不序列化）。
 	// 由 Server.applyConfigSnapshot 或手工 Server 的配置指针生成，Client 克隆快照时保留。
 	configGeneration uint64
+	// sharedPayloadSingleChargeSet / serverClientsShardsSet 记录 JSON 显式字段存在性，
+	// 用于区分 bool false / int 0 与“未配置”；Clone 通过结构体值拷贝保留。
+	sharedPayloadSingleChargeSet bool
+	serverClientsShardsSet       bool
+	onConnectCombinedQuotaSet    bool
 }
 
 // Clone 返回配置的深拷贝，调用方可安全修改副本而不影响原配置。
@@ -210,6 +298,52 @@ func (c *WSConfig) Clone() *WSConfig {
 		cp.tlsCert = cloneTLSCert(c.tlsCert)
 	}
 	return &cp
+}
+
+// OnConnectCombinedQuotaEnabled 返回 OnConnect/OnAuth 合并配额策略是否生效：
+// 默认开启；显式关闭（JSON on_connect_combined_quota=false 或 Go 侧
+// OnConnectCombinedQuotaLegacy=true）时返回 false。nil 配置返回 false。
+func (c *WSConfig) OnConnectCombinedQuotaEnabled() bool {
+	if c == nil {
+		return false
+	}
+	if c.OnConnectCombinedQuotaLegacy {
+		return false
+	}
+	if c.onConnectCombinedQuotaSet {
+		return c.OnConnectCombinedQuota
+	}
+	return true
+}
+
+// UnmarshalJSON 严格解析配置 JSON（拒绝未知字段），并记录显式字段存在性，
+// 使显式 false/0 可与未配置零值区分，避免默认化覆盖兼容回退值。
+func (c *WSConfig) UnmarshalJSON(data []byte) error {
+	if c == nil {
+		return errors.New("config: UnmarshalJSON on nil receiver")
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return err
+	}
+	type plain WSConfig
+	var p plain
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&p); err != nil {
+		return err
+	}
+	if _, ok := fields["shared_payload_single_charge"]; ok {
+		p.sharedPayloadSingleChargeSet = true
+	}
+	if _, ok := fields["server_clients_shards"]; ok {
+		p.serverClientsShardsSet = true
+	}
+	if _, ok := fields["on_connect_combined_quota"]; ok {
+		p.onConnectCombinedQuotaSet = true
+	}
+	*c = WSConfig(p)
+	return nil
 }
 
 // cloneTLSCert 克隆缓存的 TLS 证书字节切片与 Leaf，避免副本修改污染原快照。
@@ -316,6 +450,12 @@ func (c *WSConfig) ApplyDefaults() {
 	if c.WriteTimeoutSeconds == 0 {
 		c.WriteTimeoutSeconds = 10
 	}
+	if c.ClientErrorReportWaitTimeoutMs == 0 {
+		c.ClientErrorReportWaitTimeoutMs = 500
+	}
+	if c.ClientErrorReportMode == "" {
+		c.ClientErrorReportMode = "sync"
+	}
 	if c.HeartbeatSleepTime == 0 {
 		c.HeartbeatSleepTime = 1000
 	}
@@ -343,8 +483,24 @@ func (c *WSConfig) ApplyDefaults() {
 	if c.MaxQueuedBytes == 0 {
 		c.MaxQueuedBytes = 64 * 1024 * 1024
 	}
+	if c.HeartbeatScanMode == "" {
+		c.HeartbeatScanMode = "index"
+	}
 	if c.HeartbeatScanShards == 0 {
 		c.HeartbeatScanShards = 64
+	}
+	if c.SharedPayloadLegacyBilling {
+		c.SharedPayloadSingleCharge = false
+	} else if !c.sharedPayloadSingleChargeSet {
+		c.SharedPayloadSingleCharge = true
+	}
+	if c.OnConnectCombinedQuotaLegacy {
+		c.OnConnectCombinedQuota = false
+	} else if !c.onConnectCombinedQuotaSet {
+		c.OnConnectCombinedQuota = true
+	}
+	if c.ServerClientsShards == 0 && !c.serverClientsShardsSet {
+		c.ServerClientsShards = 16
 	}
 	if c.SpaceManagerMode == "" {
 		c.SpaceManagerMode = "manager"
@@ -433,21 +589,8 @@ func (c *WSConfig) Validate() error {
 	if c.GoRoutineSize == -1 && c.GoRoutineBlockSize > 0 {
 		return apierror.NewError(apierror.ErrorCategoryConfig, apierror.ConfigErrorCodeGoRoutineBlock, "go_routine_block_size must be 0 when go_routine_size is -1", apierror.ErrConfigInvalid)
 	}
-	if c.MaxMessageSize < 0 {
-		return apierror.NewError(apierror.ErrorCategoryConfig, apierror.ConfigErrorCodeMaxMessageSize, "max_message_size must not be negative", apierror.ErrConfigInvalid)
-	}
-	if c.MaxMessageSize > 0 && c.MaxMessageSize < 4 {
-		return apierror.NewError(apierror.ErrorCategoryConfig, apierror.ConfigErrorCodeMaxMessageSize, "max_message_size must be at least 4 bytes (frame header)", apierror.ErrConfigInvalid)
-	}
-	if c.MaxMessageSize > int64(protocol.MaxFrameSize) {
-		return apierror.NewError(apierror.ErrorCategoryConfig, apierror.ConfigErrorCodeMaxMessageSize, fmt.Sprintf("max_message_size must not exceed %d bytes (codec frame limit)", protocol.MaxFrameSize), apierror.ErrConfigInvalid)
-	}
-	if c.ProtocolVersion != "" && c.ProtocolVersion != "v1" && c.ProtocolVersion != "v2" && c.ProtocolVersion != "auto" {
-		// 空值在 ApplyDefaults 后归一化为 "auto"；仍接受未调用 ApplyDefaults 的空值以保持手动构造兼容。
-		return apierror.NewError(apierror.ErrorCategoryConfig, ConfigErrorCodeProtocolVersion, `protocol_version must be one of "", "v1", "v2", "auto"`, apierror.ErrConfigInvalid)
-	}
-	if c.ProtocolVersion != "v1" && c.MaxMessageSize > 0 && c.MaxMessageSize < 8 {
-		return apierror.NewError(apierror.ErrorCategoryConfig, apierror.ConfigErrorCodeMaxMessageSize, "max_message_size must be at least 8 bytes for protocol_version auto/v2 (frame header)", apierror.ErrConfigInvalid)
+	if err := ValidateProtocolConfig(c.ProtocolVersion, c.MaxMessageSize, ProtocolConfigOptions{}); err != nil {
+		return err
 	}
 	if c.SendQueueSize < 0 {
 		return apierror.NewError(apierror.ErrorCategoryConfig, apierror.ConfigErrorCodeSendQueueSize, "send_queue_size must not be negative", apierror.ErrConfigInvalid)
@@ -457,6 +600,15 @@ func (c *WSConfig) Validate() error {
 	}
 	if int64(c.WriteTimeoutSeconds) > maxConfigDurationSeconds {
 		return apierror.NewError(apierror.ErrorCategoryConfig, apierror.ConfigErrorCodeWriteTimeout, "write_timeout_seconds exceeds supported duration range", apierror.ErrConfigInvalid)
+	}
+	if c.ClientErrorReportWaitTimeoutMs < 0 {
+		return apierror.NewError(apierror.ErrorCategoryConfig, ConfigErrorCodeClientErrorReportWait, "client_error_report_wait_timeout_ms must not be negative", apierror.ErrConfigInvalid)
+	}
+	if c.ClientErrorReportWaitTimeoutMs > 60000 {
+		return apierror.NewError(apierror.ErrorCategoryConfig, ConfigErrorCodeClientErrorReportWait, "client_error_report_wait_timeout_ms must be 0 (default 500) or in [1,60000]", apierror.ErrConfigInvalid)
+	}
+	if c.ClientErrorReportMode != "" && c.ClientErrorReportMode != "sync" && c.ClientErrorReportMode != "async" {
+		return apierror.NewError(apierror.ErrorCategoryConfig, ConfigErrorCodeClientErrorReportMode, `client_error_report_mode must be "sync" or "async"`, apierror.ErrConfigInvalid)
 	}
 	if c.IdleTimeout < -1 {
 		return apierror.NewError(apierror.ErrorCategoryConfig, apierror.ConfigErrorCodeIdleTimeout, "idle_timeout must be -1 (disabled) or greater than or equal to 0", apierror.ErrConfigInvalid)

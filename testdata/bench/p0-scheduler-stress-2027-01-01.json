@@ -1,0 +1,280 @@
+{
+  "cases": [
+    {
+      "argv": [
+        "go",
+        "test",
+        "-race",
+        "-shuffle=on",
+        "-count=1",
+        "-cpu",
+        "1",
+        "./connect",
+        "-run",
+        "TestP0"
+      ],
+      "command": "GOMAXPROCS=1 go test -race -shuffle=on -count=1 -cpu 1 ./connect -run TestP0",
+      "cpu": 1,
+      "duration_seconds": 21.673,
+      "env_overrides": {
+        "GOMAXPROCS": "1"
+      },
+      "gomaxprocs": 1,
+      "name": "gomaxprocs=1,cpu=1",
+      "output_tail": "ok  \tgithub.com/jiaqinglv/wsx/connect\t20.851s\n",
+      "output_truncated": false,
+      "returncode": 0,
+      "status": "exit0",
+      "timed_out": false
+    },
+    {
+      "argv": [
+        "go",
+        "test",
+        "-race",
+        "-shuffle=on",
+        "-count=1",
+        "-cpu",
+        "2",
+        "./connect",
+        "-run",
+        "TestP0"
+      ],
+      "command": "GOMAXPROCS=1 go test -race -shuffle=on -count=1 -cpu 2 ./connect -run TestP0",
+      "cpu": 2,
+      "duration_seconds": 21.237,
+      "env_overrides": {
+        "GOMAXPROCS": "1"
+      },
+      "gomaxprocs": 1,
+      "name": "gomaxprocs=1,cpu=2",
+      "output_tail": "ok  \tgithub.com/jiaqinglv/wsx/connect\t20.419s\n",
+      "output_truncated": false,
+      "returncode": 0,
+      "status": "exit0",
+      "timed_out": false
+    },
+    {
+      "argv": [
+        "go",
+        "test",
+        "-race",
+        "-shuffle=on",
+        "-count=1",
+        "-cpu",
+        "4",
+        "./connect",
+        "-run",
+        "TestP0"
+      ],
+      "command": "GOMAXPROCS=1 go test -race -shuffle=on -count=1 -cpu 4 ./connect -run TestP0",
+      "cpu": 4,
+      "duration_seconds": 21.616,
+      "env_overrides": {
+        "GOMAXPROCS": "1"
+      },
+      "gomaxprocs": 1,
+      "name": "gomaxprocs=1,cpu=4",
+      "output_tail": "ok  \tgithub.com/jiaqinglv/wsx/connect\t20.801s\n",
+      "output_truncated": false,
+      "returncode": 0,
+      "status": "exit0",
+      "timed_out": false
+    },
+    {
+      "argv": [
+        "go",
+        "test",
+        "-race",
+        "-shuffle=on",
+        "-count=1",
+        "-cpu",
+        "1",
+        "./connect",
+        "-run",
+        "TestP0"
+      ],
+      "command": "GOMAXPROCS=2 go test -race -shuffle=on -count=1 -cpu 1 ./connect -run TestP0",
+      "cpu": 1,
+      "duration_seconds": 21.547,
+      "env_overrides": {
+        "GOMAXPROCS": "2"
+      },
+      "gomaxprocs": 2,
+      "name": "gomaxprocs=2,cpu=1",
+      "output_tail": "ok  \tgithub.com/jiaqinglv/wsx/connect\t20.871s\n",
+      "output_truncated": false,
+      "returncode": 0,
+      "status": "exit0",
+      "timed_out": false
+    },
+    {
+      "argv": [
+        "go",
+        "test",
+        "-race",
+        "-shuffle=on",
+        "-count=1",
+        "-cpu",
+        "2",
+        "./connect",
+        "-run",
+        "TestP0"
+      ],
+      "command": "GOMAXPROCS=2 go test -race -shuffle=on -count=1 -cpu 2 ./connect -run TestP0",
+      "cpu": 2,
+      "duration_seconds": 21.091,
+      "env_overrides": {
+        "GOMAXPROCS": "2"
+      },
+      "gomaxprocs": 2,
+      "name": "gomaxprocs=2,cpu=2",
+      "output_tail": "ok  \tgithub.com/jiaqinglv/wsx/connect\t20.406s\n",
+      "output_truncated": false,
+      "returncode": 0,
+      "status": "exit0",
+      "timed_out": false
+    },
+    {
+      "argv": [
+        "go",
+        "test",
+        "-race",
+        "-shuffle=on",
+        "-count=1",
+        "-cpu",
+        "4",
+        "./connect",
+        "-run",
+        "TestP0"
+      ],
+      "command": "GOMAXPROCS=2 go test -race -shuffle=on -count=1 -cpu 4 ./connect -run TestP0",
+      "cpu": 4,
+      "duration_seconds": 21.53,
+      "env_overrides": {
+        "GOMAXPROCS": "2"
+      },
+      "gomaxprocs": 2,
+      "name": "gomaxprocs=2,cpu=4",
+      "output_tail": "ok  \tgithub.com/jiaqinglv/wsx/connect\t20.849s\n",
+      "output_truncated": false,
+      "returncode": 0,
+      "status": "exit0",
+      "timed_out": false
+    },
+    {
+      "argv": [
+        "go",
+        "test",
+        "-race",
+        "-shuffle=on",
+        "-count=1",
+        "-cpu",
+        "1",
+        "./connect",
+        "-run",
+        "TestP0"
+      ],
+      "command": "GOMAXPROCS=4 go test -race -shuffle=on -count=1 -cpu 1 ./connect -run TestP0",
+      "cpu": 1,
+      "duration_seconds": 21.425,
+      "env_overrides": {
+        "GOMAXPROCS": "4"
+      },
+      "gomaxprocs": 4,
+      "name": "gomaxprocs=4,cpu=1",
+      "output_tail": "ok  \tgithub.com/jiaqinglv/wsx/connect\t20.733s\n",
+      "output_truncated": false,
+      "returncode": 0,
+      "status": "exit0",
+      "timed_out": false
+    },
+    {
+      "argv": [
+        "go",
+        "test",
+        "-race",
+        "-shuffle=on",
+        "-count=1",
+        "-cpu",
+        "2",
+        "./connect",
+        "-run",
+        "TestP0"
+      ],
+      "command": "GOMAXPROCS=4 go test -race -shuffle=on -count=1 -cpu 2 ./connect -run TestP0",
+      "cpu": 2,
+      "duration_seconds": 21.321,
+      "env_overrides": {
+        "GOMAXPROCS": "4"
+      },
+      "gomaxprocs": 4,
+      "name": "gomaxprocs=4,cpu=2",
+      "output_tail": "ok  \tgithub.com/jiaqinglv/wsx/connect\t20.645s\n",
+      "output_truncated": false,
+      "returncode": 0,
+      "status": "exit0",
+      "timed_out": false
+    },
+    {
+      "argv": [
+        "go",
+        "test",
+        "-race",
+        "-shuffle=on",
+        "-count=1",
+        "-cpu",
+        "4",
+        "./connect",
+        "-run",
+        "TestP0"
+      ],
+      "command": "GOMAXPROCS=4 go test -race -shuffle=on -count=1 -cpu 4 ./connect -run TestP0",
+      "cpu": 4,
+      "duration_seconds": 21.46,
+      "env_overrides": {
+        "GOMAXPROCS": "4"
+      },
+      "gomaxprocs": 4,
+      "name": "gomaxprocs=4,cpu=4",
+      "output_tail": "ok  \tgithub.com/jiaqinglv/wsx/connect\t20.802s\n",
+      "output_truncated": false,
+      "returncode": 0,
+      "status": "exit0",
+      "timed_out": false
+    }
+  ],
+  "disclaimer": "Scheduler variation / stress harness only: NOT a proof, NOT a model checker, and NOT external review/sign-off. Each exit-0 row reflects only the actual local `go test` command result for that case.",
+  "environment": {
+    "base_env_subset": {},
+    "count": 1,
+    "cpu_matrix": [
+      1,
+      2,
+      4
+    ],
+    "gomaxprocs_matrix": [
+      1,
+      2,
+      4
+    ],
+    "package": "./connect",
+    "pattern": "TestP0",
+    "platform": "Linux-6.6.165-1-MANJARO-x86_64-with-glibc2.44",
+    "python_version": "3.14.10",
+    "repo_root": "/data/code/git/ws",
+    "script": "p0_scheduler_stress.py",
+    "timeout_seconds": 900
+  },
+  "finished_at": "2027-01-01T08:12:04.149118+00:00",
+  "started_at": "2027-01-01T08:08:51.247506+00:00",
+  "summary": {
+    "all_cases_exit_zero": true,
+    "exit_zero_cases": 9,
+    "failed_or_timed_out_cases": 0,
+    "note": "Counts reflect only actual local `go test` exit statuses for this scheduler variation run; this is not proof/model checking or sign-off.",
+    "timed_out_cases": 0,
+    "total": 9
+  },
+  "tool": "p0_scheduler_stress.py"
+}

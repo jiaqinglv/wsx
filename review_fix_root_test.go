@@ -18,10 +18,10 @@ func TestReviewH1ReadIdleNotShortenedOnRealSocket(t *testing.T) {
 	srv := covServer()
 	srv.config = &WSConfig{IdleTimeout: 2}
 	var received atomic.Int32
-	srv.OnBinaryMessage = func(uint32, *Client, *[]byte) error {
+	srv.SetOnBinaryMessage(func(uint32, *Client, *[]byte) error {
 		received.Add(1)
 		return nil
-	}
+	})
 	c := covNewClient(9940, cc, srv)
 	c.SetAuth(true)
 	done := make(chan struct{})

@@ -1,10 +1,10 @@
 # 性能整改实施评审结论汇总报告（2026-12-31）
 
-> **状态：仓库内独立评审汇总，不是正式性能验收、默认化批准或外部签核。** 本报告汇总 6 个只读评审子代理与主评审人对 2026-12-31 第二批/第三批性能整改的代码、测试、文档与门禁复核结果；评审期间未修改仓库代码，未重新执行 10k/20k/50k 压测或长稳，性能数值沿用既有证据并仅作指示。
+> **状态：仓库内独立评审汇总，不是正式性能验收、默认化批准或外部签核。** 本报告第 1-9 节为 2026-12-31 评审时点（HEAD `b911f6f`）快照，保留当时 findings 与验证结果供追溯；第 10 节记录评审后修复（HEAD `e24faca`），第 11 节记录 **2027-01-01 工作树实施（未提交，用户授权默认化/架构实施）**：PF-01 spacemanager 32 分片/CheckMembers/广播批量复核与版本回退精确路径；PF-02 心跳 compat 不可变快照+token 耗尽重建 journal/锁外 build/写锁 swap 且 `heartbeat_scan_mode` 默认归一化为 `index`；PF-03/11 connect opt-in single_writer/WritePool/TimerScheduler/RCU 16 分片客户端集合/有界 outbox（默认 legacy/同步）；PF-04 全局预算 16 分片+64KiB 批量 credit，`shared_payload_single_charge` 默认 true（显式 false/`shared_payload_legacy_billing` 回退）；PF-05 `server_clients_shards` 默认 16、`ws.NewMap` 默认 16 分片、Registry `mu -> tokensMu -> resMu` 多锁域；PF-07 auth 队列/结果收敛聚合/最小堆超时轮；PF-08 writer_pool 启用时默认快慢队列/优先级/老化/慢写驱逐（池默认仍 false）；PF-09/10 protocol 新池化/view API+FramePool 加固+logsample 16 分片（默认自动接入未启用）；PF-12 移除 `Server.callbackCfgMu` 与公开 `OnBinaryMessage` 字段、`SetOnBinaryMessage`/`BinaryRouter` 唯一路径、`on_connect_combined_quota` 默认开启、`client_error_report_mode` 默认 sync/显式 async。**lockgraph 当前基线 119 节点 / 103 边 / 197 未解析**（上一轮 100/56/157、98/54/157、97/53/157 为历史；见 §11）。评审期间未修改仓库代码，未重新执行 10k/20k/50k 压测或长稳，性能数值沿用既有证据并仅作指示；不伪造外部签核/测量。
 
 - 日期：2026-12-31
 - 评审对象：代码提交 `4dc95d4`（第二批）、`fec2e84`（第三批）；文档提交 `27fe31d`、`b911f6f`
-- 评审时 HEAD：`b911f6f`；评审时工作树：干净
+- 评审时 HEAD：`b911f6f`（评审时点快照）；评审时工作树：干净；当前仓库 HEAD：`e24faca`（评审后修复已提交）；当前工作树：含本轮未提交实现（不将“工作树无待提交改动”作为状态断言）
 - 评审方式：6 个只读子代理分域独立评审（根包并发、广播/写池/心跳、connect、internal 原语与编解码、独立门禁与测试有效性、文档与证据声明）+ 主评审人交叉核对；复现实验均在 `/tmp` 副本执行
 - 对应方案/审查：[`performance_architecture_fix_plan_2026-12-30.md`](performance_architecture_fix_plan_2026-12-30.md)（§8/§9/§10）、[`performance_architecture_review_2026-12-30.md`](performance_architecture_review_2026-12-30.md)
 
@@ -120,13 +120,15 @@
 - **connect 正常路径**：`NewClientConnect` 正常注册下 remove/sync 时序不回加移除客户端；pending 去重/Stop 重试/自 Stop 保护通过；prepareClientSessionConfig 校验/默认值/Clone/trace 语义等价；每次会话独立状态；共享 v1/v2 协议状态只读、auto 未锁定每连接独立；默认共享回调无捕获状态，SetOn* 可覆盖。
 - **文档纪律**：PRF-2 明确无默认翻转获批；metricsadmin `broadcast_metrics` 边界描述准确，未写成默认 prometheus 端点；PRF-6c 所有签核栏为待填/待外部签核，无伪造 PASS/签名；默认配置/API/协议/锁图未变。
 
-## 5. 独立门禁与验证矩阵（HEAD b911f6f）
+## 5. 独立门禁与验证矩阵（评审时点快照，HEAD b911f6f）
+
+> 本节为评审时点快照：当时 `connect/` 尚未纳入 lockgraph 扫描，lockgraph 为 80 节点 / 42 边 / 143 unresolved；后续 L6 纳入 `connect/` 后为 97 节点 / 53 边 / 157 unresolved，后续工作树随 `closingGIDShard.mu` 为 100 节点 / 56 边 / 157 unresolved（历史，见 §10）；**2027-01-01 工作树当前基线为 119 节点 / 103 边 / 197 未解析（见 §11）**。其余门禁与当前修复后验证以 §10/§11 为准。
 
 | 检查 | 结果 |
 |---|---|
 | `gofmt -l .` | 空 |
 | `go vet ./...` / `go build ./...` | 通过 |
-| lockgraph `-check` | OK（80 节点 / 42 边 / 143 unresolved，基线未改） |
+| lockgraph `-check` | OK（评审时点快照：80 节点 / 42 边 / 143 unresolved，基线未改；L6 后 97/53/157、上一轮 100/56/157 为历史，2027-01-01 工作树 119/103/197 见 §11） |
 | `releasecheck` | OK |
 | `git diff --check`（含 4dc95d4^..HEAD 范围） | 通过 |
 | `go test -count=1 -timeout=10m ./...` | 39 包全部通过（root ~37s，loadtest ~4s） |
@@ -137,7 +139,7 @@
 | writer pool `-race -count=5`（/tmp 副本） | 通过 |
 | 协议 fuzz（3 目标各 2s，/tmp 副本） | 全部通过 |
 
-说明：门禁结论与 §9/§10/CHANGELOG 声明一致；但 H1/H2 属于行为语义回归，现有测试未覆盖，需补测试后才能作为回归门禁。
+说明：评审时点门禁结论与 §9/§10/CHANGELOG 声明一致；但 H1/H2 属于行为语义回归，评审时点现有测试未覆盖，需补测试后才能作为回归门禁（修复后状态见 §10）。
 
 ## 6. 测试有效性评估
 
@@ -178,37 +180,63 @@
 
 ## 10. 评审后修复状态（2026-12-31 实施复核）
 
-前期 findings 修复已提交为代码 `0b8fb82` 与文档 `0764c74`；本轮 L4 行为测试补强、L6 connect 纳入 lockgraph 与文档口径更新为当前工作树改动（未提交，待提交）。评审报告保留原始 findings 供追溯，所有本地验证均为本地验证声明、原始日志未归档。
+前期 findings 修复已提交为代码 `0b8fb82` 与文档 `0764c74`；本轮 L4 行为测试补强、L6 connect 纳入 lockgraph 与文档口径更新已提交于 `e24faca`（当前仓库 HEAD）；当前工作树另含基于 `e24faca` 的未提交本轮实现（PRF-2 启动性能形态诊断、PRF-1 周期性能门禁/脚本、PF-08 分片独立 wake channel、PRF-5 矩阵 `--write-model both/perconn`、metricsadmin `callback_metrics` 可选开关、PF-11 `closingGID` 16 分片索引、PF-02 心跳 add/remove 读锁快照与常规 rebuild 锁外构建+swap（例外：token 耗尽回退与 compat/兼容集合路径仍持全局写锁）、PF-07 固定 auth worker 池+集中超时轮、PF-12 `client_error_report_wait_timeout_ms` 配置与 `joinSpace` relMu 细化、PF-05 Registry `TokenInUse` 读锁快路径/锁外 RegisteredAt、nightly 多包 geomean 校验、L2 panic 解锁回归测试、测试断言补强、loadtest `WriterPoolEnabled` 统计口径与文档同步等），不将“工作树无待提交改动”作为状态断言。评审报告第 1-9 节保留评审时点原始 findings 与验证快照供追溯，所有本地验证均为本地验证声明、原始日志未归档。
 
 | 项 | 状态 | 修复/验证摘要 |
 |---|---|---|
 | H1 读空闲超时缩短 | **已修复** | 已认证 idle>0 路径每次读前重新下发 `now+idle`，撤销 `idle/2` 缓存复用；新增真实 websocket 时序测试（idle=2s、间隔 0.4s/1.7s）；root 定向 race/faultinject 通过 |
 | H2 connect GID 索引 | **已修复** | 索引未命中/签名变化/owner 缺失回退扫描并校正；命中校验当前 `Clients`，外部移除后清理候选/owner；多 Server 仅清本 Server 归属；场景 A/B、中间元素替换、GID 复用、并发重建测试通过 |
-| M1 OnBinaryMessage 快照 | **已修复** | 撤销 Start 快照与 `callbackOnBinary` 热路径，恢复每消息 `callbackCfgMu` 读取；启动后替换/置 nil/从 nil 设置均生效；plan/PRF-2/CHANGELOG 同步修正 |
+| M1 OnBinaryMessage 快照 | **已修复** | 撤销 Start 快照与 `callbackOnBinary` 热路径，恢复每消息 `callbackCfgMu` 读取；未发布非 nil `SetOnBinaryMessage` 快照时启动后替换/置 nil/从 nil 设置均生效；plan/PRF-2/CHANGELOG 同步修正；本轮工作树另增 `SetOnBinaryMessage` 原子快路径，混用语义（非 nil 快照优先后直接改公开字段会被忽略，须统一 Setter 或先 `SetOnBinaryMessage(nil)` 清快照并重新赋字段才回退）见 §10 与 fix_plan §11.1 |
 | M2 space_async heads | **已修复** | `ensureQueueHeadLocked` 按 shard 补零扩容，`setQueueHeadLocked` 各分支回写 head；missing/short heads 双任务 worker 回归测试通过 |
 | M3 文档/基线/口径 | **已修复** | CHANGELOG 第三批+评审修复、fix_plan 头部/§9/§10、PRF-2 §10、evidence/HEAD 历史标注、SLO Tier D/指标数/日期、observability 50k 口径统一；`releasecheck` OK |
-| M4 PRF-6c 模板 | **已修复** | 改 `$ARCHIVE_DIR`/`$SERVER_ADDR` 等 shell 变量；捕获真实 rc 传 `--rc "$rc"`；慢消费者显式 `--source-ips`；长稳 `-server-duration 0` + 信号优雅停止 |
+| M4 PRF-6c 模板 | **原 M4 四项 + 2027-01-01 模板/校验器缺口已修；外部实跑/签核保持未完成** | 已修正 shell 变量、真实 rc/`--source-ips`、固定 duration→`0`+显式停止/rc；§4.2/§4.3/§4.4/§4.5 全部按主机拆分、perconn/pool4 两套对照、慢矩阵逐例循环与 perconn 去重说明、证书轮换/Nginx/指纹/归档/`manifest.sha256` 已补；`check_loadtest.py` 提供 `--role {all,server,client}`（server-only 校验由 `test_check_loadtest.py` 12 用例验证）并已在模板改用 `--role client`/`--role server`；慢矩阵支持 `--write-model both/perconn`。模板生产长期 shadow/灰度执行清单已于 2027-01-01 补至模板 §4.6；外部真实环境执行/独立签核仍未完成；本地验证/脚本测试不等于外部 PASS |
 | M5 空空间广播语义 | **已修复** | `SendAll` 超限 payload 在成员快照前统一校验，空/非空空间对 v1 上限一致报错；v1 收紧注释/边界测试补齐 |
 | M6 cachedMode 多次读取 | **已修复** | 单次读取 `cfg.SpaceManagerMode` 并用于比较/解析/存储；明确不支持同一 `*WSConfig` 并发原地写 |
 | L1 SealFrame | **已修复** | `payloadStart` 负值/小于 v1/v2 头长返回 `ErrInvalidMessage`，不 panic/截断；合法/非法边界、JSON/事件测试补齐 |
-| L2/L3 关闭防护 | **已修复** | `locked` 标志 + defer 保证 panic 释放 `rwMutex`；关闭路径清空 `readDeadlineCache`；lockgraph 仍 OK |
+| L2/L3 关闭防护 | **已修复** | `locked` 标志 + defer 保证 panic 释放 `rwMutex`；关闭路径清空 `readDeadlineCache`；lockgraph 仍 OK；本轮工作树新增 `l2_panic_unlock_test.go` 回归临界区 panic 后 `defer` 解锁与恢复后关闭/再取锁正常 |
 | L4 测试有效性 | **已修复** | 本轮补齐行为级测试：`writer_pool_behavior_extra_test.go`（溢出多轮服务/回收、stop 错误语义与 pending 收敛、多轮启停无 goroutine 泄漏）、`space_broadcast_behavior_test.go`（v1/v2/混合真实帧字节、错误聚合、owned onRelease、异步/认证重检、M5 边界）、`callback_lifecycle_behavior_test.go`（BindServer 合并/拒绝、OnBinaryMessage 运行时更新/禁用/并发替换）、`heartbeat_behavior_extra_test.go`（shadow 失配/并发健康检查/跨界清理）、`internal/registry/registry_behavior_extra_test.go`（原子快照/Close-Reopen）、`connect/pf11_behavior_test.go`（并发索引/owner/外部 Clients 修改/GID 复用/重入 Stop/真实 socket 写超时恢复）；修复既有 `space_async_cover2_test.go` 在 `-count` 重复运行时复用进程级 fallback 空间名导致的非幂等失败；保留部分内部状态镜像测试，但行为级覆盖已补齐 |
 | L5 connect deadline 测试 | **已修复** | 改观察 gorilla 内部 `writeDeadline`，补过期后二次写/Ping；诚实注释 |
 | L7 重连快照边界 | **已修复** | connect 注释明确 Dialer/TLS/握手头构造期深拷贝、首次建连后修改需重建；新增被忽略边界测试；README 同步 |
 | L8 未知 codec 兜底 | **已修复** | 显式 switch v1/v2，未知版本使用连接本地状态，不再共享 v2 |
-| L6 connect lockgraph 扫描 | **已修复** | `internal/lockgraph` 默认扫描范围纳入 `connect/`（`RecursiveDirs: internal + connect`），基线刷新为 97 节点 / 53 边 / 157 未解析（新增 17 节点 / 11 边 / 14 项跨函数/接口/回调保守 unresolved，无反向边/环，原有节点相对顺序未变）；覆盖 `closingGIDMu`/owner、`mu -> RWMutex/closingGIDMu/closeWorkerMu`、`sendQueue.mu -> sendMutex -> rwMutex` 等路径；`-check` 与 `go test ./internal/lockgraph`（100% 覆盖）通过 |
+| L6 connect lockgraph 扫描 | **已修复** | `internal/lockgraph` 默认扫描范围纳入 `connect/`（`RecursiveDirs: internal + connect`），L6 修复时基线为 97 节点 / 53 边 / 157 未解析（历史值；新增 17 节点 / 11 边 / 14 项跨函数/接口/回调保守 unresolved，无反向边/环，原有节点相对顺序未变）；**本轮工作树 PF-11 `closingGID` 16 分片与 joinSpace relMu 细化后基线为 100 节点 / 56 边 / 157 未解析（历史；当前 119/103/197 见 §11）**（新增 `connect.closingGIDShard.mu` 节点及 `closingGIDMu/RWMutex/mu -> closingGIDShard.mu` 等边），`-check` 与 `go test ./internal/lockgraph`（100% 覆盖）通过 |
 | L9 基准不可复现 | **已处置** | fix_plan §10 移除无可复现命令的具体数值；保留“指示性、非正式证据”说明 |
 | L12 原始日志未归档 | **已处置** | 所有本地验证声明均标注“本地验证声明、原始日志未归档”；已复核 `docs/design/evidence_boundaries_2026-12-29.md` 与 `docs/performance/performance_architecture_fix_plan_2026-12-30.md` 并补充该边界声明（未编造日志或数值） |
 | L10/L11 其余项 | **已处置** | L10：SLO 记录已标注 50k 参考 wait max 1.2s→1.5s 实际调整/样本日期为 2026-12-30；L11：`callback_lifecycle_behavior_test.go` 已覆盖 OnBinaryMessage 启动后更新/禁用/并发替换、BindServer 合并/拒绝与 Stop 生命周期，无代码行为变化 |
 
-**修复后验证（工作树）**：
+**修复后验证（当前 HEAD `e24faca` 已提交；本地验证声明、原始日志未归档）**：
 
 - `go test -count=1 -timeout=10m ./...`：39 包通过（root 约 42s）
 - `go test -race -count=1 -timeout=10m -shuffle=on ./...`：39 包通过（root 约 49s）
 - `go test -tags ws_faultinject -race -count=1 -timeout=15m ./...`：39 包通过（root 约 49s）
 - 逐包 100% 覆盖率：38 个有语句包全部 100.0%；`test` 无语句但有 Test；`scripts/loadtest=100.0%`
-- `gofmt`、`go vet ./...`、`go build ./...`、lockgraph `-check`（97/53/157，connect/ 纳入扫描）、`releasecheck`、`git diff --check`：全部通过
-- 新增行为级测试均用 channel/有界条件，无固定 sleep；connect `-race -count=20` 与 registry `-race -count=5` 稳定通过
+- `gofmt`、`go vet ./...`、`go build ./...`、lockgraph `-check`（HEAD `e24faca` / L6 后 97/53/157 为历史；当前工作树 119/103/197，connect/ 纳入扫描）、`releasecheck`、`git diff --check`：全部通过
+- 测试同步口径修正：L4 行为测试以 channel/有界条件为主，但**不能笼统称全部新增测试无固定 sleep/墙钟依赖**——既有 H1 真实 socket 测试（约 2.1s）、L5 deadline 测试及本轮 `l2_panic_unlock_test.go`（`time.After(1s)` 超时保护）等仍使用墙钟/超时保护；connect `-race -count=20` 与 registry `-race -count=5` 稳定通过；本轮工作树新增 `startup_profile_diagnostics_test.go`、`writer_pool_sharded_wake_test.go`、`l2_panic_unlock_test.go` 与测试断言补强，具体验证均为本地验证声明（原始日志未归档）
 - 以上结果均为本地验证声明，原始测试/覆盖率/基准/fuzz 日志未归档到仓库（L12）
 
+**2026-12-31 工作树新增实现（历史时点快照，基于 `e24faca`，详见 fix_plan §11.1；2027-01-01 后续完整实施/默认化见 §11）**：PRF-2 启动性能形态诊断（`startup_profile.go`，启动日志 `server performance profile`，字段清单与默认未变）；PRF-1 周期性能门禁 `.github/workflows/performance-periodic.yml` + `.github/scripts/run_perf_gate.py`（10k/20k 默认/pool4 对照、慢消费者矩阵、runner guard/artifact/硬件指纹）、`check_loadtest.py --role client`、慢矩阵 `--write-model {pool,perconn,both}`、nightly awk 加固、CI/release 测试守卫；PF-08 分片独立 wake channel（默认仍关闭）；metricsadmin `callback_metrics`（nil 默认 false，显式 true 才合并）；loadtest `WriterPoolEnabled` 与测试断言补强。**架构实施摘要（本轮）**：PF-11 `connect/clientServer.go` `closingGID` 索引按客户端指针分 16 个 shard（`closingGIDMu` 改 RWMutex 重建屏障，公开 `Clients` 仍单锁兼容，`Clients` 分片未完成）；PF-02 `heartbeat_index.go` add/remove 常规路径 `heartbeatIndexMu` RLock 快照 + 目标 shard 锁、常规 rebuild 锁外构建后写锁 swap（锁序不变）；例外：token 耗尽回退与 compat/兼容集合路径仍持全局写锁；PF-07 `space_async_auth.go`/`space_async.go` 固定 auth worker 池 + 集中超时轮唯一 timer（保留槽位/残留/容量拒绝/单次 settle/FIFO/fail-closed，默认 opt-in 关闭）；PF-12 新增 `client_error_report_wait_timeout_ms`（默认 500、0 归一 500、范围 0 或 1..60000、非法错误码 1054）与 `joinSpace` 仅未注册空间取全局 `unreg.relMu`、已注册按 namespace 顺序取 adapter `relMu`（`DeleteSpace` 未动），并新增 `SetOnBinaryMessage` 原子快路径（`BinaryRouter.Use` 运行期更新/读表为 HEAD 既有、表锁仍 RWMutex，本轮改为绑定发布快路径并补测试；非 nil 快照优先，直接改公开字段会被静默忽略，须统一用 Setter 或先 `SetOnBinaryMessage(nil)` 清快照并重新赋字段才回退）；彻底移除需私有化字段/API 迁移；PF-05 `Registry.TokenInUse` 读锁快路径、零值并发索引初始化、锁外 `RegisteredAt`（多锁域拆分未做）；新增配套单测与 panic 解锁回归，lockgraph 基线 100 节点 / 56 边 / 157 未解析。上述验证仍为本地验证声明（原始日志未归档），不构成外部签核。
+
+**2027-01-01 早期工作树追加实现（历史时点快照，详见 fix_plan §11.1 第 14–19 项，该时点未翻默认/未改公开 API；后续完整实施与默认化见 §11）**：PF-02 `heartbeat_index.go` 对 compat add/remove 实施不可变快照，token 耗尽重建改为 journal 记录 + 锁外构建 + 写锁 swap（默认仍 legacy，新增 `heartbeat_index_lock_split_test.go`）；PF-05 `internal/registry/registry.go` 按固定锁序 `mu -> tokensMu -> resMu` 拆分多锁域（entries/容量/epoch/closed、tokens/nextToken、reservations/nextResSeq 分属三锁，`TokenInUse` 等单锁读快路径，零值初始化/写事务持完整锁，新增 `registry_multilock_test.go`，默认分片仍 0）；PF-08 `writer_pool.go` 仅增 Option A 只读公平性统计（快/慢写次数与累计耗时，新增 `writer_pool_fairness_test.go`，无驱逐/优先级、默认不变）；PF-11 `connect/clientServer.go` `clientIdx` O(1) 快路径 + 外部修改回退线性扫描（公开 `Clients` 形态/API 不变，新增 `connect/clients_index_fastpath_test.go`）；PF-12 新增 opt-in `on_connect_combined_quota`（默认 false，启用后 active+residual 合并为单一 `max_concurrent_on_connect` 配额，新增根包与 internal/config 测试，README 配置表已同步）；PF-09/PF-10 无生产代码改动（logsample 保持单锁，不实施零拷贝/FramePool 自动接入）。lockgraph 随 Registry 多锁域拆分刷新为 100 节点 / 56 边 / 157 未解析（上一轮 98/54/157 为历史）；工作树范围仍为未提交改动，本地验证声明、原始日志未归档。
+
+**§10 时点仍未实施（历史快照；2027-01-01 工作树实施见 §11）**：PF-01 Manager/广播分片与跨成员批量复核；PF-02 完整锁拆分/默认化；PF-03 connect 持锁网络写/慢写策略；PF-04 全局预算分片/共享单次计费默认化；PF-05 默认分片；PF-07 其余异步深化；PF-08 快慢隔离/慢写驱逐；PF-09/PF-10 零拷贝/FramePool 自动接入/日志采样锁深化；PF-11 `Clients` 分片、共享写池/集中时间轮/断线 outbox；PF-12 `callbackCfgMu` 全量移除/字段私有化、OnConnect/OnAuth 超时残留 goroutine/residual 配额隔离、`reportError` 异步策略；PRF-2/3/4/5/6 其余项、默认化决策（全部 NO-GO）、PRF-6c 外部真实环境签核与生产长期 shadow。
+
 **剩余风险**：H1 新增真实 socket 测试依赖墙钟约 2.1s，CI 极慢时可能抖动；connect/ 新增 14 项 unresolved 为保守标记需随锁变更持续复核；默认化/独立签核等架构级事项仍按原计划待评审，不在本轮修复范围。
+
+## 11. 2027-01-01 工作树实施（未提交；用户授权默认化/架构实施）
+
+> 本节为当前最新实现状态，覆盖 §10 中“默认仍 legacy/分片仍 0/未翻默认”的时点记录；历史评审 findings 与验证快照保持原文。所有本地验证均为本地验证声明（原始日志未归档），非外部签核或性能验收。
+
+- **lockgraph**：当前基线 **119 节点 / 103 边 / 197 未解析**（100/56/157、98/54/157、97/53/157 为历史）；退出 `Server.callbackCfgMu`，新增 PF-01/02/03/04/05/08/10/11/12 锁节点；`-check` 通过。
+- **PF-01**：spacemanager 32 分片（`Manager.mu` 协调跨空间/反向索引/父子，`spaceShard.mu` 读路径）+ `CheckMembers` 批量复核 + `space_adapter.go`/`space.go` 广播批量复核与版本回退精确路径；新增 pf01 测试。
+- **PF-02**：`heartbeat_scan_mode` 空值默认 `index`（显式 `legacy`/`shadow` 可回退），compat add/remove 不可变快照 + token 耗尽重建 journal/锁外 build/写锁 swap；完整 Option C 已实施（独立 `heartbeatCompatMu` + compat 不可变 COW 快照 + `heartbeatPublished` 成对发布）；P4 旧路径删除按提案判据未执行。
+- **PF-03/PF-11**：connect opt-in `WriteEngineMode=single_writer`、`WritePool`/`NewSharedWritePool`、`TimerScheduler`/`NewTimerScheduler`、`ClientsRegistryMode=rcu` 16 分片 RCU 客户端集合（`AddClient`/`RemoveClient`/`SnapshotClients`/`ForEachClient`，公开 `Clients` 兼容投影）、`ReconnectConfig.Outbox` 有界断线 outbox（默认关闭）；后续新增 `AuthGateMode`（`legacy_compat`/`unified_gate`）、`WriteBatchMode`（仅 `single_frame`，`framed_batch` 拒绝）、`CloseOwnerIndexMode=owner_token`、`ReconnectSupervisorMode=supervisor`（会话代际 fencing+集中定时器重连）并修复 RCU `AddClient`/公开投影冲突；默认仍 legacy/同步语义；新增 connect 文件/测试。
+- **PF-04**：全局预算 16 分片 + 64KiB 批量 credit（精确 limit/守恒/异常语义）；`shared_payload_single_charge` 默认 true（JSON 显式 false 或 Go `shared_payload_legacy_billing=true` 回退），显式 `shared_payload_legacy_billing` 默认 false 优先；默认契约/README 同步。
+- **PF-05**：`server_clients_shards` 默认 16（JSON 显式 0/显式 1 回退单分片，Go 零值 0 请用 1），`ws.NewMap` 默认 16 分片（`NewShardedMap(0/1)`/零值单分片）；Registry 固定锁序 `mu -> tokensMu -> resMu` 多锁域、`TokenInUse` 读快路径；新增测试。
+- **PF-07**：auth 队列/结果收敛聚合/最小堆超时轮优化；默认 async 广播仍 false。
+- **PF-08**：writer_pool 启用时默认新快慢队列/优先级/老化/慢写驱逐（内部 `legacyPolicy` 旧 FIFO 回退；公开配置不暴露），`writer_pool_enabled` 默认仍 false；新增 pf08/fairness/faultinject/activeMu 测试。
+- **PF-09/PF-10**：protocol 新增 `DecodeFrameView`/`EncodeFramePooled`/`DecodeFramePooled`/`PooledBuffer`，FramePool 来源跟踪/防重复 Put，logsample 16 分片锁；新增基准/测试；**默认 API 自动接入未启用**，安全拷贝边界保持。
+- **PF-12**：移除/私有化 `Server.callbackCfgMu` 与公开 `OnBinaryMessage` 字段，`SetOnBinaryMessage`/`BinaryRouter` 唯一路径（全仓 Go 引用迁移）；`on_connect_combined_quota` 默认开启（JSON false 或 Go `on_connect_combined_quota_legacy=true` 回退旧分开检查）；新增 `client_error_report_mode` 默认 sync、显式 async 复用服务端有界错误队列；`client_error_report_wait_timeout_ms` 默认 500。
+- **PF-02 后续 Option C**：新增独立 `heartbeatCompatMu` 与 compat 不可变 COW 快照，`heartbeatPublished` 原子成对发布 idx/compat/generation/epoch；token 耗尽/rebuild/journal/rearm/drop/fallback 保留；新增 `heartbeat_index_split_publication_test.go`；P4 旧路径删除按提案判据未执行。
+- **根包写引擎 P2**：新增 `write_engine.go` 能力矩阵与 `writeDrainRequest`/`drainWriteQueue`/`writeQueuedItem`/`reportWriteFailure`/`discardQueuedMessage`/`convergeWriterExit`/`ensureWriterStarted` 统一 legacy/per-conn 与 writer_pool 排空/结算/关闭/lease/错误核心；`writer_pool_enabled` 默认仍 false；新增 `write_engine_p2_test.go`/`write_engine_p2_faultinject_test.go`。
+- **Round6 A1–A7**：A1 单轨决策文档；A2 `internal/protocol/negotiation.go` 共享协商状态机 + `internal/config.ValidateProtocolConfig` 并修复 connect `protocolErr`/畸形帧阈值/错误码与根包不一致；A3 `serverHooks/clientHooks/spaceHooks` 收敛测试注入；A4 删除 `registrationTokenSeq`、`registryEpoch`→`registry.Epoch()`/`legacyRegistryEpoch`、`pendingConns`→`registry.Pending()`/`legacyPendingConns`、生产 stop 状态收敛 `stopState`（测试 `stopCompat` 保留）、`state/lifecycle` 共享原子存储、公开 Client 身份字段只读同步点；A5 `space_adapter.go` 删除 5 张重复表（仅留 spaces/merged index/memberClients 与失效规则）、未注册空间不再取全局 `unreg.relMu`、`shadow_diff.go` 移至测试文件；A6 lockgraph 扫描器别名/闭包/helper 摘要、Map/MapBuffer/atomic 摘要表、may-held 边与 unresolved、豁免 reason/owner/deadline、unresolved 默认失败/趋势，releasecheck 校验 5 份权威文档 lockgraph 数字；A7 `state_ownership_external_test.go` 公共契约测试。
+- **PRF-6c 模板 §4.6**：已补生产/预发长期 shadow 与灰度清单/指标/判定/回滚/归档；外部项仍 NOT EXECUTED。
+- **仍未实施/未启用/外部项**：PF-09/10 FramePool 默认自动接入/默认 DecodeFrame view（安全拷贝边界保持）；P4 旧路径删除按提案判据未执行；connect 新能力默认仍 legacy/同步；`writer_pool_enabled`/`space_broadcast_async_enabled`/`log_sample_enabled`/`callback_control_enabled`/`stop_notify_mode`/`SendQueue.Enabled`/默认 Prometheus 扩展导出仍关闭/opt-in；PRF-6c 外部真实签核（独立 driver/真实网络/TLS/mTLS/SNI/Nginx/目标硬件/生产 shadow/灰度/正式独立评审签字）保持 NOT EXECUTED，不伪造 PASS/对外 SLA；范围外四项不变。

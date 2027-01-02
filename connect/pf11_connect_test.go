@@ -36,10 +36,7 @@ func TestPF11ClientServerGIDIndexBranches(t *testing.T) {
 	s.syncClientClosingGID(c2)
 	// 查询会校验索引候选仍是当前 Clients 成员，合成用例显式登记两客户端。
 	s.Clients = []*ClientConnect{c1, c2}
-	s.closingGIDMu.Lock()
-	n := len(s.closingGIDIndex[11])
-	s.closingGIDMu.Unlock()
-	if n != 2 {
+	if n := shardingTestIndexCount(s, 11); n != 2 {
 		t.Fatalf("gid 11 indexed clients = %d, want 2", n)
 	}
 
@@ -63,8 +60,14 @@ func TestPF11ClientServerGIDIndexBranches(t *testing.T) {
 	s.syncClientClosingGID(c3)
 
 	// 索引状态不一致（byClient 有记录但 index 集合缺失）时安全删除。
+	shC3 := s.closingGIDShardForClient(c3)
 	s.closingGIDMu.Lock()
-	s.closingGIDByClient[c3] = 77
+	shC3.mu.Lock()
+	if shC3.byClient == nil {
+		shC3.byClient = make(map[*ClientConnect]uint64)
+	}
+	shC3.byClient[c3] = 77
+	shC3.mu.Unlock()
 	s.removeClosingGIDIndexLocked(c3)
 	s.closingGIDMu.Unlock()
 }

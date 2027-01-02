@@ -1,10 +1,10 @@
 # Writer 池 50k（pool4）30 分钟长稳 soak（2026-12-29）
 
-> **2026-12-29 后续界定**：50k 为 Tier D 容量证据，不设生产延迟承诺；按 N100 50k 参考阈值（write max≤500ms、wait p99≤500ms、wait max≤1.5s），本 soak 的 write max 414.3ms、wait p99 436.2ms、wait max 946.2ms 均在参考阈值内；≤20k 严格 Tier B 阈值不变。1 小时长稳/生产网络测试按用户要求留到最后处理。
+> **2026-12-29 后续界定**：50k 为 Tier D 容量证据，不设生产延迟承诺；按 N100 50k 参考阈值（write max≤500ms、wait p99≤500ms、wait max≤1.5s），本 soak 的 write max 414.3ms、wait p99 436.2ms、wait max 946.2ms 均在参考阈值内；≤20k 严格 Tier B 阈值不变。**1 小时本地 loopback soak 已由 `writer_pool_soak_50k_1h_2026-12-29.md` 完成（r2 PASS）；生产网络/独立 driver/目标硬件长稳仍未完成。**
 >
 > 状态：**硬门禁通过（PASS）**。在 `main` `9f67227`（Go 1.27.5）上完成全新构建的 50,000 连接 / 30 分钟 hold / pool4 独立进程本地 loopback soak：driver 单档 `status=pass`，连接/认证 50,000/50,000，echo **100%（45,000,113/45,000,113）**、广播 **100%（90,000,000/90,000,000）**，driver 全部错误（connect/auth_send/auth/echo/parse/bcast/callback）为 **0**；server 50k 稳定段（uptime 36s–1898s，932 个 2s 快照）RSS **1.095–1.330GiB**（平台约 1.329–1.330GiB，整轮峰值 1.330GiB）、heap 0.481–1.005GiB、goroutine 50,022–50,280、FD 50,008–50,009，无持续增长；`WriterPoolWriteErrors=0`、`WriterPoolWriteCloseErrors=0`、`WriterPoolWriteTimeouts=0`、`WriterPoolDrainTimeouts=0`、`WriterPoolForceClosed=0`、`WriterPoolPanics=0`、`SpaceBroadcastQueueFull=0`、`SpaceBroadcastFailed=0`；收尾 server `Clients=0`、`Spaces=0`、`StopRemainingClients=0`、`goroutines_after=5`、`fds=7`，driver `goroutines_after=5`、`fds=7`。**本轮仅补齐“30 分钟本地 loopback/pool4 独立进程”证据；不是 1 小时长稳、不是生产网络/目标硬件、不是独立 driver 主机签核。**
 >
-> 范围边界：仍明确未完成 **1 小时长稳、生产网络/真实 RTT/TLS 长稳、独立 driver 主机与目标硬件签核、生产长期 shadow**。同机 4 核 loopback 双进程竞争下延迟仅作量级/回归证据，不构成延迟 SLA。
+> 范围边界：1 小时本地 loopback soak 已由 `writer_pool_soak_50k_1h_2026-12-29.md` 完成（r2 PASS），但**生产网络/真实 RTT/TLS 长稳、独立 driver 主机与目标硬件签核、生产长期 shadow 仍未完成**。同机 4 核 loopback 双进程竞争下延迟仅作量级/回归证据，不构成延迟 SLA。
 
 ## 1. 环境、命令与证据
 
@@ -158,4 +158,4 @@ cd /data/code/git/ws && go build -o /tmp/loadtest-soak30 ./scripts/loadtest
 
 - **结论**：在 `main` `9f67227`、Go 1.27.5、4 核/15GiB（含 15GiB swap）本机 loopback 上，50k 连接 / 30 分钟 hold / pool4 独立进程 soak **本地硬门禁通过（PASS）**：30 分钟内 echo/广播 100%、全错误 0、写池与广播门禁 0 错误/0 队列满/0 强关/0 panic、server RSS/heap/goroutine/FD 稳定且收尾全部回落到基线，driver/server 自然退出且无残留进程。
 - **边界**：本轮仅是 **30 分钟本地 loopback 证据**，补齐“30 分钟长稳未做”的本地证据缺口；**不是 1 小时长稳**，也不是生产网络/真实 RTT/TLS、独立 driver 主机、目标硬件或生产长期 shadow 签核；固定小 payload（默认 64B）、单空间、未覆盖慢消费者强关与 pool8/pool16 长稳。同机 4 核双进程竞争下的吞吐/延迟仅作容量与回归量级证据，**不是 SLA**。
-- **未完成外部项（明确保留）**：**1 小时长稳、生产网络/目标硬件长稳、独立 driver 主机签核、生产长期 shadow** 仍未完成，需另行立项/在目标环境验证。
+- **仍未完成外部项（明确保留）**：生产网络/目标硬件长稳、独立 driver 主机签核、生产长期 shadow 仍未完成，需另行立项/在目标环境验证。（1 小时本地 loopback soak 已由 `writer_pool_soak_50k_1h_2026-12-29.md` 完成 r2 PASS，不替代生产网络签核。）
